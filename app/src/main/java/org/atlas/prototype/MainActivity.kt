@@ -1,10 +1,13 @@
 package org.atlas.prototype
 
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +33,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AtlasLogger.initialize(applicationContext)
+        AtlasLogger.log("ui", "MainActivity created")
 
         PrototypeResultStore.onResult = { result ->
             runOnUiThread {
                 output = result
                 running = false
+                AtlasLogger.log("ui", "Result displayed in app; textLength=${result.length}")
             }
         }
 
@@ -56,6 +62,12 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Text(if (running) "Waiting for Termux…" else "Run test command")
                         }
+                        Button(
+                            onClick = { copyDebugLog() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Copy debug log")
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Result", style = MaterialTheme.typography.titleMedium)
                         Text(output, style = MaterialTheme.typography.bodyLarge)
@@ -65,14 +77,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun copyDebugLog() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
+        Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
+        AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
+    }
+
     private fun runTestCommand() {
+        AtlasLogger.log("command", "User requested harmless Termux test")
         if (packageManager.getPackageInfoCompat("com.termux") == null) {
             output = "Termux was not found. Install Termux and try again."
+            AtlasLogger.log("command", "Termux package not found")
             return
         }
 
         running = true
         output = "Sending command to Termux…"
+        AtlasLogger.log("command", "Preparing RUN_COMMAND intent")
 
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
@@ -99,9 +121,11 @@ class MainActivity : ComponentActivity() {
         try {
             startService(command)
             output = "Request sent. Waiting for Termux…"
+            AtlasLogger.log("command", "RUN_COMMAND service start requested successfully")
         } catch (e: Exception) {
             running = false
             output = "Could not start Termux command service: ${e.javaClass.simpleName}: ${e.message ?: "no details"}"
+            AtlasLogger.log("command_error", "${e.javaClass.simpleName}: ${e.message ?: "no details"}")
         }
     }
 
