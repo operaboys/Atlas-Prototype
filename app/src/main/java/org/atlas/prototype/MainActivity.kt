@@ -121,8 +121,15 @@ class MainActivity : ComponentActivity() {
 
         val command = Intent("com.termux.RUN_COMMAND").apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/cat")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", emptyArray<String>())
+            putExtra(
+                "com.termux.RUN_COMMAND_PATH",
+                if (useStdin) "/data/data/com.termux/files/usr/bin/cat"
+                else "/data/data/com.termux/files/usr/bin/printf"
+            )
+            putExtra(
+                "com.termux.RUN_COMMAND_ARGUMENTS",
+                if (useStdin) emptyArray<String>() else arrayOf("Atlas OK\\n")
+            )
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
