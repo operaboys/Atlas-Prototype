@@ -1,11 +1,14 @@
 package org.atlas.prototype
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,16 +30,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
-    private var output by mutableStateOf("Experiment 3: test whether Atlas can pass one-shot stdin to a Termux command.")
+    private var output by mutableStateOf("Experiment 4: reliable result and failure diagnostics.")
     private var running by mutableStateOf(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingTimeout: Runnable? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
-        AtlasLogger.log("ui", "MainActivity created")
+        AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
 
         PrototypeResultStore.onResult = { result ->
             runOnUiThread {
+                cancelPendingTimeout()
                 output = result
                 running = false
                 AtlasLogger.log("ui", "Result displayed in app; textLength=${result.length}")
@@ -51,7 +57,7 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
-                        Text("Experiment 3 · stdin and command result")
+                        Text("Experiment 4 · reliable result and failure diagnostics")
                         Button(
                             onClick = { runTestCommand(background = true) },
                             enabled = !running,
@@ -80,6 +86,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        AtlasLogger.log("lifecycle", "MainActivity resumed")
+    }
+
+    override fun onPause() {
+        AtlasLogger.log("lifecycle", "MainActivity paused")
+        super.onPause()
+    }
+
+    override fun onStop() {
+        AtlasLogger.log("lifecycle", "MainActivity stopped")
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        cancelPendingTimeout()
+        AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
+        super.onDestroy()
+    }
+
+    private fun cancelPendingTimeout() {
+        pendingTimeout?.let(mainHandler::removeCallbacks)
+        pendingTimeout = null
+    }
+
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
@@ -97,13 +129,19 @@ class MainActivity : ComponentActivity() {
             background -> "background"
             else -> "foreground terminal"
         }
-        AtlasLogger.log("command", "User requested harmless Termux test; mode=$mode")
+        val processInfo = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(processInfo)
+        AtlasLogger.log(
+            "command",
+            "User requested harmless Termux test; mode=$mode; lifecycle=${lifecycle.currentState}; processImportance=${processInfo.importance}; resumedActivity=true"
+        )
         if (packageManager.getPackageInfoCompat("com.termux") == null) {
             output = "Termux was not found. Install Termux and try again."
             AtlasLogger.log("command", "Termux package not found")
             return
         }
 
+        cancelPendingTimeout()
         running = true
         output = "Sending $mode command to Termux…"
         AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode")
@@ -135,7 +173,7 @@ class MainActivity : ComponentActivity() {
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
             putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas harmless test")
             putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Tests command output and optional one-shot stdin.")
-            if (useStdin) putExtra("com.termux.RUN_COMMAND_STDIN", "Atlas stdin OK\n")
+            if (useStdin) putExtra("com.termux.RUN_COMMAND_STDIN", "Atlas stdin OK\\n")
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
 
@@ -143,7 +181,19 @@ class MainActivity : ComponentActivity() {
             startService(command)
             output = "Request sent. Waiting for Termux…"
             AtlasLogger.log("command", "RUN_COMMAND service start requested; mode=$mode")
+
+            val timeout = Runnable {
+                if (running) {
+                    running = false
+                    output = "No result callback received within 20 seconds. The request may not have reached Termux, or Termux may be waiting for user interaction. Copy debug log for diagnosis."
+                    AtlasLogger.log("timeout", "No callback within 20000ms; mode=$mode")
+                }
+                pendingTimeout = null
+            }
+            pendingTimeout = timeout
+            mainHandler.postDelayed(timeout, 20_000L)
         } catch (e: Exception) {
+            cancelPendingTimeout()
             running = false
             output = "Could not start Termux command service: ${e.javaClass.simpleName}: ${e.message ?: "no details"}"
             AtlasLogger.log("command_error", "${e.javaClass.simpleName}: ${e.message ?: "no details"}")
