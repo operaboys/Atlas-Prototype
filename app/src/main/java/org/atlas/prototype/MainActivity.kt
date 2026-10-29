@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,10 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
-    private var output by mutableStateOf("Tap the button to run a harmless test command in Termux.")
+    private var output by mutableStateOf("Experiment 1: run a harmless background command in Termux.")
     private var running by mutableStateOf(false)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("ui", "MainActivity created")
@@ -48,26 +47,25 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
-                        Text("Experiment 1 · Termux command and result")
+                        Text("Experiment 2 · Foreground terminal session")
                         Button(
-                            onClick = { runTestCommand() },
+                            onClick = { runTestCommand(background = true) },
                             enabled = !running,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (running) "Waiting for Termux…" else "Run test command")
-                        }
+                        ) { Text("Run background test") }
+                        Button(
+                            onClick = { runTestCommand(background = false) },
+                            enabled = !running,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Test foreground terminal") }
                         Button(
                             onClick = { copyDebugLog() },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Copy debug log")
-                        }
+                        ) { Text("Copy debug log") }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Result", style = MaterialTheme.typography.titleMedium)
                         Text(output, style = MaterialTheme.typography.bodyLarge)
@@ -84,8 +82,9 @@ class MainActivity : ComponentActivity() {
         AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
     }
 
-    private fun runTestCommand() {
-        AtlasLogger.log("command", "User requested harmless Termux test")
+    private fun runTestCommand(background: Boolean) {
+        val mode = if (background) "background" else "foreground terminal"
+        AtlasLogger.log("command", "User requested harmless Termux test; mode=$mode")
         if (packageManager.getPackageInfoCompat("com.termux") == null) {
             output = "Termux was not found. Install Termux and try again."
             AtlasLogger.log("command", "Termux package not found")
@@ -93,8 +92,8 @@ class MainActivity : ComponentActivity() {
         }
 
         running = true
-        output = "Sending command to Termux…"
-        AtlasLogger.log("command", "Preparing RUN_COMMAND intent")
+        output = "Sending $mode command to Termux…"
+        AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode")
 
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
@@ -112,16 +111,17 @@ class MainActivity : ComponentActivity() {
             putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/printf")
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("Atlas OK\\n"))
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
             putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas harmless test")
             putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Prints a fixed test string.")
+            if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
 
         try {
             startService(command)
             output = "Request sent. Waiting for Termux…"
-            AtlasLogger.log("command", "RUN_COMMAND service start requested successfully")
+            AtlasLogger.log("command", "RUN_COMMAND service start requested; mode=$mode")
         } catch (e: Exception) {
             running = false
             output = "Could not start Termux command service: ${e.javaClass.simpleName}: ${e.message ?: "no details"}"
