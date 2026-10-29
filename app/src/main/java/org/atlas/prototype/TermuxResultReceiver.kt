@@ -26,46 +26,35 @@ class TermuxResultReceiver : BroadcastReceiver() {
             }
         }
 
-        fun findString(vararg candidates: String): String? {
+        fun findValue(vararg candidates: String): Any? {
             for (bundle in bundles) {
                 for (candidate in candidates) {
                     val value = runCatching { bundle.get(candidate) }.getOrNull()
-                    if (value is String) return value
-                }
-                for (key in bundle.keySet()) {
-                    if (key.lowercase().contains("stdout")) {
-                        val value = runCatching { bundle.get(key) }.getOrNull()
-                        if (value is String) return value
-                    }
+                    if (value != null) return value
                 }
             }
             return null
         }
 
+        fun findString(vararg candidates: String): String? {
+            val value = findValue(*candidates)
+            return value as? String
+        }
+
         fun findInt(vararg candidates: String): Int? {
-            for (bundle in bundles) {
-                for (candidate in candidates) {
-                    val value = runCatching { bundle.get(candidate) }.getOrNull()
-                    if (value is Int) return value
-                }
-                for (key in bundle.keySet()) {
-                    if (key.lowercase().contains("exit_code")) {
-                        val value = runCatching { bundle.get(key) }.getOrNull()
-                        if (value is Int) return value
-                    }
-                }
-            }
-            return null
+            val value = findValue(*candidates)
+            return value as? Int
         }
 
         val stdout = findString("com.termux.plugin_result_bundle_stdout", "stdout")
         val stderr = findString("com.termux.plugin_result_bundle_stderr", "stderr")
-        val error = findString("com.termux.plugin_result_bundle_errmsg", "errmsg", "err", "error")
+        val errorMessage = findString("com.termux.plugin_result_bundle_errmsg", "errmsg", "error")
+        val errorCodeValue = findValue("com.termux.plugin_result_bundle_err", "err")
         val exitCode = findInt("com.termux.plugin_result_bundle_exit_code", "exitCode", "exit_code")
 
         AtlasLogger.log(
             "callback",
-            "Parsed result: stdoutPresent=${stdout != null}, stdoutLength=${stdout?.length ?: 0}, stderrPresent=${!stderr.isNullOrBlank()}, exitCode=${exitCode ?: "missing"}, errorPresent=${!error.isNullOrBlank()}"
+            "Parsed result: stdoutPresent=${stdout != null}, stdoutLength=${stdout?.length ?: 0}, stderrPresent=${!stderr.isNullOrBlank()}, exitCode=${exitCode ?: "missing"}, errmsgType=${errorMessage?.let { "String" } ?: "missing"}, errmsgPresent=${!errorMessage.isNullOrBlank()}, errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}, errValue=${errorCodeValue ?: "missing"}"
         )
 
         val display = buildString {
@@ -75,10 +64,17 @@ class TermuxResultReceiver : BroadcastReceiver() {
                 append("stderr:\n").append(stderr.trimEnd())
             }
             if (exitCode != null) append("\n\nExit code: ").append(exitCode)
-            if (!error.isNullOrBlank()) {
+
+            // Termux's "err" field is not the same as its human-readable "errmsg".
+            // Do not label a successful process as failed merely because "err" is nonzero.
+            if (!errorMessage.isNullOrBlank()) {
                 if (isNotEmpty()) append("\n\n")
-                append("Termux error: ").append(error)
+                append("Termux message: ").append(errorMessage)
+            } else if (exitCode != null && exitCode != 0 && errorCodeValue != null) {
+                if (isNotEmpty()) append("\n\n")
+                append("Termux error code: ").append(errorCodeValue)
             }
+
             if (isBlank()) {
                 append("Termux callback received, but output fields were not recognized. Tap Copy debug log and share it for diagnosis.")
             }
