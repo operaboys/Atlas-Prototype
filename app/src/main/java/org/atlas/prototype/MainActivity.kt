@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
-    private var output by mutableStateOf("Experiment 1: run a harmless background command in Termux.")
+    private var output by mutableStateOf("Experiment 3: test whether Atlas can pass one-shot stdin to a Termux command.")
     private var running by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
-                        Text("Experiment 2 · Foreground terminal session")
+                        Text("Experiment 3 · stdin and command result")
                         Button(
                             onClick = { runTestCommand(background = true) },
                             enabled = !running,
@@ -62,6 +62,11 @@ class MainActivity : ComponentActivity() {
                             enabled = !running,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Test foreground terminal") }
+                        Button(
+                            onClick = { runStdinTest() },
+                            enabled = !running,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Test stdin input") }
                         Button(
                             onClick = { copyDebugLog() },
                             modifier = Modifier.fillMaxWidth()
@@ -82,8 +87,16 @@ class MainActivity : ComponentActivity() {
         AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
     }
 
-    private fun runTestCommand(background: Boolean) {
-        val mode = if (background) "background" else "foreground terminal"
+    private fun runStdinTest() {
+        runTestCommand(background = true, useStdin = true)
+    }
+
+    private fun runTestCommand(background: Boolean, useStdin: Boolean = false) {
+        val mode = when {
+            useStdin -> "one-shot stdin"
+            background -> "background"
+            else -> "foreground terminal"
+        }
         AtlasLogger.log("command", "User requested harmless Termux test; mode=$mode")
         if (packageManager.getPackageInfoCompat("com.termux") == null) {
             output = "Termux was not found. Install Termux and try again."
@@ -108,13 +121,14 @@ class MainActivity : ComponentActivity() {
 
         val command = Intent("com.termux.RUN_COMMAND").apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/printf")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("Atlas OK\\n"))
+            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/cat")
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", emptyArray<String>())
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
             putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas harmless test")
-            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Prints a fixed test string.")
+            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Tests command output and optional one-shot stdin.")
+            if (useStdin) putExtra("com.termux.RUN_COMMAND_STDIN", "Atlas stdin OK\n")
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
 
