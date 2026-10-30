@@ -7,7 +7,9 @@ import android.os.Bundle
 
 class TermuxResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        AtlasLogger.log("callback", "Received Termux result callback; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; action=${intent.action}")
+        AtlasLogger.initializeIfNeeded(context)
+        val executionId = intent.getStringExtra("org.atlas.prototype.EXTRA_EXECUTION_ID") ?: "missing"
+        AtlasLogger.log("callback", "Receiver entered; executionId=$executionId; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; action=${intent.action}; extrasPresent=${intent.extras != null}")
         val root = intent.extras
         if (root == null) {
             AtlasLogger.log("callback", "Callback has no extras bundle")
@@ -15,7 +17,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
             return
         }
 
-        AtlasLogger.log("callback", "Top-level result keys: ${root.keySet().sorted().joinToString(",")}")
+        AtlasLogger.log("callback", "Callback extras received; executionId=$executionId; topLevelKeys=${root.keySet().sorted().joinToString(",")}")
         val bundles = mutableListOf<Bundle>()
         bundles.add(root)
         for (key in root.keySet()) {
@@ -54,7 +56,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
 
         AtlasLogger.log(
             "callback",
-            "Parsed result: stdout=${stdout?.take(1200) ?: "<null>"}; stderr=${stderr?.take(1200) ?: "<null>"}; exitCode=${exitCode ?: "missing"}; errmsg=${errorMessage?.take(1200) ?: "<null>"}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValue=${errorCodeValue ?: "missing"}"
+            "Parsed result; executionId=$executionId; stdout=${stdout?.take(1200) ?: "<null>"}; stderr=${stderr?.take(1200) ?: "<null>"}; exitCode=${exitCode ?: "missing"}; errmsg=${errorMessage?.take(1200) ?: "<null>"}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValue=${errorCodeValue ?: "missing"}"
         )
 
         val display = buildString {
@@ -80,6 +82,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
             }
         }
 
+        AtlasLogger.log("callback", "Result parsed and ready for in-memory UI publication; executionId=$executionId; displayLength=${display.length}")
         PrototypeResultStore.publish(display)
     }
 }
