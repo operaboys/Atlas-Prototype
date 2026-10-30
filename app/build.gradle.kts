@@ -4,6 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val atlasKeystorePath = System.getenv("ATLAS_SIGNING_STORE_FILE")
+val atlasKeyAlias = System.getenv("ATLAS_SIGNING_KEY_ALIAS")
+val atlasKeystorePassword = System.getenv("ATLAS_SIGNING_STORE_PASSWORD")
+val atlasKeyPassword = System.getenv("ATLAS_SIGNING_KEY_PASSWORD")
+val hasAtlasSigning = listOf(
+    atlasKeystorePath,
+    atlasKeyAlias,
+    atlasKeystorePassword,
+    atlasKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "org.atlas.prototype"
     compileSdk = 35
@@ -14,6 +25,25 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    if (hasAtlasSigning) {
+        signingConfigs {
+            create("atlasStable") {
+                storeFile = file(atlasKeystorePath!!)
+                storePassword = atlasKeystorePassword!!
+                keyAlias = atlasKeyAlias!!
+                keyPassword = atlasKeyPassword!!
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (hasAtlasSigning) {
+                signingConfig = signingConfigs.getByName("atlasStable")
+            }
+        }
     }
 
     buildFeatures {
