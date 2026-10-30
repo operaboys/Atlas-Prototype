@@ -234,31 +234,58 @@ class MainActivity : ComponentActivity() {
         }
         AtlasLogger.log("integration_check", "RUN_COMMAND service resolved: ${serviceInfo.serviceInfo?.name}")
 
+        val runCommandPermission = checkSelfPermission("com.termux.permission.RUN_COMMAND")
+        AtlasLogger.log(
+            "integration_check",
+            "RUN_COMMAND permission state=${if (runCommandPermission == PackageManager.PERMISSION_GRANTED) "granted" else "not_granted"}"
+        )
+        if (runCommandPermission != PackageManager.PERMISSION_GRANTED) {
+            running = false
+            output = "Integration permission missing: Atlas does not currently hold com.termux.permission.RUN_COMMAND. Grant the Termux RUN_COMMAND permission to Atlas, then retry. No command was sent."
+            AtlasLogger.log("integration_error", "RUN_COMMAND permission not granted; dispatch blocked before startService")
+            return
+        }
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(command)
-                AtlasLogger.log("command", "RUN_COMMAND attempted with startForegroundService; mode=$mode")
+                AtlasLogger.log("command", "RUN_COMMAND startForegroundService returned without exception; mode=$mode")
             } else {
                 startService(command)
-                AtlasLogger.log("command", "RUN_COMMAND attempted with startService; mode=$mode")
+                AtlasLogger.log("command", "RUN_COMMAND startService returned without exception; mode=$mode")
             }
             output = "Request sent. Waiting for Termux…"
 
             val timeout = Runnable {
                 if (running) {
                     running = false
-                    output = "No result callback received within 30 seconds. The request may not have reached Termux, or Termux may be waiting for user interaction. Copy debug log for diagnosis."
-                    AtlasLogger.log("timeout", "No callback within 30000ms; mode=$mode; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
+                    output = "No result callback received within 30 seconds. Dispatch returned without an immediate Android exception, but Termux completion is unconfirmed. Treat this as Unknown, not command failure. Copy debug log for diagnosis."
+                    AtlasLogger.log("timeout", "No callback within 30000ms; mode=$mode; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; outcome=UNKNOWN")
                 }
                 pendingTimeout = null
             }
             pendingTimeout = timeout
             mainHandler.postDelayed(timeout, 30_000L)
+        } catch (e: SecurityException) {
+            cancelPendingTimeout()
+            running = false
+            output = "Android rejected the Termux request (SecurityException). Check RUN_COMMAND permission and Android background-launch restrictions. No successful dispatch was confirmed."
+            AtlasLogger.log("dispatch_rejected", "SecurityException during RUN_COMMAND dispatch: ${e.message ?: "no details"}")
+        } catch (e: android.content.ActivityNotFoundException) {
+            cancelPendingTimeout()
+            running = false
+            output = "Termux RUN_COMMAND service could not be started (ActivityNotFoundException). Integration is unavailable; no command result was received."
+            AtlasLogger.log("dispatch_rejected", "ActivityNotFoundException during RUN_COMMAND dispatch: ${e.message ?: "no details"}")
+        } catch (e: IllegalStateException) {
+            cancelPendingTimeout()
+            running = false
+            output = "Android refused to start the Termux service (IllegalStateException). This may be a service/background-start restriction; no command result was received."
+            AtlasLogger.log("dispatch_rejected", "IllegalStateException during RUN_COMMAND dispatch: ${e.message ?: "no details"}")
         } catch (e: Exception) {
             cancelPendingTimeout()
             running = false
-            output = "Could not start Termux command service: ${e.javaClass.simpleName}: ${e.message ?: "no details"}"
-            AtlasLogger.log("command_error", "${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+            output = "Unexpected Android dispatch error (${e.javaClass.simpleName}): ${e.message ?: "no details"}. No successful dispatch was confirmed."
+            AtlasLogger.log("dispatch_error", "${e.javaClass.simpleName}: ${e.message ?: "no details"}")
         }
     }
 
