@@ -15,6 +15,17 @@ object AtlasLogger {
         log("app", "Atlas Prototype started")
     }
 
+    fun initializeIfNeeded(context: Context) {
+        if (appContext == null) {
+            synchronized(this) {
+                if (appContext == null) {
+                    appContext = context.applicationContext
+                    log("logger", "Initialized from non-Activity component")
+                }
+            }
+        }
+    }
+
     @Synchronized
     fun log(stage: String, message: String) {
         val context = appContext ?: return
