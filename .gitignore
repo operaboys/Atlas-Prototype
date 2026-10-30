@@ -1,0 +1,4 @@
+/app/*.jks
+/app/*.keystore
+*.jks
+*.keystore
