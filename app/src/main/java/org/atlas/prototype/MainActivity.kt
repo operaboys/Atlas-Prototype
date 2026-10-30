@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -92,7 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        AtlasLogger.log("lifecycle", "MainActivity paused")
+        AtlasLogger.log("lifecycle", "MainActivity paused; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
         super.onPause()
     }
 
@@ -157,22 +158,28 @@ class MainActivity : ComponentActivity() {
             flags
         )
 
+        val commandPath = when {
+            useStdin -> "/data/data/com.termux/files/usr/bin/cat"
+            !background -> "/data/data/com.termux/files/usr/bin/sh"
+            else -> "/data/data/com.termux/files/usr/bin/printf"
+        }
+        val commandArguments = when {
+            useStdin -> emptyArray<String>()
+            !background -> arrayOf("-c", "sleep 12; echo Atlas_foreground_session_OK")
+            else -> arrayOf("Atlas OK\\n")
+        }
+        PrototypeResultStore.requestStartedAtMs = SystemClock.elapsedRealtime()
+        AtlasLogger.log("command", "Dispatch details: path=$commandPath; args=${commandArguments.joinToString(" ")}; background=$background; sessionAction=${if (background) "none" else "0"}")
+
         val command = Intent("com.termux.RUN_COMMAND").apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")
-            putExtra(
-                "com.termux.RUN_COMMAND_PATH",
-                if (useStdin) "/data/data/com.termux/files/usr/bin/cat"
-                else "/data/data/com.termux/files/usr/bin/printf"
-            )
-            putExtra(
-                "com.termux.RUN_COMMAND_ARGUMENTS",
-                if (useStdin) emptyArray<String>() else arrayOf("Atlas OK\\n")
-            )
+            putExtra("com.termux.RUN_COMMAND_PATH", commandPath)
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", commandArguments)
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
             putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas harmless test")
-            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Tests command output and optional one-shot stdin.")
+            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", if (!background) "Keeps a foreground terminal session alive for 12 seconds for Atlas diagnostics." else "Tests command output and optional one-shot stdin.")
             if (useStdin) putExtra("com.termux.RUN_COMMAND_STDIN", "Atlas stdin OK\\n")
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
@@ -191,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 if (running) {
                     running = false
                     output = "No result callback received within 20 seconds. The request may not have reached Termux, or Termux may be waiting for user interaction. Copy debug log for diagnosis."
-                    AtlasLogger.log("timeout", "No callback within 20000ms; mode=$mode")
+                    AtlasLogger.log("timeout", "No callback within 20000ms; mode=$mode; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
                 }
                 pendingTimeout = null
             }
