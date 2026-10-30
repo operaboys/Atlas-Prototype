@@ -5,12 +5,14 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -201,15 +203,18 @@ class MainActivity : ComponentActivity() {
         cancelPendingTimeout()
         running = true
         output = "Sending $mode command to Termux…"
-        AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode")
+        AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode; executionId=$executionId")
 
+        val executionId = UUID.randomUUID().toString()
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
+            .setData(Uri.parse("atlas-prototype://termux-callback/$executionId"))
+            .putExtra("org.atlas.prototype.EXTRA_EXECUTION_ID", executionId)
         val flags = PendingIntent.FLAG_ONE_SHOT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         val callback = PendingIntent.getBroadcast(
             this,
-            (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
+            executionId.hashCode(),
             callbackIntent,
             flags
         )
@@ -226,7 +231,7 @@ class MainActivity : ComponentActivity() {
             else -> arrayOf("Atlas OK\\n")
         }
         PrototypeResultStore.requestStartedAtMs = SystemClock.elapsedRealtime()
-        AtlasLogger.log("command", "Dispatch details: path=$commandPath; args=${commandArguments.joinToString(" ")}; background=$background; sessionAction=${if (background) "none" else "0"}")
+        AtlasLogger.log("command", "Dispatch details: executionId=$executionId; path=$commandPath; args=${commandArguments.joinToString(" ")}; background=$background; sessionAction=${if (background) "none" else "0"}")
 
         val command = Intent("com.termux.RUN_COMMAND").apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")
