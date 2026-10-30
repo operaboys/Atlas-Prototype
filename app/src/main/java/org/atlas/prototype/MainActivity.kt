@@ -80,6 +80,11 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Test unavailable Termux service") }
                         Button(
+                            onClick = { testSimulatedAndroidRejection() },
+                            enabled = !running,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Test simulated Android rejection") }
+                        Button(
                             onClick = { runStdinTest() },
                             enabled = !running,
                             modifier = Modifier.fillMaxWidth()
@@ -161,6 +166,17 @@ class MainActivity : ComponentActivity() {
         } else {
             "Unexpected test result: simulated service unexpectedly resolved. No command was sent."
         }
+    }
+
+    private fun testSimulatedAndroidRejection() {
+        cancelPendingTimeout()
+        running = false
+        val exception = SecurityException("Atlas controlled diagnostic; no Android service call attempted")
+        output = "Simulated dispatch rejection (SecurityException): Android's rejection-handling path is being checked. No Intent was sent and no Termux command was executed. This does not prove Android itself rejected a real request."
+        AtlasLogger.log(
+            "dispatch_rejection_simulated",
+            "Synthetic SecurityException classification test; no Android service call attempted; detail=${exception.message}"
+        )
     }
 
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
