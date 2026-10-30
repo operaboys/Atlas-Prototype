@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -87,59 +91,74 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
-                        Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
-                        Text("Demo parent: not a real folder. This test does not access storage.")
-                        OutlinedTextField(
-                            value = demoDirectoryName,
-                            onValueChange = { demoDirectoryName = it },
-                            label = { Text("Directory name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                val result = createDirectoryPresenter.createDemoDirectory(demoDirectoryName)
-                                demoActionResult = "Status: ${result.status}\nAction: ${result.actionType.value} v${result.actionVersion.value}\nExecution: ${result.executionId.value}\nSummary: ${result.summary}" +
-                                    (result.error?.let { "\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
-                                    (result.createdLocation?.let { "\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Run CreateDirectory (Fake)") }
-                        Text(demoActionResult, style = MaterialTheme.typography.bodySmall)
-                        Text("Experiment 5 · callback + file recovery")
-                        Text("Result folder: $selectedFolder", style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Choose Documents/AtlasResults")
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
+                            Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
+                            Text("Demo parent: not a real folder. This test does not access storage.")
+                            OutlinedTextField(
+                                value = demoDirectoryName,
+                                onValueChange = { demoDirectoryName = it },
+                                label = { Text("Directory name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    val result = createDirectoryPresenter.createDemoDirectory(demoDirectoryName)
+                                    demoActionResult = "Status: ${result.status}\\nAction: ${result.actionType.value} v${result.actionVersion.value}\\nExecution: ${result.executionId.value}\\nSummary: ${result.summary}" +
+                                        (result.error?.let { "\\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
+                                        (result.createdLocation?.let { "\\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Run CreateDirectory (Fake)") }
+                            Text(demoActionResult, style = MaterialTheme.typography.bodySmall)
+                            Text("Experiment 5 · callback + file recovery", style = MaterialTheme.typography.titleMedium)
+                            Text("Result folder: $selectedFolder", style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Choose Documents/AtlasResults")
+                            }
+                            Button(onClick = { runTestCommand(background = true) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                                Text("Run background test")
+                            }
+                            Button(onClick = { runTestCommand(background = false) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test foreground terminal")
+                            }
+                            Button(onClick = { runTestCommand(background = true, expectedFailure = true) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test expected failure (exit 23)")
+                            }
+                            Button(onClick = { recoverLatestResult() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Recover latest result from files")
+                            }
+                            Button(onClick = { testMissingRunCommandService() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test unavailable Termux service")
+                            }
+                            Button(onClick = { testSimulatedAndroidRejection() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test simulated Android rejection")
+                            }
+                            Button(onClick = { runStdinTest() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test stdin input")
+                            }
+                            Button(onClick = { copyDebugLog() }, modifier = Modifier.fillMaxWidth()) { Text("Copy debug log") }
                         }
-                        Button(onClick = { runTestCommand(background = true) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Run background test")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 112.dp, max = 190.dp),
+                            tonalElevation = 2.dp,
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Experiment output", style = MaterialTheme.typography.titleMedium)
+                                Text(output, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                        Button(onClick = { runTestCommand(background = false) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Test foreground terminal")
-                        }
-                        Button(onClick = { runTestCommand(background = true, expectedFailure = true) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Test expected failure (exit 23)")
-                        }
-                        Button(onClick = { recoverLatestResult() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Recover latest result from files")
-                        }
-                        Button(onClick = { testMissingRunCommandService() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Test unavailable Termux service")
-                        }
-                        Button(onClick = { testSimulatedAndroidRejection() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Test simulated Android rejection")
-                        }
-                        Button(onClick = { runStdinTest() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                            Text("Test stdin input")
-                        }
-                        Button(onClick = { copyDebugLog() }, modifier = Modifier.fillMaxWidth()) { Text("Copy debug log") }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Result", style = MaterialTheme.typography.titleMedium)
-                        Text(output, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
