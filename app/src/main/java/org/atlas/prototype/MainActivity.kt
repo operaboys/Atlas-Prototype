@@ -178,9 +178,14 @@ class MainActivity : ComponentActivity() {
         }
 
         try {
-            startService(command)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(command)
+                AtlasLogger.log("command", "RUN_COMMAND attempted with startForegroundService; mode=$mode")
+            } else {
+                startService(command)
+                AtlasLogger.log("command", "RUN_COMMAND attempted with startService; mode=$mode")
+            }
             output = "Request sent. Waiting for Termux…"
-            AtlasLogger.log("command", "RUN_COMMAND service start requested; mode=$mode")
 
             val timeout = Runnable {
                 if (running) {
