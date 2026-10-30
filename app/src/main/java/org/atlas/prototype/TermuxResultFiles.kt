@@ -47,6 +47,22 @@ object TermuxResultFiles {
         }.getOrNull()
     }
 
+
+    /** Creates the per-execution directory through the persisted SAF grant before Termux writes into it. */
+    fun createExecutionDirectory(context: Context, executionId: String): String {
+        require(executionId.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid execution ID." }
+        val directory = selectedDirectory(context) ?: error("Choose the result folder first.")
+        val parentId = DocumentsContract.getTreeDocumentId(directory.uri)
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(directory.uri, parentId)
+        val created = DocumentsContract.createDocument(context.contentResolver, parentUri, DIR_MIME, executionId)
+            ?: error("Android could not create the execution result folder.")
+        val createdId = DocumentsContract.getDocumentId(created)
+        require(createdId == "$parentId/$executionId" || createdId.endsWith(":$executionId") || createdId.endsWith("/$executionId")) {
+            "The document provider returned an unexpected execution folder ID."
+        }
+        return "${directory.filesystemPath}/$executionId"
+    }
+
     /** Reads through SAF (not File APIs), after Termux's err completion marker is visible. */
     fun readCompleted(context: Context, executionId: String): String? {
         require(executionId.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid execution ID." }
