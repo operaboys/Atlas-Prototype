@@ -1,17 +1,26 @@
 # Atlas Prototype
 
-A deliberately small Android experiment to validate one integration boundary from the Atlas architecture: requesting a harmless command through Termux's documented RUN_COMMAND interface and presenting the returned result.
+A deliberately small Android experiment to validate integration boundaries from the Atlas architecture. This repository is a validation workspace, not the canonical Atlas application.
+
+## Current experiment
+
+Experiment 5 evaluates Termux `RUN_COMMAND`, callback delivery, and recovery of completed results through Termux result files and Android's Storage Access Framework (SAF).
+
+- [Experiment 5 — callback and result-file recovery evidence](docs/experiment-05-result-recovery.md)
+- [G2 — Execution / Action Reality test card](docs/g2-action-reality-test-card.md)
+
+Experiment 5 demonstrates result-file recovery in the recorded device scenarios. It does not settle the final Atlas execution adapter, Action architecture, terminal/PTY design, persistence model, or large-output transport.
 
 ## Scope
 
 - Native Android app using Kotlin and Jetpack Compose.
-- One explicit user action to request `printf 'Atlas OK\\n'` from Termux.
-- Display the command result or a useful failure state.
-- Build an APK with GitHub Actions so development can proceed from a phone.
+- Device experiments against the installed Termux app.
+- Evidence-led validation of individual integration assumptions.
+- APK builds through GitHub Actions for phone-only development.
 
 ## Non-goals
 
-This is not the Atlas application architecture and does not settle the final execution adapter, terminal/PTY design, module layout, persistence, or large-output transport. It is a validation prototype only.
+This prototype is not the Atlas application architecture and is not a substitute for the canonical design documents in `operaboys/Project-Atlas`. Do not treat prototype implementation choices as final architecture decisions.
 
 ## Device prerequisites
 
