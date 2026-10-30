@@ -8,8 +8,11 @@ Experiment 5 evaluates Termux `RUN_COMMAND`, callback delivery, and recovery of 
 
 - [Experiment 5 — callback and result-file recovery evidence](docs/experiment-05-result-recovery.md)
 - [G2 — Execution / Action Reality test card](docs/g2-action-reality-test-card.md)
+- [G2 — Action Contract Design (candidate)](docs/g2-action-contract-design.md)
+- [G2 — Canonical architecture cross-check](docs/g2-canonical-crosscheck.md)
+- [G2 — Measurable Action test scenarios](docs/g2-action-test-scenarios.md)
 
-Experiment 5 demonstrates result-file recovery in the recorded device scenarios. It does not settle the final Atlas execution adapter, Action architecture, terminal/PTY design, persistence model, or large-output transport.
+Experiment 5 demonstrates result-file recovery in the recorded device scenarios. G2 documents are design and test drafts; they do not mean G2 has passed or authorize skipping review before implementation.
 
 ## Scope
 
