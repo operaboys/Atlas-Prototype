@@ -11,6 +11,9 @@ Experiment 5 evaluates Termux `RUN_COMMAND`, callback delivery, and recovery of 
 - [G2 — Action Contract Design (candidate)](docs/g2-action-contract-design.md)
 - [G2 — Canonical architecture cross-check](docs/g2-canonical-crosscheck.md)
 - [G2 — Measurable Action test scenarios](docs/g2-action-test-scenarios.md)
+- [G2 — Vertical Slice A: CreateDirectory scope](docs/g2-vertical-slice-a-createdirectory.md)
+- [G2 — Vertical Slice A: dependency and data flow](docs/g2-vertical-slice-a-data-flow.md)
+- [G2 — Vertical Slice A: minimal interface proposal](docs/g2-vertical-slice-a-interfaces.md)
 
 Experiment 5 demonstrates result-file recovery in the recorded device scenarios. G2 documents are design and test drafts; they do not mean G2 has passed or authorize skipping review before implementation.
 
