@@ -7,7 +7,7 @@ import android.os.Bundle
 
 class TermuxResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        AtlasLogger.log("callback", "Received Termux result callback")
+        AtlasLogger.log("callback", "Received Termux result callback; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; action=${intent.action}")
         val root = intent.extras
         if (root == null) {
             AtlasLogger.log("callback", "Callback has no extras bundle")
@@ -54,7 +54,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
 
         AtlasLogger.log(
             "callback",
-            "Parsed result: stdoutPresent=${stdout != null}, stdoutLength=${stdout?.length ?: 0}, stderrPresent=${!stderr.isNullOrBlank()}, exitCode=${exitCode ?: "missing"}, errmsgType=${errorMessage?.let { "String" } ?: "missing"}, errmsgPresent=${!errorMessage.isNullOrBlank()}, errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}, errValue=${errorCodeValue ?: "missing"}"
+            "Parsed result: stdout=${stdout?.take(1200) ?: "<null>"}; stderr=${stderr?.take(1200) ?: "<null>"}; exitCode=${exitCode ?: "missing"}; errmsg=${errorMessage?.take(1200) ?: "<null>"}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValue=${errorCodeValue ?: "missing"}"
         )
 
         val display = buildString {
@@ -87,6 +87,13 @@ class TermuxResultReceiver : BroadcastReceiver() {
 object PrototypeResultStore {
     @Volatile
     var onResult: ((String) -> Unit)? = null
+
+    @Volatile
+    var requestStartedAtMs: Long = 0L
+
+    fun elapsedSinceRequest(): Long =
+        if (requestStartedAtMs == 0L) -1L
+        else android.os.SystemClock.elapsedRealtime() - requestStartedAtMs
 
     fun publish(value: String) {
         onResult?.invoke(value)
