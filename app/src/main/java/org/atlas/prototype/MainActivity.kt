@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
+import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -38,6 +40,9 @@ class MainActivity : ComponentActivity() {
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
     private var selectedFolder by mutableStateOf("No result folder selected")
+    private var demoDirectoryName by mutableStateOf("AtlasDemo")
+    private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
+    private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
     private val prefs by lazy { getSharedPreferences("termux_result_files", MODE_PRIVATE) }
@@ -86,6 +91,25 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
+                        Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
+                        Text("Demo parent: not a real folder. This test does not access storage.")
+                        OutlinedTextField(
+                            value = demoDirectoryName,
+                            onValueChange = { demoDirectoryName = it },
+                            label = { Text("Directory name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                val result = createDirectoryPresenter.createDemoDirectory(demoDirectoryName)
+                                demoActionResult = "Status: ${result.status}\nAction: ${result.actionType.value} v${result.actionVersion.value}\nExecution: ${result.executionId.value}\nSummary: ${result.summary}" +
+                                    (result.error?.let { "\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
+                                    (result.createdLocation?.let { "\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Run CreateDirectory (Fake)") }
+                        Text(demoActionResult, style = MaterialTheme.typography.bodySmall)
                         Text("Experiment 5 · callback + file recovery")
                         Text("Result folder: $selectedFolder", style = MaterialTheme.typography.bodySmall)
                         Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
