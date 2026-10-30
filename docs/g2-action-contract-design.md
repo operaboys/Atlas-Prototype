@@ -380,3 +380,47 @@ This draft is derived from the canonical Action Architecture's distinctions betw
 The G2 state list and pass criteria come from canonical `09_Validation_Gates.md`. Sprint deliverables and exit criteria come from canonical `11_Roadmap_Sprints.md`.
 
 Where the canonical sources mark a point as candidate, proposal, open or deferred, this draft preserves that status. The concrete field names and three Action input sketches here are **prototype design proposals**, not canonical decisions.
+
+
+## 20. Canonical cross-check amendments (required invariants)
+
+The following clarifications come from the review recorded in `g2-canonical-crosscheck.md`. They constrain this candidate design but do not finalize canonical schemas.
+
+### 20.1 Distinct identities and locations
+
+The following are never interchangeable:
+
+```text
+ProjectId ≠ RootReference ≠ CurrentLocation ≠ TerminalCWD
+```
+
+- `projectRef` identifies a Project, never a filesystem root.
+- `rootReference` is a typed reference to a root location; it is not the Project identity.
+- `currentLocation` is the location relevant to the current operation/navigation context.
+- `terminalCwd` is the working directory of a particular terminal/process session.
+- A change to one does not silently mutate the others.
+
+### 20.2 Typed location references
+
+Do not represent every location as an unqualified String path. A candidate Location reference must preserve its kind and provenance. Candidate representations may include a Termux filesystem path, Android filesystem path, or SAF DocumentUri. These are examples, not a finalized type system; a Path and a URI are not interchangeable.
+
+A location reference may identify a Project Root, subdirectory, file, repository root or terminal working directory. The semantic role must be explicit.
+
+### 20.3 Context resolution and provenance
+
+- Context references are optional unless required by the specific Action.
+- A filesystem Action is not automatically Project-scoped.
+- `workspaceRef` groups context; it does not own resources and does not grant filesystem access.
+- Every resolved context value must make its source observable: explicit user input or resolution from active context.
+- If a required value is missing, stale, inaccessible or ambiguous, validation stops before dispatch and returns a structured outcome. The system must ask the user when ambiguity cannot be resolved safely.
+- Context is not a place to store secrets.
+
+### 20.4 Capability and interaction distinctions
+
+- Declaring a required Capability does not establish that it is currently available. Availability must be checked at validation/dispatch time.
+- Interaction Tier (Native Visual, Guided, Direct Terminal) is a presentation/interaction choice, not an Action identity or Capability.
+- Process execution and interactive Terminal/PTY remain distinct capabilities and execution modes.
+
+### 20.5 Schema and backend restraint
+
+G2 does not finalize Context, Project, Workspace, Location, RootReference or Environment schemas. It also does not select a universal backend for CreateDirectory or WriteFile. Backend choice must follow the semantic location kind, required guarantees and device evidence.
