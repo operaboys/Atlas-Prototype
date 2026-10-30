@@ -89,7 +89,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        AtlasLogger.log("lifecycle", "MainActivity resumed")
+        AtlasLogger.log("lifecycle", "MainActivity resumed; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        AtlasLogger.log("lifecycle", "MainActivity window focus changed; hasFocus=$hasFocus; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
+    }
+
+    override fun onUserLeaveHint() {
+        AtlasLogger.log("lifecycle", "MainActivity user-leave hint; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
+        super.onUserLeaveHint()
     }
 
     override fun onPause() {
@@ -197,13 +207,13 @@ class MainActivity : ComponentActivity() {
             val timeout = Runnable {
                 if (running) {
                     running = false
-                    output = "No result callback received within 20 seconds. The request may not have reached Termux, or Termux may be waiting for user interaction. Copy debug log for diagnosis."
-                    AtlasLogger.log("timeout", "No callback within 20000ms; mode=$mode; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
+                    output = "No result callback received within 30 seconds. The request may not have reached Termux, or Termux may be waiting for user interaction. Copy debug log for diagnosis."
+                    AtlasLogger.log("timeout", "No callback within 30000ms; mode=$mode; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
                 }
                 pendingTimeout = null
             }
             pendingTimeout = timeout
-            mainHandler.postDelayed(timeout, 20_000L)
+            mainHandler.postDelayed(timeout, 30_000L)
         } catch (e: Exception) {
             cancelPendingTimeout()
             running = false
