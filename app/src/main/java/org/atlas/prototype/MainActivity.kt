@@ -75,6 +75,11 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Test expected failure (exit 23)") }
                         Button(
+                            onClick = { testMissingRunCommandService() },
+                            enabled = !running,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Test unavailable Termux service") }
+                        Button(
                             onClick = { runStdinTest() },
                             enabled = !running,
                             modifier = Modifier.fillMaxWidth()
@@ -139,6 +144,25 @@ class MainActivity : ComponentActivity() {
         runTestCommand(background = true, useStdin = true)
     }
 
+    private fun testMissingRunCommandService() {
+        cancelPendingTimeout()
+        running = false
+        val simulatedIntent = Intent("com.termux.RUN_COMMAND").setClassName(
+            "com.termux",
+            "com.termux.app.AtlasMissingRunCommandService"
+        )
+        val resolved = resolveServiceCompat(simulatedIntent)
+        AtlasLogger.log(
+            "integration_check",
+            "Simulated missing RUN_COMMAND service; resolved=${resolved != null}; no command dispatched"
+        )
+        output = if (resolved == null) {
+            "Integration unavailable (simulated): Termux RUN_COMMAND service could not be resolved. No command was sent. This is a transport/service availability failure, not a shell command failure."
+        } else {
+            "Unexpected test result: simulated service unexpectedly resolved. No command was sent."
+        }
+    }
+
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
         val mode = when {
             useStdin -> "one-shot stdin"
@@ -201,6 +225,15 @@ class MainActivity : ComponentActivity() {
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
 
+        val serviceInfo = resolveServiceCompat(command)
+        if (serviceInfo == null) {
+            running = false
+            output = "Integration unavailable: Termux RUN_COMMAND service could not be resolved. No command was sent."
+            AtlasLogger.log("integration_error", "RUN_COMMAND service resolution failed before dispatch")
+            return
+        }
+        AtlasLogger.log("integration_check", "RUN_COMMAND service resolved: ${serviceInfo.serviceInfo?.name}")
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(command)
@@ -227,6 +260,13 @@ class MainActivity : ComponentActivity() {
             output = "Could not start Termux command service: ${e.javaClass.simpleName}: ${e.message ?: "no details"}"
             AtlasLogger.log("command_error", "${e.javaClass.simpleName}: ${e.message ?: "no details"}")
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveServiceCompat(intent: Intent) = if (Build.VERSION.SDK_INT >= 33) {
+        packageManager.resolveService(intent, PackageManager.ResolveInfoFlags.of(0))
+    } else {
+        packageManager.resolveService(intent, 0)
     }
 
     @Suppress("DEPRECATION")
