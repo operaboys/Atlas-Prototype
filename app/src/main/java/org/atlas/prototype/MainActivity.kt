@@ -203,9 +203,8 @@ class MainActivity : ComponentActivity() {
         cancelPendingTimeout()
         running = true
         output = "Sending $mode command to Termux…"
-        AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode; executionId=$executionId")
-
         val executionId = UUID.randomUUID().toString()
+        AtlasLogger.log("command", "Preparing RUN_COMMAND intent; mode=$mode; executionId=$executionId")
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
             .setData(Uri.parse("atlas-prototype://termux-callback/$executionId"))
