@@ -15,6 +15,7 @@ import android.widget.Toast
 import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,10 +42,12 @@ class MainActivity : ComponentActivity() {
     private var pendingTimeout: Runnable? = null
     private val prefs by lazy { getSharedPreferences("termux_result_files", MODE_PRIVATE) }
 
-    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    private lateinit var folderPicker: ActivityResultLauncher<Uri?>
+
+    private fun handleFolderSelection(uri: Uri?) {
         if (uri == null) {
             output = "Folder selection cancelled."
-            return@registerForActivityResult
+            return
         }
         try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -63,6 +66,8 @@ class MainActivity : ComponentActivity() {
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
+
+        folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
 
         PrototypeResultStore.onResult = { result ->
             runOnUiThread {
