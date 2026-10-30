@@ -70,6 +70,11 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Test foreground terminal") }
                         Button(
+                            onClick = { runTestCommand(background = true, expectedFailure = true) },
+                            enabled = !running,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Test expected failure (exit 23)") }
+                        Button(
                             onClick = { runStdinTest() },
                             enabled = !running,
                             modifier = Modifier.fillMaxWidth()
@@ -134,9 +139,10 @@ class MainActivity : ComponentActivity() {
         runTestCommand(background = true, useStdin = true)
     }
 
-    private fun runTestCommand(background: Boolean, useStdin: Boolean = false) {
+    private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
         val mode = when {
             useStdin -> "one-shot stdin"
+            expectedFailure -> "expected process failure"
             background -> "background"
             else -> "foreground terminal"
         }
@@ -170,11 +176,12 @@ class MainActivity : ComponentActivity() {
 
         val commandPath = when {
             useStdin -> "/data/data/com.termux/files/usr/bin/cat"
-            !background -> "/data/data/com.termux/files/usr/bin/sh"
+            expectedFailure || !background -> "/data/data/com.termux/files/usr/bin/sh"
             else -> "/data/data/com.termux/files/usr/bin/printf"
         }
         val commandArguments = when {
             useStdin -> emptyArray<String>()
+            expectedFailure -> arrayOf("-c", "echo Atlas_expected_failure >&2; exit 23")
             !background -> arrayOf("-c", "sleep 12; echo Atlas_foreground_session_OK")
             else -> arrayOf("Atlas OK\\n")
         }
@@ -188,8 +195,8 @@ class MainActivity : ComponentActivity() {
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
-            putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas harmless test")
-            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", if (!background) "Keeps a foreground terminal session alive for 12 seconds for Atlas diagnostics." else "Tests command output and optional one-shot stdin.")
+            putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", if (expectedFailure) "Atlas expected-failure test" else "Atlas harmless test")
+            putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", if (expectedFailure) "Intentionally exits with code 23 to verify failure reporting." else if (!background) "Keeps a foreground terminal session alive for 12 seconds for Atlas diagnostics." else "Tests command output and optional one-shot stdin.")
             if (useStdin) putExtra("com.termux.RUN_COMMAND_STDIN", "Atlas stdin OK\\n")
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
