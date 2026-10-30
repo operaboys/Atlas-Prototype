@@ -14,6 +14,8 @@ Experiment 5 evaluates Termux `RUN_COMMAND`, callback delivery, and recovery of 
 - [G2 — Vertical Slice A: CreateDirectory scope](docs/g2-vertical-slice-a-createdirectory.md)
 - [G2 — Vertical Slice A: dependency and data flow](docs/g2-vertical-slice-a-data-flow.md)
 - [G2 — Vertical Slice A: minimal interface proposal](docs/g2-vertical-slice-a-interfaces.md)
+- [CreateDirectory domain implementation](app/src/main/java/org/atlas/prototype/domain/files/)
+- [CreateDirectory fake-adapter unit tests](app/src/test/java/org/atlas/prototype/domain/files/)
 
 Experiment 5 demonstrates result-file recovery in the recorded device scenarios. G2 documents are design and test drafts; they do not mean G2 has passed or authorize skipping review before implementation.
 
