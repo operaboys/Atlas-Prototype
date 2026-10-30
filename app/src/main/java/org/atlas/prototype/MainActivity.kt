@@ -199,7 +199,12 @@ class MainActivity : ComponentActivity() {
         running = true
         val executionId = UUID.randomUUID().toString()
         prefs.edit().putString("latest_execution_id", executionId).apply()
-        val resultDirectory = "${directory.filesystemPath}/$executionId"
+        val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
+            running = false
+            output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
+            AtlasLogger.log("result_files", "Could not create execution directory; executionId=$executionId; error=${e.message}")
+            return
+        }
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
             .setData(Uri.parse("atlas-prototype://termux-callback/$executionId"))
