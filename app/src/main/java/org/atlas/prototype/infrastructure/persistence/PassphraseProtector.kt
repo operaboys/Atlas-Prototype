@@ -8,6 +8,9 @@ data class ProtectedPassphrase(
 
 /** Abstraction keeps passphrase lifecycle tests independent from Android Keystore. */
 interface PassphraseProtector {
+    /** True when a wrapping key already exists, even if its metadata was lost. */
+    fun hasWrappingKey(): Boolean = false
+
     fun encrypt(passphrase: ByteArray): ProtectedPassphrase
     fun decrypt(protected: ProtectedPassphrase): ByteArray
 }
