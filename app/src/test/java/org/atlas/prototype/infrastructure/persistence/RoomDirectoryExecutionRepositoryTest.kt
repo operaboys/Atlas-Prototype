@@ -138,7 +138,7 @@ class RoomDirectoryExecutionRepositoryTest {
         val value = record("phase-journal")
         assertTrue(repository.insertIfAbsent(value))
 
-        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "DISPATCHED")
+        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "DISPATCH_ATTEMPTED")
         repository.recordPhaseEvent(value.executionId, "CREATE", "CALLBACK_RECEIVED")
         repository.recordPhaseEvent(value.executionId, "CREATE", "RESULT_PROCESSED")
         repository.recordPhaseEvent(value.executionId, "/private/path", "raw stdout secret")
