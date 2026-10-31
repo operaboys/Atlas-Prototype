@@ -40,6 +40,10 @@ class DatabasePassphraseProvider(
             }
         }
 
+        check(!protector.hasWrappingKey()) {
+            "Database wrapping key exists but its metadata is missing."
+        }
+
         val passphrase = ByteArray(PASSPHRASE_LENGTH_BYTES).also(random::nextBytes)
         try {
             val protected = protector.encrypt(passphrase)
