@@ -38,15 +38,17 @@ class RoomDirectoryExecutionRepository(
     override fun getUnfinished(): List<DirectoryExecution> =
         dao.getUnfinished().map(DirectoryExecutionEntity::toDomain)
 
-    override fun recordPhaseEvent(executionId: ExecutionId, phase: String, outcome: String) {
-        val allowedPhases = setOf(
-            "PARENT_CANONICAL", "PARENT_DIRECTORY", "PARENT_WRITABLE",
-            "CREATE", "VERIFY", "CLASSIFY_CREATE_FAILURE"
-        )
-        val allowedOutcomes = setOf(
-            "DISPATCH_ATTEMPTED", "CALLBACK_RECEIVED", "RESULT_ACCEPTED", "RESULT_UNPARSEABLE"
-        )
-        if (phase !in allowedPhases || outcome !in allowedOutcomes) return
+    override fun recordPhaseEvent(
+        executionId: ExecutionId,
+        phase: ExecutionJournalPhase,
+        outcome: ExecutionJournalOutcome
+    ) {
+        if (outcome !in setOf(
+                ExecutionJournalOutcome.DISPATCH_ATTEMPTED,
+                ExecutionJournalOutcome.CALLBACK_RECEIVED,
+                ExecutionJournalOutcome.RESULT_ACCEPTED,
+                ExecutionJournalOutcome.RESULT_UNPARSEABLE
+            )) return
         database.runInTransaction {
             if (dao.get(executionId.value) == null) return@runInTransaction
             dao.appendEvent(
@@ -55,12 +57,13 @@ class RoomDirectoryExecutionRepository(
                     executionId = executionId.value,
                     sequence = dao.nextEventSequence(executionId.value),
                     occurredAtEpochMillis = System.currentTimeMillis(),
-                    eventType = "TERMUX_PHASE",
-                    source = "TERMUX_ADAPTER",
-                    severity = if (outcome == "RESULT_UNPARSEABLE") "WARNING" else "INFO",
+                    eventType = ExecutionJournalEventType.TERMUX_PHASE.name,
+                    source = ExecutionJournalSource.TERMUX_ADAPTER.name,
+                    severity = if (outcome == ExecutionJournalOutcome.RESULT_UNPARSEABLE)
+                        ExecutionJournalSeverity.WARNING.name else ExecutionJournalSeverity.INFO.name,
                     schemaVersion = 1,
-                    phase = phase,
-                    outcome = outcome,
+                    phase = phase.name,
+                    outcome = outcome.name,
                     errorCategory = null
                 )
             )
@@ -73,12 +76,12 @@ class RoomDirectoryExecutionRepository(
         next: DirectoryExecution
     ) {
         val type = when {
-            previous == null -> "EXECUTION_PREPARED"
+            previous == null -> ExecutionJournalEventType.EXECUTION_PREPARED
             previous.status == next.status -> return
-            next.status == DirectoryExecutionStatus.DISPATCHED -> "DISPATCH_ACCEPTED"
-            next.status == DirectoryExecutionStatus.SUCCEEDED -> "COMPLETION_VERIFIED"
-            next.status == DirectoryExecutionStatus.FAILED -> "COMPLETION_FAILED"
-            next.status == DirectoryExecutionStatus.UNKNOWN -> "OUTCOME_UNCERTAIN"
+            next.status == DirectoryExecutionStatus.DISPATCHED -> ExecutionJournalEventType.DISPATCH_ACCEPTED
+            next.status == DirectoryExecutionStatus.SUCCEEDED -> ExecutionJournalEventType.COMPLETION_VERIFIED
+            next.status == DirectoryExecutionStatus.FAILED -> ExecutionJournalEventType.COMPLETION_FAILED
+            next.status == DirectoryExecutionStatus.UNKNOWN -> ExecutionJournalEventType.OUTCOME_UNCERTAIN
             else -> return
         }
         dao.appendEvent(
@@ -87,12 +90,12 @@ class RoomDirectoryExecutionRepository(
                 executionId = executionId,
                 sequence = dao.nextEventSequence(executionId),
                 occurredAtEpochMillis = System.currentTimeMillis(),
-                eventType = type,
-                source = if (previous == null) "COORDINATOR" else "EXECUTION_REPOSITORY",
+                eventType = type.name,
+                source = if (previous == null) ExecutionJournalSource.COORDINATOR.name else ExecutionJournalSource.EXECUTION_REPOSITORY.name,
                 severity = when (next.status) {
-                    DirectoryExecutionStatus.FAILED -> "ERROR"
-                    DirectoryExecutionStatus.UNKNOWN -> "WARNING"
-                    else -> "INFO"
+                    DirectoryExecutionStatus.FAILED -> ExecutionJournalSeverity.ERROR.name
+                    DirectoryExecutionStatus.UNKNOWN -> ExecutionJournalSeverity.WARNING.name
+                    else -> ExecutionJournalSeverity.INFO.name
                 },
                 schemaVersion = 1,
                 phase = null,
