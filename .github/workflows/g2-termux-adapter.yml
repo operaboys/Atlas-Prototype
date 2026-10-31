@@ -6,6 +6,7 @@ on:
       - 'g2/**'
     paths:
       - 'app/src/main/java/org/atlas/prototype/domain/**'
+      - 'app/src/main/java/org/atlas/prototype/presentation/**'
       - 'app/src/main/java/org/atlas/prototype/infrastructure/**'
       - 'app/src/main/java/org/atlas/prototype/TermuxResultReceiver.kt'
       - 'app/src/main/java/org/atlas/prototype/MainActivity.kt'
