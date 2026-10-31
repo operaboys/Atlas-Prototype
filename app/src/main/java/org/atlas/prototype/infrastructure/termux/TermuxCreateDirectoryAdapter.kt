@@ -41,14 +41,28 @@ class TermuxCreateDirectoryAdapter(
             return DirectoryDispatchReceipt.Rejected("Atlas does not have Termux RUN_COMMAND permission.")
         }
 
-        return try {
-            dispatchPhase(context, request.executionId, Phase.PARENT_CANONICAL, DirectoryExecutionRequestSnapshot(request.parent.referenceId, request.parent.kind, request.parent.provenance, request.directoryName, request.conflictPolicy))
-            DirectoryDispatchReceipt.Accepted
-        } catch (error: SecurityException) {
-            DirectoryDispatchReceipt.Rejected("Android rejected the Termux dispatch before acceptance: ${error.javaClass.simpleName}")
-        } catch (error: Exception) {
-            DirectoryDispatchReceipt.Rejected("Termux dispatch could not be started: ${error.javaClass.simpleName}")
+        val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
+            ?: return DirectoryDispatchReceipt.Rejected("Atlas application runtime is unavailable.")
+        val snapshot = DirectoryExecutionRequestSnapshot(
+            request.parent.referenceId,
+            request.parent.kind,
+            request.parent.provenance,
+            request.directoryName,
+            request.conflictPolicy
+        )
+        // SAF result-folder creation and RUN_COMMAND dispatch are kept off the caller/UI thread.
+        app.executeDatabaseTask {
+            try {
+                dispatchPhase(context, request.executionId, Phase.PARENT_CANONICAL, snapshot)
+            } catch (error: Exception) {
+                markUnknown(
+                    app.executionRepository,
+                    request.executionId,
+                    "Initial Termux dispatch could not be confirmed: ${error.javaClass.simpleName}"
+                )
+            }
         }
+        DirectoryDispatchReceipt.Accepted
     }
 
     companion object {
