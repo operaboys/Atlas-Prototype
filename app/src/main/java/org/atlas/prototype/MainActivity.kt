@@ -45,7 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-// Privacy-hardening branch: copied diagnostics contain stage IDs and timestamps only.\nclass MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity() {
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
     private var selectedFolder by mutableStateOf("No result folder selected")
