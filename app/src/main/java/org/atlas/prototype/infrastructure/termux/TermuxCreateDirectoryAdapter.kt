@@ -140,6 +140,9 @@ class TermuxCreateDirectoryAdapter(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(command)
             else context.startService(command)
+            val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
+                ?: throw IllegalStateException("Atlas application runtime is unavailable.")
+            app.armTermuxStageTimeout(executionId)
         }
 
         internal fun parseResult(raw: String): ParsedCommandResult? = TermuxCommandResultParser.parse(raw)
