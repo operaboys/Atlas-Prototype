@@ -17,7 +17,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
             org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_RESULT_DIRECTORY_ID
         ) ?: return
         val phase = runCatching {
-            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.Phase.valueOf(phaseName)
+            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.valueOf(phaseName)
         }.getOrNull() ?: return
         val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
         val app = context.applicationContext as? AtlasPrototypeApplication ?: return
