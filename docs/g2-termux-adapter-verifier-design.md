@@ -349,3 +349,25 @@ Limitations:
 - This probe used an existing directory and symlink. It does not establish behavior for missing paths, permission failures, malformed paths, or a symlink swapped concurrently between preflight and create.
 - `realpath` followed by a later `mkdir` is not an atomic filesystem transaction. The implementation must keep the scope restricted to the one fixed, app-prepared fixture and must not claim protection against a hostile concurrent actor able to mutate that fixture between checks.
 - Before adapter completion, tests must cover exact fixture-path comparison, symlinked fixture rejection, absent target handling, and the `stat` output parser. If the required threat model includes hostile concurrent mutation of the Termux home, this command-based design is insufficient and must be revised rather than described as race-free.
+
+
+## 17. On-device executable and writeability preflight evidence
+
+Date: 2026-10-31
+
+The user ran:
+
+```sh
+ls -l "$PREFIX/bin/test"; "$PREFIX/bin/test" -w "$HOME/atlas-g2-probe.2dZs6S" && echo WRITABLE || echo NOT_WRITABLE
+```
+
+Observed output:
+
+```text
+lrwxrwxrwx. 1 u0_a580 u0_a580 9 Jun 26 13:32 /data/data/com.termux/files/usr/bin/test -> coreutils
+WRITABLE
+```
+
+This establishes that the tested Termux installation exposes `test` at `$PREFIX/bin/test` (a symlink to `coreutils`) and that the current Termux identity can write to the exact probe fixture directory.
+
+Limitations: this is local shell evidence for this one fixture and current Termux identity. It does not prove that the future Atlas RUN_COMMAND process can execute `test`, nor that other paths are writable. The adapter must use the fixed observed executable path only after its own RUN_COMMAND preflight and must treat an ambiguous command result as uncertainty.
