@@ -71,7 +71,7 @@ class AsyncCreateDirectoryCoordinator(
                 }
                 is DirectoryDispatchReceipt.Rejected -> {
                     if (buffered.isEmpty()) {
-                        applyEventLocked(DirectoryExecutionEvent.DispatchRejected(id, receipt.reason))
+                        applyEventLocked(DirectoryExecutionEvent.DispatchRejected(id, receipt.reason, receipt.error))
                     } else {
                         applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(
                             id, "Dispatch receipt contradicted an early callback."
