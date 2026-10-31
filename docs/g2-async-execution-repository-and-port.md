@@ -91,19 +91,20 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 - existing callback ordering, duplicate, rejection, exception, and validation cases remain covered.
 
 ## Still not implemented
-- Room/SQLite dependency, entity, DAO, migrations, and repository.
-- Atomic revision-guarded reducer updates in durable storage.
-- Process restart tests against a real database.
+- Schema version 1 Room/SQLite database, execution entity, DAO, and repository are now implemented.
+- Repository updates are guarded by the record revision inside a database transaction; successful updates increment the revision.
+- Robolectric tests cover round-trip serialization, duplicate IDs, stale writers, unfinished-state enumeration, and close/reopen persistence.
+- Migration from schema version 1 onward is not implemented yet; future schema changes must add explicit Room migrations and commit exported schema JSON.
 - Startup reconciliation policy and resource-reference resolver.
 - Production asynchronous Termux adapter.
 - Termux-side atomic create and exact-target verification.
 - UI integration.
 
 ## Next order
-1. Run domain tests for the coordinator hardening.
-2. Review and approve the durable schema and crash-window behavior.
-3. Implement the Room-backed repository and migration tests.
-4. Test process recreation/restart and concurrent updates.
+1. Run CI for the Room-backed repository and persistence tests.
+2. Inspect and commit the generated Room schema JSON for version 1.
+3. Add migration tests whenever the schema changes.
+4. Integrate the durable repository with app lifecycle/startup reconciliation.
 5. Only then implement the Termux RUN_COMMAND adapter and device validation.
 
 No APK installation or device-side operation is required for the current stage.
