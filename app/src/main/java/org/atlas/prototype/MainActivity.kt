@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
+        realExecutionId = prefs.getString("g2_latest_execution_id", null)
 
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
 
@@ -256,6 +257,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     realActionRunning = false
                     realExecutionId = submission.executionId.value
+                    prefs.edit().putString("g2_latest_execution_id", submission.executionId.value).apply()
                     val execution = submission.execution
                     realActionResult = if (execution == null) {
                         "Execution record could not be persisted.\nExecution: ${submission.executionId.value}"
