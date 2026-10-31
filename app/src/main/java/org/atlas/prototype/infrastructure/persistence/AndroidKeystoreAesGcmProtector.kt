@@ -13,6 +13,8 @@ import javax.crypto.spec.GCMParameterSpec
  * The key is non-exportable; only authenticated ciphertext and its IV leave Keystore.
  */
 class AndroidKeystoreAesGcmProtector : PassphraseProtector {
+    override fun hasWrappingKey(): Boolean = getExistingKey() != null
+
     override fun encrypt(passphrase: ByteArray): ProtectedPassphrase {
         require(passphrase.isNotEmpty()) { "Passphrase must not be empty." }
         val cipher = Cipher.getInstance(TRANSFORMATION)
