@@ -32,4 +32,41 @@ interface DirectoryExecutionDao {
 
     @Query("SELECT * FROM execution_events WHERE executionId = :executionId ORDER BY sequence ASC")
     fun getEvents(executionId: String): List<ExecutionEventEntity>
+
+    /**
+     * Removes journal rows only for terminal executions whose latest event is older
+     * than the cutoff. PREPARED, DISPATCHED and UNKNOWN executions are never selected.
+     */
+    @Query("""
+        DELETE FROM execution_events
+        WHERE executionId IN (
+            SELECT e.executionId
+            FROM directory_executions e
+            INNER JOIN execution_events j ON j.executionId = e.executionId
+            WHERE e.status IN ('SUCCEEDED', 'FAILED')
+            GROUP BY e.executionId
+            HAVING MAX(j.occurredAtEpochMillis) < :cutoffEpochMillis
+        )
+    """)
+    fun deleteExpiredTerminalEvents(cutoffEpochMillis: Long): Int
+
+    @Query("""
+        DELETE FROM directory_executions
+        WHERE status IN ('SUCCEEDED', 'FAILED')
+          AND executionId NOT IN (SELECT DISTINCT executionId FROM execution_events)
+    """)
+    fun deleteTerminalExecutionsWithoutEvents(): Int
+
+    @Query("""
+        DELETE FROM directory_executions
+        WHERE status IN ('SUCCEEDED', 'FAILED')
+          AND executionId IN (
+              SELECT e.executionId
+              FROM directory_executions e
+              INNER JOIN execution_events j ON j.executionId = e.executionId
+              GROUP BY e.executionId
+              HAVING MAX(j.occurredAtEpochMillis) < :cutoffEpochMillis
+          )
+    """)
+    fun deleteExpiredTerminalExecutions(cutoffEpochMillis: Long): Int
 }
