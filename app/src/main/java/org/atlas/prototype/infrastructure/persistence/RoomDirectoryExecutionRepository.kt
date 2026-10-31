@@ -38,6 +38,35 @@ class RoomDirectoryExecutionRepository(
     override fun getUnfinished(): List<DirectoryExecution> =
         dao.getUnfinished().map(DirectoryExecutionEntity::toDomain)
 
+    override fun recordPhaseEvent(executionId: ExecutionId, phase: String, outcome: String) {
+        val allowedPhases = setOf(
+            "PARENT_CANONICAL", "PARENT_DIRECTORY", "PARENT_WRITABLE",
+            "CREATE", "VERIFY", "CLASSIFY_CREATE_FAILURE"
+        )
+        val allowedOutcomes = setOf(
+            "DISPATCHED", "CALLBACK_RECEIVED", "RESULT_PROCESSED", "RESULT_UNPARSEABLE"
+        )
+        if (phase !in allowedPhases || outcome !in allowedOutcomes) return
+        database.runInTransaction {
+            if (dao.get(executionId.value) == null) return@runInTransaction
+            dao.appendEvent(
+                ExecutionEventEntity(
+                    eventId = java.util.UUID.randomUUID().toString(),
+                    executionId = executionId.value,
+                    sequence = dao.nextEventSequence(executionId.value),
+                    occurredAtEpochMillis = System.currentTimeMillis(),
+                    eventType = "TERMUX_PHASE",
+                    source = "TERMUX_ADAPTER",
+                    severity = if (outcome == "RESULT_UNPARSEABLE") "WARNING" else "INFO",
+                    schemaVersion = 1,
+                    phase = phase,
+                    outcome = outcome,
+                    errorCategory = null
+                )
+            )
+        }
+    }
+
     private fun appendTransition(
         executionId: String,
         previous: DirectoryExecution?,
