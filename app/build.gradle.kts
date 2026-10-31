@@ -74,6 +74,9 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
+    // SQLCipher 4.15.0 uses AndroidX SQLite 2.6.2; keep compileSdk at 35.
+    implementation("net.zetetic:sqlcipher-android:4.15.0@aar")
+    implementation("androidx.sqlite:sqlite:2.6.2")
     ksp("androidx.room:room-compiler:2.6.1")
     testImplementation("androidx.room:room-testing:2.6.1")
     testImplementation("androidx.test:core:1.6.1")
