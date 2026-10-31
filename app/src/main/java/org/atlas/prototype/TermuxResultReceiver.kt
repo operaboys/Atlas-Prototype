@@ -45,9 +45,8 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.executeDatabaseTask {
             try {
-                // Prefer the correlated callback payload; use SAF result files as the durable fallback.
-                val raw = TermuxResultFiles.readCompleted(context, resultDirectoryId)
-                val parsed = parseG2CallbackResult(intent) ?: raw?.let {
+                // Prefer the correlated callback payload; consult SAF only when it is incomplete.
+                val parsed = parseG2CallbackResult(intent) ?: TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it)
                 }
                 if (parsed == null) {
