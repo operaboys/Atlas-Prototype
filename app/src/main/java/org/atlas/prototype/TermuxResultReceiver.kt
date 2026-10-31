@@ -6,6 +6,27 @@ import android.content.Intent
 import android.os.Bundle
 
 class TermuxResultReceiver : BroadcastReceiver() {
+
+    private fun parseG2CallbackResult(intent: Intent): org.atlas.prototype.infrastructure.termux.ParsedCommandResult? {
+        val root = intent.extras ?: return null
+        val bundles = mutableListOf(root)
+        root.keySet().forEach { key ->
+            val value = runCatching { root.get(key) }.getOrNull()
+            if (value is Bundle) bundles += value
+        }
+        fun value(vararg keys: String): Any? {
+            for (bundle in bundles) for (key in keys) {
+                val found = runCatching { bundle.get(key) }.getOrNull()
+                if (found != null) return found
+            }
+            return null
+        }
+        val exitCode = value("com.termux.plugin_result_bundle_exit_code", "exitCode", "exit_code") as? Int
+            ?: return null
+        val stdout = value("com.termux.plugin_result_bundle_stdout", "stdout") as? String ?: ""
+        return org.atlas.prototype.infrastructure.termux.ParsedCommandResult(exitCode, stdout)
+    }
+
     private fun handleG2Result(context: Context, intent: Intent) {
         val executionId = intent.getStringExtra(
             org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_EXECUTION_ID
@@ -24,8 +45,9 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.executeDatabaseTask {
             try {
+                // Prefer the correlated callback payload; use SAF result files as the durable fallback.
                 val raw = TermuxResultFiles.readCompleted(context, resultDirectoryId)
-                val parsed = raw?.let {
+                val parsed = parseG2CallbackResult(intent) ?: raw?.let {
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it)
                 }
                 if (parsed == null) {
