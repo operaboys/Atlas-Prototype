@@ -38,6 +38,38 @@ class RoomDirectoryExecutionRepository(
     override fun getUnfinished(): List<DirectoryExecution> =
         dao.getUnfinished().map(DirectoryExecutionEntity::toDomain)
 
+    override fun getJournal(executionId: ExecutionId): List<ExecutionJournalEntry> =
+        dao.getEvents(executionId.value).mapNotNull { event ->
+            val type = runCatching { ExecutionJournalEventType.valueOf(event.eventType) }.getOrNull()
+                ?: return@mapNotNull null
+            val source = runCatching { ExecutionJournalSource.valueOf(event.source) }.getOrNull()
+                ?: return@mapNotNull null
+            val severity = runCatching { ExecutionJournalSeverity.valueOf(event.severity) }.getOrNull()
+                ?: return@mapNotNull null
+            val phase = event.phase?.let {
+                runCatching { ExecutionJournalPhase.valueOf(it) }.getOrNull()
+            }
+            val outcome = event.outcome?.let {
+                runCatching { ExecutionJournalOutcome.valueOf(it) }.getOrNull()
+            }
+            val category = event.errorCategory?.let {
+                runCatching { ActionErrorCategory.valueOf(it) }.getOrNull()
+            }
+            if (event.phase != null && phase == null) return@mapNotNull null
+            if (event.outcome != null && outcome == null) return@mapNotNull null
+            if (event.errorCategory != null && category == null) return@mapNotNull null
+            ExecutionJournalEntry(
+                sequence = event.sequence,
+                occurredAtEpochMillis = event.occurredAtEpochMillis,
+                type = type,
+                source = source,
+                severity = severity,
+                phase = phase,
+                outcome = outcome,
+                errorCategory = category
+            )
+        }
+
     override fun recordPhaseEvent(
         executionId: ExecutionId,
         phase: ExecutionJournalPhase,
