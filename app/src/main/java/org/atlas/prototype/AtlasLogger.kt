@@ -24,17 +24,13 @@ object AtlasLogger {
     )
 
     @Volatile private var appContext: Context? = null
-    @Volatile private var initialized = false
 
     fun initialize(context: Context) {
         val app = context.applicationContext
         synchronized(this) {
             appContext = app
-            if (!initialized) {
-                // The legacy free-form log may contain private output, paths or exception text.
-                runCatching { File(app.filesDir, LEGACY_FILE_NAME).delete() }
-                initialized = true
-            }
+            // The legacy free-form log may contain private output, paths or exception text.
+            runCatching { File(app.filesDir, LEGACY_FILE_NAME).delete() }
         }
         log("app", "Atlas Prototype started")
     }
