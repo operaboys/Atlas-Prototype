@@ -61,6 +61,20 @@ jobs:
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      - name: Publish generated Room schema
+        run: |
+          set -euo pipefail
+          test -s app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/2.json
+          cat app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/2.json
+
+      - name: Upload Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-execution-room-schema-v2
+          path: app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/2.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build debug APK with stable signature
         run: gradle --no-daemon assembleDebug
 
