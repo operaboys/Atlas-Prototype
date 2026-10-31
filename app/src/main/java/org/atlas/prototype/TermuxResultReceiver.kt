@@ -89,7 +89,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val executionId = intent.getStringExtra("org.atlas.prototype.EXTRA_EXECUTION_ID") ?: "missing"
         val root = intent.extras
         if (root == null) {
-            PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
+            PrototypeResultStore.publish("Termux callback received without result data. No diagnostic payload was copied or stored.")
             return
         }
 
