@@ -1,6 +1,6 @@
 # G2 — Durable execution repository and startup recovery
 
-Status: Room persistence implemented and tested; application startup recovery integrated.
+Status: Room persistence implemented and tested; application startup recovery integrated; generated Room schema committed.
 Repository: `operaboys/Atlas-Prototype`, branch `main`.
 
 ## Startup behavior
@@ -19,9 +19,19 @@ This is intentionally not a retry mechanism. A crash can happen before or after 
 - A second recovery pass is idempotent.
 - Existing Room repository tests continue to cover persistence, revisions, and close/reopen behavior.
 
+The GitHub Actions run for startup recovery completed successfully:
+- Workflow run: `41205708764`
+- Commit under test: `6d7bda742058301643fba38ffc8ca5cf1f592523`
+- Result: all job steps succeeded, including unit tests and Room schema export.
+
 ## Schema artifact
 
-The G2 test workflow uploads the KSP-generated Room schema as the `room-schema-v1` artifact. Commit the exact generated JSON from that artifact; do not hand-author or synthesize the Room identity hash.
+The exact KSP-generated Room schema JSON was downloaded from artifact `room-schema-v1` (artifact ID `13044368189`) produced by workflow run `41205708764`.
+
+It is committed unchanged at:
+`app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/1.json`
+
+The generated file's SHA-256 is `51f7b884da15556ca146dd46b35b77cd256bd572290e71e2797699ee5a29fba4`. Its Git blob SHA is `557be30d265f3784d88875a7f0622972ebb4ac4d`. The Room identity hash is retained exactly as generated; it was not hand-authored.
 
 ## Boundaries still open
 
@@ -31,9 +41,12 @@ The G2 test workflow uploads the KSP-generated Room schema as the `room-schema-v
 - The existing Experiment 5 SAF result-file recovery remains a separate prototype path and is not treated as proof of G2 execution completion.
 - No final architecture decision is implied by this prototype integration.
 
-## Next sequence
+## Completed sequence
 
 1. Verify the CI run and download the generated Room schema artifact.
 2. Commit the generated schema JSON unchanged.
 3. Review startup recovery behavior and test evidence.
-4. Only after that, design the Termux adapter and exact-target verifier.
+
+## Next sequence
+
+Design the Termux adapter and exact-target verifier before implementation. The design must define how a dispatch is correlated to its original execution ID, what evidence is authoritative for success or failure, how ambiguity remains UNKNOWN, and how duplicate dispatch is prevented. Do not introduce automatic retry as a substitute for reconciliation.
