@@ -6,6 +6,9 @@ import java.util.concurrent.Executors
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
+import org.atlas.prototype.domain.files.AsyncCreateDirectoryCoordinator
+import org.atlas.prototype.domain.files.CreateDirectoryValidator
+import org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
@@ -24,6 +27,15 @@ class AtlasPrototypeApplication : Application() {
 
     val executionRepository: RoomDirectoryExecutionRepository by lazy {
         RoomDirectoryExecutionRepository(executionDatabase)
+    }
+
+    /** G2 real adapter path; callers must submit on executeDatabaseTask, never the UI thread. */
+    val termuxCreateDirectoryCoordinator: AsyncCreateDirectoryCoordinator by lazy {
+        AsyncCreateDirectoryCoordinator(
+            CreateDirectoryValidator(),
+            TermuxCreateDirectoryAdapter(applicationContext),
+            executionRepository
+        )
     }
 
     override fun onCreate() {
