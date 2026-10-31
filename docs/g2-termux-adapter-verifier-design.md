@@ -311,3 +311,41 @@ This is stronger than merely seeing the permission in Android settings. Asking t
 
 Scope limits remain: Experiment 5 validates the existing prototype commands and result-recovery path, not the future CreateDirectory adapter's mkdir/stat command contract, its path resolver, or its exact-target verifier. Revalidate service/permission only if the installed app/Termux environment changes or a new preflight failure is observed.
 
+
+
+## 16. On-device canonicalization behavior evidence
+
+Date: 2026-10-31
+
+The user ran the following read-only checks in the same Termux probe fixture:
+
+```sh
+command -v realpath
+realpath -e "$HOME/atlas-g2-probe.2dZs6S/child"
+realpath -e "$HOME/atlas-g2-probe.2dZs6S/symlink"
+stat -c '%F' -- "$HOME/atlas-g2-probe.2dZs6S/symlink"
+```
+
+Observed output, in command order:
+
+```text
+/data/data/com.termux/files/usr/bin/realpath
+/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S/child
+/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S/child
+symbolic link
+```
+
+What this establishes:
+
+1. `realpath` is available at `/data/data/com.termux/files/usr/bin/realpath` in the tested Termux installation.
+2. `realpath -e` resolves the existing `child` directory to its canonical absolute path.
+3. `realpath -e` on the symlink returns the canonical path of its target, which is the same `child` directory.
+4. Plain `stat -c '%F' --` on the symlink itself reports `symbolic link`, so the verifier can distinguish the link object from its resolved target when it uses `stat` on the original target path.
+
+This supports a resolver design that canonicalizes the selected fixture parent and compares it against the one exact approved fixture path, while separately using non-dereferencing `stat` to reject a target that is itself a symlink.
+
+Limitations:
+
+- This probe used an existing directory and symlink. It does not establish behavior for missing paths, permission failures, malformed paths, or a symlink swapped concurrently between preflight and create.
+- `realpath` followed by a later `mkdir` is not an atomic filesystem transaction. The implementation must keep the scope restricted to the one fixed, app-prepared fixture and must not claim protection against a hostile concurrent actor able to mutate that fixture between checks.
+- Before adapter completion, tests must cover exact fixture-path comparison, symlinked fixture rejection, absent target handling, and the `stat` output parser. If the required threat model includes hostile concurrent mutation of the Termux home, this command-based design is insufficient and must be revised rather than described as race-free.
