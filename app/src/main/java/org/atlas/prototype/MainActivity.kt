@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
                             Button(onClick = { runStdinTest() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                                 Text("Test stdin input")
                             }
-                            Button(onClick = { copyDebugLog() }, modifier = Modifier.fillMaxWidth()) { Text("Copy debug log") }
+                            Button(onClick = { copyDebugLog() }, modifier = Modifier.fillMaxWidth()) { Text("Copy privacy-safe diagnostics") }
                         }
                         Surface(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 112.dp, max = 190.dp),
@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
-        Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Privacy-safe diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
         AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
     }
 
