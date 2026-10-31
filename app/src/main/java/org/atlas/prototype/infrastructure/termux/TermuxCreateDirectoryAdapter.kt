@@ -221,7 +221,7 @@ class TermuxCreateDirectoryAdapter(
 
         private fun isSingleDirectoryName(name: String): Boolean =
             name.isNotBlank() && name != "." && name != ".." &&
-                name.none { it == '/' || it == '\\\\' || it.isISOControl() }
+                name.none { it == '/' || it == '\\' || it.isISOControl() }
 
         private fun fail(repository: DirectoryExecutionRepository, id: ExecutionId, category: ActionErrorCategory, message: String) {
             val current = repository.get(id) ?: return
