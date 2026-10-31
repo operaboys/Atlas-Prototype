@@ -135,8 +135,9 @@ class TermuxCreateDirectoryAdapter(
             if (context.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("RUN_COMMAND permission is no longer granted.")
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(command)
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(command)
             else context.startService(command)
+            if (started == null) throw IllegalStateException("Android did not start the Termux RUN_COMMAND service.")
             val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
                 ?: throw IllegalStateException("Atlas application runtime is unavailable.")
             app.armTermuxStageTimeout(executionId)
