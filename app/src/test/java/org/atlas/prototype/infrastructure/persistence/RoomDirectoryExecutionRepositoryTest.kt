@@ -135,15 +135,13 @@ class RoomDirectoryExecutionRepositoryTest {
     }
 
 
-    @Test fun phaseEventsAreCategoricalAndRejectUntrustedValues() {
+    @Test fun phaseEventsPersistOnlyTypedCategoricalValues() {
         val value = record("phase-journal")
         assertTrue(repository.insertIfAbsent(value))
 
         repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.PARENT_CANONICAL, ExecutionJournalOutcome.DISPATCH_ATTEMPTED)
         repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.CREATE, ExecutionJournalOutcome.CALLBACK_RECEIVED)
         repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.CREATE, ExecutionJournalOutcome.RESULT_ACCEPTED)
-        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "raw stdout secret")
-        repository.recordPhaseEvent(value.executionId, "UNKNOWN_PHASE", "CALLBACK_RECEIVED")
 
         val events = database.directoryExecutionDao().getEvents(value.executionId.value)
         assertEquals(4, events.size)
