@@ -2,6 +2,33 @@ package org.atlas.prototype.domain.files
 
 enum class DirectoryExecutionStatus { PREPARED, DISPATCHED, SUCCEEDED, FAILED, UNKNOWN }
 
+
+enum class ExecutionJournalEventType {
+    EXECUTION_PREPARED, DISPATCH_ACCEPTED, COMPLETION_VERIFIED,
+    COMPLETION_FAILED, OUTCOME_UNCERTAIN, TERMUX_PHASE
+}
+enum class ExecutionJournalSource { COORDINATOR, EXECUTION_REPOSITORY, TERMUX_ADAPTER }
+enum class ExecutionJournalSeverity { INFO, WARNING, ERROR }
+enum class ExecutionJournalPhase {
+    PARENT_CANONICAL, PARENT_DIRECTORY, PARENT_WRITABLE, CREATE, VERIFY, CLASSIFY_CREATE_FAILURE
+}
+enum class ExecutionJournalOutcome {
+    PREPARED, DISPATCHED, SUCCEEDED, FAILED, UNKNOWN,
+    DISPATCH_ATTEMPTED, CALLBACK_RECEIVED, RESULT_ACCEPTED, RESULT_UNPARSEABLE
+}
+
+/** Read-only, privacy-bounded view of a persisted execution event. */
+data class ExecutionJournalEntry(
+    val sequence: Long,
+    val occurredAtEpochMillis: Long,
+    val type: ExecutionJournalEventType,
+    val source: ExecutionJournalSource,
+    val severity: ExecutionJournalSeverity,
+    val phase: ExecutionJournalPhase?,
+    val outcome: ExecutionJournalOutcome?,
+    val errorCategory: ActionErrorCategory?
+)
+
 /** Immutable, platform-neutral snapshot needed to reconcile the exact requested target. */
 data class DirectoryExecutionRequestSnapshot(
     val parentReferenceId: String,
