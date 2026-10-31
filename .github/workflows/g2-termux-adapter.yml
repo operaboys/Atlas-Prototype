@@ -62,6 +62,11 @@ jobs:
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      - name: Verify committed Room schema matches generated output
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/2.json
+
       - name: Publish generated Room schema
         run: |
           set -euo pipefail
