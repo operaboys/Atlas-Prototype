@@ -1,0 +1,43 @@
+name: G2 Termux Adapter Checks
+
+on:
+  push:
+    branches:
+      - 'g2/**'
+    paths:
+      - 'app/src/main/java/org/atlas/prototype/domain/**'
+      - 'app/src/main/java/org/atlas/prototype/infrastructure/**'
+      - 'app/src/main/java/org/atlas/prototype/TermuxResultReceiver.kt'
+      - 'app/src/main/java/org/atlas/prototype/AtlasPrototypeApplication.kt'
+      - 'app/src/test/**'
+      - 'app/build.gradle.kts'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/g2-termux-adapter.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
