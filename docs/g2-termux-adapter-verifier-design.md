@@ -266,3 +266,31 @@ Limitations:
 - The `stat` output is suitable evidence for a prototype verifier, but the adapter must still define a bounded, unambiguous machine-readable result contract and handle command/result failure as UNKNOWN when dispatch may have occurred.
 - The exact binary paths above are observed in this user's current Termux installation and must not be assumed portable to every Termux installation.
 
+
+
+## 14. RUN_COMMAND policy and manifest preflight evidence
+
+Date: 2026-10-31
+
+The user inspected the effective Termux setting with a read-only parser. Observed output:
+
+```text
+ALLOW_EXTERNAL_APPS=true
+```
+
+This confirms that the effective `allow-external-apps` value in the user's current `$HOME/.termux/termux.properties` is `true`. No setting was changed as part of this check.
+
+The current `app/src/main/AndroidManifest.xml` on `main` was also inspected. It declares:
+
+- `<uses-permission android:name="com.termux.permission.RUN_COMMAND" />`
+- package visibility for `com.termux` under `<queries>`.
+
+These are manifest declarations, not proof of runtime permission grant or service resolution.
+
+Still unverified on the device:
+
+1. Android has actually granted `com.termux.permission.RUN_COMMAND` to the installed Atlas app.
+2. The installed Termux package exposes and resolves `com.termux.app.RunCommandService` for the expected intent.
+3. A real Atlas build can dispatch a harmless, controlled test command and receive a correctly correlated result.
+
+Do not change Termux policy or grant permissions automatically. Confirm the runtime permission in Android app settings before proceeding.
