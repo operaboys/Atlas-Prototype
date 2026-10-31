@@ -87,21 +87,17 @@ class TermuxResultReceiver : BroadcastReceiver() {
         }
         AtlasLogger.initializeIfNeeded(context)
         val executionId = intent.getStringExtra("org.atlas.prototype.EXTRA_EXECUTION_ID") ?: "missing"
-        AtlasLogger.log("callback", "Receiver entered; executionId=$executionId; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; action=${intent.action}; extrasPresent=${intent.extras != null}")
         val root = intent.extras
         if (root == null) {
-            AtlasLogger.log("callback", "Callback has no extras bundle")
             PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
             return
         }
 
-        AtlasLogger.log("callback", "Callback extras received; executionId=$executionId; topLevelKeys=${root.keySet().sorted().joinToString(",")}")
         val bundles = mutableListOf<Bundle>()
         bundles.add(root)
         for (key in root.keySet()) {
             val value = runCatching { root.get(key) }.getOrNull()
             if (value is Bundle) {
-                AtlasLogger.log("callback", "Nested bundle '$key' keys: ${value.keySet().sorted().joinToString(",")}")
                 bundles.add(value)
             }
         }
@@ -132,10 +128,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val errorCodeValue = findValue("com.termux.plugin_result_bundle_err", "err")
         val exitCode = findInt("com.termux.plugin_result_bundle_exit_code", "exitCode", "exit_code")
 
-        AtlasLogger.log(
-            "callback",
-            "Parsed result; executionId=$executionId; stdout=${stdout?.take(1200) ?: "<null>"}; stderr=${stderr?.take(1200) ?: "<null>"}; exitCode=${exitCode ?: "missing"}; errmsg=${errorMessage?.take(1200) ?: "<null>"}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValue=${errorCodeValue ?: "missing"}"
-        )
+
 
         val display = buildString {
             if (!stdout.isNullOrBlank()) append(stdout.trimEnd())
@@ -156,11 +149,10 @@ class TermuxResultReceiver : BroadcastReceiver() {
             }
 
             if (isBlank()) {
-                append("Termux callback received, but output fields were not recognized. Tap Copy debug log and share it for diagnosis.")
+                append("Termux callback received, but output fields were not recognized.")
             }
         }
 
-        AtlasLogger.log("callback", "Result parsed and ready for in-memory UI publication; executionId=$executionId; displayLength=${display.length}")
         PrototypeResultStore.publish(display)
     }
 }
