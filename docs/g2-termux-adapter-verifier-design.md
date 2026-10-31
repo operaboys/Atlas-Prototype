@@ -388,6 +388,7 @@ Initial implementation files:
 - `app/src/main/java/org/atlas/prototype/infrastructure/termux/TermuxCreateDirectoryAdapter.kt`
 - `app/src/main/java/org/atlas/prototype/TermuxResultReceiver.kt` (G2 callback route; existing Experiment 5 receiver path retained)
 - `app/src/main/java/org/atlas/prototype/AtlasPrototypeApplication.kt` (application composition root and serialized database executor)
+- `app/src/main/java/org/atlas/prototype/presentation/createdirectory/AsyncCreateDirectoryPresenter.kt` (presentation boundary; UI does not call the coordinator or repository directly)
 - `app/src/test/java/org/atlas/prototype/infrastructure/termux/TermuxCommandResultParserTest.kt`
 - `.github/workflows/g2-termux-adapter.yml`
 
