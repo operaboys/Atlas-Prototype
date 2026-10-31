@@ -114,9 +114,15 @@ Transport-specific exceptions and Termux internal error codes must be mapped in 
 - Terminal-state protection.
 - Unit tests for these reducer behaviors.
 
-## 9. Not implemented yet
+## 9. Implemented after initial design
 
-- Asynchronous adapter interface/dispatcher.
+- Asynchronous adapter interface and coordinator.
+- Request snapshot retained with each prepared execution.
+- Coordinator invokes external adapter outside its lock and buffers callback races.
+- Repository update failures are surfaced rather than silently ignored.
+
+## 10. Not implemented yet
+
 - Durable execution repository.
 - Android RUN_COMMAND service adapter.
 - PendingIntent callback integration for CreateDirectory.
@@ -125,11 +131,11 @@ Transport-specific exceptions and Termux internal error codes must be mapped in 
 - UI states for pending/unknown/reconciled outcomes.
 - Device evidence required by the Termux Test Card.
 
-## 10. Next sequence
+## 11. Next sequence
 
-1. Run the domain reducer tests in CI.
-2. Add an infrastructure-neutral asynchronous port/dispatcher contract and fake async adapter.
-3. Add durable execution record/repository design before platform dispatch.
+1. Run coordinator concurrency and persistence-failure tests in CI.
+2. Implement the approved durable execution schema and Room-backed repository.
+3. Test process restart and revision-guarded updates.
 4. Implement Termux adapter with fixed operation and safely separated arguments.
 5. Integrate callback/result files and independent Termux-side verification.
 6. Execute the device Test Card.
