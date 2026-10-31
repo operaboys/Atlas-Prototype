@@ -7,7 +7,7 @@ import java.util.UUID
 @JvmInline value class ActionVersion(val value: Int)
 
 enum class LocationKind { TERMUX_PATH, ANDROID_PATH, DOCUMENT_URI }
-enum class ContextProvenance { EXPLICIT_SELECTION }
+enum class ContextProvenance { EXPLICIT_SELECTION, ACTIVE_CONTEXT_RESOLUTION }
 data class ParentLocationRef(val referenceId: String, val kind: LocationKind, val provenance: ContextProvenance)
 enum class ConflictPolicy { CREATE_ONLY }
 data class CreateDirectoryInput(val parent: ParentLocationRef, val directoryName: String, val conflictPolicy: ConflictPolicy = ConflictPolicy.CREATE_ONLY)
