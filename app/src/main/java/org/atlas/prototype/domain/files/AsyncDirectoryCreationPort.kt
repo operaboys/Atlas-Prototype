@@ -2,8 +2,10 @@ package org.atlas.prototype.domain.files
 
 /**
  * A transport-neutral submission boundary. Implementations may complete later and must
- * report every event with the original execution ID. They must never block waiting for
- * filesystem completion.
+ * correlate every result with the original execution ID. The event sink supports in-process
+ * completion; adapters with durable OS callbacks may apply events through the shared execution
+ * repository/reducer so callback handling survives process recreation. They must never block
+ * waiting for filesystem completion.
  */
 sealed interface DirectoryDispatchReceipt {
     data object Accepted : DirectoryDispatchReceipt
