@@ -409,4 +409,4 @@ Important validation still outstanding:
 - Verify that the Termux result-file writer accepts the exact per-stage SAF directories and that callbacks arrive with files complete.
 - Prepare the fixed disposable fixture path manually and execute TCD-01/TCD-02 plus failure and callback-loss cases.
 - Review the race window between `realpath`/preflight and `mkdir`; no atomic no-symlink traversal guarantee is claimed.
-- The initial adapter dispatch is queued on the application's serialized database executor. The caller must submit the coordinator work on that executor as well; never invoke synchronous Room repository operations from the UI thread.
+- The UI submits through `AsyncCreateDirectoryPresenter` on the application's serialized executor. The adapter performs SAF result-folder creation and the Android service-start call synchronously within that background task, so `Accepted` is returned only after the start call succeeds. Never invoke synchronous Room repository operations from the UI thread.
