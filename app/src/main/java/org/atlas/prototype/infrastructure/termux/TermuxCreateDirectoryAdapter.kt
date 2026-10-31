@@ -108,9 +108,9 @@ class TermuxCreateDirectoryAdapter(
                 TermuxCreateDirectoryPhase.VERIFY, TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE -> "/data/data/com.termux/files/usr/bin/stat" to arrayOf("-c", "%F", "--", target)
             }
 
-            val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
+            val journalApp = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
                 ?: throw IllegalStateException("Atlas application runtime is unavailable.")
-            app.executionRepository.recordPhaseEvent(executionId, phase.name, "DISPATCHED")
+            journalApp.executionRepository.recordPhaseEvent(executionId, phase.name, "DISPATCHED")
             val resultDirectoryId = UUID.randomUUID().toString()
             val resultDirectory = TermuxResultFiles.createExecutionDirectory(context, resultDirectoryId)
             val callbackIntent = Intent(context, TermuxResultReceiver::class.java)
