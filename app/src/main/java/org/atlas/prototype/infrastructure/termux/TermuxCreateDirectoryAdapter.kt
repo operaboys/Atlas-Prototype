@@ -208,7 +208,7 @@ class TermuxCreateDirectoryAdapter(
                 }
                 TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE -> {
                     val type = result.stdout.trim()
-                    if (result.exitCode == 0 && type in setOf("directory", "regular file", "symbolic link")) {
+                    if (result.exitCode == 0 && type.isNotBlank()) {
                         fail(repository, executionId, ActionErrorCategory.CONFLICT, "A filesystem object already exists at the requested target.")
                     } else {
                         fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "Termux could not create the requested directory.")
