@@ -16,7 +16,7 @@ object EncryptedAtlasExecutionDatabaseFactory {
         passphraseProvider: DatabasePassphraseProvider
     ): AtlasExecutionDatabase {
         require(databaseName.isNotBlank()) { "Database name must not be blank." }
-        require(!databaseName.contains('/') && !databaseName.contains('\\\\')) {
+        require(!databaseName.contains('/') && !databaseName.contains('\\')) {
             "Database name must be a simple app-private filename."
         }
 
