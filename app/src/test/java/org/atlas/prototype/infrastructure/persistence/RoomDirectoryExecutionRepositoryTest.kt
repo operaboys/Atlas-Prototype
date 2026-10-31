@@ -133,6 +133,29 @@ class RoomDirectoryExecutionRepositoryTest {
         assertEquals(listOf(1L, 2L), events.map { it.sequence })
     }
 
+
+    @Test fun phaseEventsAreCategoricalAndRejectUntrustedValues() {
+        val value = record("phase-journal")
+        assertTrue(repository.insertIfAbsent(value))
+
+        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "DISPATCHED")
+        repository.recordPhaseEvent(value.executionId, "CREATE", "CALLBACK_RECEIVED")
+        repository.recordPhaseEvent(value.executionId, "CREATE", "RESULT_PROCESSED")
+        repository.recordPhaseEvent(value.executionId, "/private/path", "raw stdout secret")
+        repository.recordPhaseEvent(value.executionId, "UNKNOWN_PHASE", "CALLBACK_RECEIVED")
+
+        val events = database.directoryExecutionDao().getEvents(value.executionId.value)
+        assertEquals(4, events.size)
+        assertEquals(listOf(1L, 2L, 3L, 4L), events.map { it.sequence })
+        assertEquals(listOf(
+            "EXECUTION_PREPARED", "TERMUX_PHASE", "TERMUX_PHASE", "TERMUX_PHASE"
+        ), events.map { it.eventType })
+        assertEquals("PARENT_CANONICAL", events[1].phase)
+        assertEquals("DISPATCHED", events[1].outcome)
+        assertFalse(events.toString().contains("private/path"))
+        assertFalse(events.toString().contains("raw stdout secret"))
+    }
+
     @Test fun recordsSurviveDatabaseCloseAndReopen() {
         val name = "execution-restart-test.db"
         context.deleteDatabase(name)
