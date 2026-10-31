@@ -55,19 +55,16 @@ class TermuxCreateDirectoryAdapter(
             request.directoryName,
             request.conflictPolicy
         )
-        // SAF result-folder creation and RUN_COMMAND dispatch are kept off the caller/UI thread.
-        app.executeDatabaseTask {
-            try {
-                dispatchPhase(context, request.executionId, TermuxCreateDirectoryPhase.PARENT_CANONICAL, snapshot)
-            } catch (error: Exception) {
-                markUnknown(
-                    app.executionRepository,
-                    request.executionId,
-                    "Initial Termux dispatch could not be confirmed: ${error.javaClass.simpleName}"
-                )
-            }
+        // The coordinator is invoked on the application's serialized executor, so SAF and
+        // service dispatch stay off the UI thread and Accepted means Android accepted the start call.
+        return try {
+            dispatchPhase(context, request.executionId, TermuxCreateDirectoryPhase.PARENT_CANONICAL, snapshot)
+            DirectoryDispatchReceipt.Accepted
+        } catch (error: SecurityException) {
+            DirectoryDispatchReceipt.Rejected("Android rejected the Termux dispatch: ${error.javaClass.simpleName}")
+        } catch (error: Exception) {
+            DirectoryDispatchReceipt.Rejected("Termux dispatch could not be started: ${error.javaClass.simpleName}")
         }
-        return DirectoryDispatchReceipt.Accepted
     }
 
     companion object {
