@@ -65,7 +65,8 @@ class AsyncCreateDirectoryCoordinator(
                     applyEventLocked(DirectoryExecutionEvent.DispatchRejected(id, receipt.reason))
                 } else {
                     applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(id, "Dispatch receipt contradicted an early callback."))
-                    buffered.forEach(::applyEventLocked)
+                    // A rejection is authoritative only when no callback was emitted.
+                    // Conflicting evidence remains UNKNOWN; do not promote it to success.
                 }
             }
             null -> {
