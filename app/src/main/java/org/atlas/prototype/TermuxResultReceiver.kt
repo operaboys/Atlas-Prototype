@@ -66,7 +66,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
                         app.executionRepository, id, "Termux callback arrived without a complete, parseable result record."
                     )
                 } else {
-                    app.executionRepository.recordPhaseEvent(id, phase.name, "RESULT_PROCESSED")
+                    app.executionRepository.recordPhaseEvent(id, phase.name, "RESULT_ACCEPTED")
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
                         context, id, phase, parsed
                     )
