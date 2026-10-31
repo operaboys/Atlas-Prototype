@@ -44,7 +44,7 @@ class RoomDirectoryExecutionRepository(
             "CREATE", "VERIFY", "CLASSIFY_CREATE_FAILURE"
         )
         val allowedOutcomes = setOf(
-            "DISPATCHED", "CALLBACK_RECEIVED", "RESULT_PROCESSED", "RESULT_UNPARSEABLE"
+            "DISPATCH_ATTEMPTED", "CALLBACK_RECEIVED", "RESULT_ACCEPTED", "RESULT_UNPARSEABLE"
         )
         if (phase !in allowedPhases || outcome !in allowedOutcomes) return
         database.runInTransaction {
