@@ -153,6 +153,11 @@ class RoomDirectoryExecutionRepositoryTest {
         assertEquals("DISPATCH_ATTEMPTED", events[1].outcome)
         assertFalse(events.toString().contains("private/path"))
         assertFalse(events.toString().contains("raw stdout secret"))
+        val journal = repository.getJournal(value.executionId)
+        assertEquals(4, journal.size)
+        assertEquals(ExecutionJournalEventType.EXECUTION_PREPARED, journal.first().type)
+        assertEquals(ExecutionJournalPhase.PARENT_CANONICAL, journal[1].phase)
+        assertEquals(ExecutionJournalOutcome.RESULT_ACCEPTED, journal.last().outcome)
     }
 
 
