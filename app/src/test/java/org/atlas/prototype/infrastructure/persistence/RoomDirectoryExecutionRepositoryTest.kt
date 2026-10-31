@@ -218,6 +218,50 @@ class RoomDirectoryExecutionRepositoryTest {
         context.deleteDatabase(name)
     }
 
+
+    @Test fun retentionDeletesOnlyExpiredTerminalExecutionsAndTheirJournal() {
+        val expiredSuccess = record("expired-success", DirectoryExecutionStatus.SUCCEEDED)
+        val expiredFailure = record("expired-failure", DirectoryExecutionStatus.FAILED)
+        val activePrepared = record("active-prepared", DirectoryExecutionStatus.PREPARED)
+        val activeUnknown = record("active-unknown", DirectoryExecutionStatus.UNKNOWN)
+        val recentFailure = record("recent-failure", DirectoryExecutionStatus.FAILED)
+        listOf(expiredSuccess, expiredFailure, activePrepared, activeUnknown, recentFailure)
+            .forEach { assertTrue(repository.insertIfAbsent(it)) }
+
+        val cutoff = System.currentTimeMillis() - 86_400_000L
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE execution_events SET occurredAtEpochMillis = ? WHERE executionId IN (?, ?)",
+            arrayOf(cutoff - 1L, "expired-success", "expired-failure")
+        )
+
+        val result = ExecutionRetentionManager(database).pruneBefore(cutoff)
+        assertEquals(2, result.executionsDeleted)
+        assertEquals(2, result.orphanedEventsDeleted)
+
+        assertNull(repository.get(expiredSuccess.executionId))
+        assertNull(repository.get(expiredFailure.executionId))
+        assertNotNull(repository.get(activePrepared.executionId))
+        assertNotNull(repository.get(activeUnknown.executionId))
+        assertNotNull(repository.get(recentFailure.executionId))
+        assertTrue(database.directoryExecutionDao().getEvents("expired-success").isEmpty())
+        assertTrue(database.directoryExecutionDao().getEvents("expired-failure").isEmpty())
+        assertEquals(1, repository.getJournal(activePrepared.executionId).size)
+        assertEquals(1, repository.getJournal(activeUnknown.executionId).size)
+    }
+
+    @Test fun retentionRejectsFutureCutoffWithoutChangingData() {
+        val value = record("future-cutoff", DirectoryExecutionStatus.SUCCEEDED)
+        assertTrue(repository.insertIfAbsent(value))
+        try {
+            ExecutionRetentionManager(database).pruneBefore(System.currentTimeMillis() + 60_000L)
+            fail("Future cutoff must be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected: no cleanup is performed for an invalid cutoff.
+        }
+        assertNotNull(repository.get(value.executionId))
+        assertEquals(1, repository.getJournal(value.executionId).size)
+    }
+
     @Test fun recordsSurviveDatabaseCloseAndReopen() {
         val name = "execution-restart-test.db"
         context.deleteDatabase(name)
