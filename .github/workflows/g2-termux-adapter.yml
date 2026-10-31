@@ -36,8 +36,36 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare stable Atlas signing key
+        env:
+          ATLAS_KEYSTORE_BASE64: ${{ secrets.ATLAS_KEYSTORE_BASE64 }}
+          ATLAS_KEY_ALIAS: ${{ secrets.ATLAS_KEY_ALIAS }}
+          ATLAS_KEYSTORE_PASSWORD: ${{ secrets.ATLAS_KEYSTORE_PASSWORD }}
+          ATLAS_KEY_PASSWORD: ${{ secrets.ATLAS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ATLAS_KEYSTORE_BASE64" || { echo "Missing repository secret: ATLAS_KEYSTORE_BASE64"; exit 1; }
+          test -n "$ATLAS_KEY_ALIAS" || { echo "Missing repository secret: ATLAS_KEY_ALIAS"; exit 1; }
+          test -n "$ATLAS_KEYSTORE_PASSWORD" || { echo "Missing repository secret: ATLAS_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$ATLAS_KEY_PASSWORD" || { echo "Missing repository secret: ATLAS_KEY_PASSWORD"; exit 1; }
+          printf '%s' "$ATLAS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/atlas-upload.jks"
+          test -s "$RUNNER_TEMP/atlas-upload.jks"
+          chmod 600 "$RUNNER_TEMP/atlas-upload.jks"
+          echo "ATLAS_SIGNING_STORE_FILE=$RUNNER_TEMP/atlas-upload.jks" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_KEY_ALIAS=$ATLAS_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_STORE_PASSWORD=$ATLAS_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_KEY_PASSWORD=$ATLAS_KEY_PASSWORD" >> "$GITHUB_ENV"
+
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Build debug APK with stable signature
         run: gradle --no-daemon assembleDebug
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-g2-termux-adapter-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
