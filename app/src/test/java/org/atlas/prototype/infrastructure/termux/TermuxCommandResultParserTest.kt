@@ -50,4 +50,24 @@ class TermuxCommandResultParserTest {
     fun rejectsMissingExitCodeRatherThanGuessingSuccess() {
         assertNull(TermuxCommandResultParser.parse("Recovered from Termux result files.\nstdout:\ndirectory"))
     }
+    @Test
+    fun rejectsResultFilesFromAnotherStageDirectory() {
+        val raw = """
+            Recovered from Termux result files.
+            Execution ID: 123e4567-e89b-12d3-a456-426614174000
+            Termux internal err: 0
+            Exit code: 0
+
+            stdout:
+            directory
+        """.trimIndent()
+
+        assertNull(
+            TermuxCommandResultParser.parse(
+                raw,
+                "123e4567-e89b-12d3-a456-426614174001"
+            )
+        )
+    }
+
 }
