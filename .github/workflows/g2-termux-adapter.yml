@@ -8,6 +8,7 @@ on:
       - 'app/src/main/java/org/atlas/prototype/domain/**'
       - 'app/src/main/java/org/atlas/prototype/infrastructure/**'
       - 'app/src/main/java/org/atlas/prototype/TermuxResultReceiver.kt'
+      - 'app/src/main/java/org/atlas/prototype/MainActivity.kt'
       - 'app/src/main/java/org/atlas/prototype/AtlasPrototypeApplication.kt'
       - 'app/src/test/**'
       - 'app/build.gradle.kts'
