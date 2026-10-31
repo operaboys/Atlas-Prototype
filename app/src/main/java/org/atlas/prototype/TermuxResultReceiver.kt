@@ -43,7 +43,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
         val app = context.applicationContext as? AtlasPrototypeApplication ?: return
         app.clearTermuxStageTimeout(id)
-        app.executionRepository.recordPhaseEvent(id, phase.name, "CALLBACK_RECEIVED")
+        app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.CALLBACK_RECEIVED)
         val pending = goAsync()
         app.executeDatabaseTask {
             try {
@@ -61,12 +61,12 @@ class TermuxResultReceiver : BroadcastReceiver() {
                         org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it, resultDirectoryId)
                     }
                 if (parsed == null) {
-                    app.executionRepository.recordPhaseEvent(id, phase.name, "RESULT_UNPARSEABLE")
+                    app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.RESULT_UNPARSEABLE)
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
                         app.executionRepository, id, "Termux callback arrived without a complete, parseable result record."
                     )
                 } else {
-                    app.executionRepository.recordPhaseEvent(id, phase.name, "RESULT_ACCEPTED")
+                    app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.RESULT_ACCEPTED)
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
                         context, id, phase, parsed
                     )
