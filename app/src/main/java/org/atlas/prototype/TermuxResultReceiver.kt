@@ -42,6 +42,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
         }.getOrNull() ?: return
         val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
         val app = context.applicationContext as? AtlasPrototypeApplication ?: return
+        app.clearTermuxStageTimeout(id)
         val pending = goAsync()
         app.executeDatabaseTask {
             try {
