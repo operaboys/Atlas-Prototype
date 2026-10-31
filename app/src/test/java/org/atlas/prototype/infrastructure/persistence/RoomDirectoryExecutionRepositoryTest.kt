@@ -140,7 +140,7 @@ class RoomDirectoryExecutionRepositoryTest {
 
         repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "DISPATCH_ATTEMPTED")
         repository.recordPhaseEvent(value.executionId, "CREATE", "CALLBACK_RECEIVED")
-        repository.recordPhaseEvent(value.executionId, "CREATE", "RESULT_PROCESSED")
+        repository.recordPhaseEvent(value.executionId, "CREATE", "RESULT_ACCEPTED")
         repository.recordPhaseEvent(value.executionId, "/private/path", "raw stdout secret")
         repository.recordPhaseEvent(value.executionId, "UNKNOWN_PHASE", "CALLBACK_RECEIVED")
 
@@ -151,7 +151,7 @@ class RoomDirectoryExecutionRepositoryTest {
             "EXECUTION_PREPARED", "TERMUX_PHASE", "TERMUX_PHASE", "TERMUX_PHASE"
         ), events.map { it.eventType })
         assertEquals("PARENT_CANONICAL", events[1].phase)
-        assertEquals("DISPATCHED", events[1].outcome)
+        assertEquals("DISPATCH_ATTEMPTED", events[1].outcome)
         assertFalse(events.toString().contains("private/path"))
         assertFalse(events.toString().contains("raw stdout secret"))
     }
