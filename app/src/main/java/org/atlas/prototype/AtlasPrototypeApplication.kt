@@ -48,7 +48,7 @@ class AtlasPrototypeApplication : Application() {
             applicationContext,
             AtlasExecutionDatabase::class.java,
             "atlas-executions.db"
-        ).build()
+        ).addMigrations(AtlasExecutionDatabase.MIGRATION_1_2).build()
     }
 
     val executionRepository: RoomDirectoryExecutionRepository by lazy {
