@@ -15,6 +15,8 @@ import java.util.UUID
  * First, deliberately narrow RUN_COMMAND adapter for the G2 disposable Termux fixture.
  * It accepts only the stable opaque fixture reference; callers never supply a path or command.
  */
+internal enum class TermuxCreateDirectoryPhase { PARENT_CANONICAL, PARENT_DIRECTORY, PARENT_WRITABLE, CREATE, VERIFY, CLASSIFY_CREATE_FAILURE }
+
 class TermuxCreateDirectoryAdapter(
     private val context: Context
 ) : AsyncDirectoryCreationPort {
@@ -53,7 +55,7 @@ class TermuxCreateDirectoryAdapter(
         // SAF result-folder creation and RUN_COMMAND dispatch are kept off the caller/UI thread.
         app.executeDatabaseTask {
             try {
-                dispatchPhase(context, request.executionId, Phase.PARENT_CANONICAL, snapshot)
+                dispatchPhase(context, request.executionId, TermuxCreateDirectoryPhase.PARENT_CANONICAL, snapshot)
             } catch (error: Exception) {
                 markUnknown(
                     app.executionRepository,
@@ -62,7 +64,7 @@ class TermuxCreateDirectoryAdapter(
                 )
             }
         }
-        DirectoryDispatchReceipt.Accepted
+        return DirectoryDispatchReceipt.Accepted
     }
 
     companion object {
@@ -74,9 +76,8 @@ class TermuxCreateDirectoryAdapter(
         private const val RUN_COMMAND_SERVICE = "com.termux.app.RunCommandService"
         private const val RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
 
-        enum class Phase { PARENT_CANONICAL, PARENT_DIRECTORY, PARENT_WRITABLE, CREATE, VERIFY, CLASSIFY_CREATE_FAILURE }
 
-        internal fun dispatchPhase(context: Context, executionId: ExecutionId, phase: Phase, suppliedSnapshot: DirectoryExecutionRequestSnapshot? = null) {
+        internal fun dispatchPhase(context: Context, executionId: ExecutionId, phase: TermuxCreateDirectoryPhase, suppliedSnapshot: DirectoryExecutionRequestSnapshot? = null) {
             val snapshot = suppliedSnapshot ?: run {
                 val execution = (context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication)
                     ?.executionRepository?.get(executionId)
@@ -92,11 +93,11 @@ class TermuxCreateDirectoryAdapter(
             val parent = FIXTURE_PARENT_PATH
             val target = "$parent/${snapshot.directoryName}"
             val (binary, args) = when (phase) {
-                Phase.PARENT_CANONICAL -> "/data/data/com.termux/files/usr/bin/realpath" to arrayOf("-e", "--", parent)
-                Phase.PARENT_DIRECTORY -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-d", parent)
-                Phase.PARENT_WRITABLE -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-w", parent)
-                Phase.CREATE -> "/data/data/com.termux/files/usr/bin/mkdir" to arrayOf("--", target)
-                Phase.VERIFY, Phase.CLASSIFY_CREATE_FAILURE -> "/data/data/com.termux/files/usr/bin/stat" to arrayOf("-c", "%F", "--", target)
+                TermuxCreateDirectoryPhase.PARENT_CANONICAL -> "/data/data/com.termux/files/usr/bin/realpath" to arrayOf("-e", "--", parent)
+                TermuxCreateDirectoryPhase.PARENT_DIRECTORY -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-d", parent)
+                TermuxCreateDirectoryPhase.PARENT_WRITABLE -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-w", parent)
+                TermuxCreateDirectoryPhase.CREATE -> "/data/data/com.termux/files/usr/bin/mkdir" to arrayOf("--", target)
+                TermuxCreateDirectoryPhase.VERIFY, TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE -> "/data/data/com.termux/files/usr/bin/stat" to arrayOf("-c", "%F", "--", target)
             }
 
             val resultDirectoryId = UUID.randomUUID().toString()
@@ -142,7 +143,7 @@ class TermuxCreateDirectoryAdapter(
         internal fun handlePhaseResult(
             context: Context,
             executionId: ExecutionId,
-            phase: Phase,
+            phase: TermuxCreateDirectoryPhase,
             result: ParsedCommandResult
         ) {
             val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication ?: return
@@ -155,7 +156,7 @@ class TermuxCreateDirectoryAdapter(
                 if (accepted != current && !repository.update(accepted)) return
             }
 
-            fun dispatchNext(next: Phase) {
+            fun dispatchNext(next: TermuxCreateDirectoryPhase) {
                 try {
                     dispatchPhase(context, executionId, next)
                 } catch (error: Exception) {
@@ -164,23 +165,23 @@ class TermuxCreateDirectoryAdapter(
             }
 
             when (phase) {
-                Phase.PARENT_CANONICAL -> {
-                    if (result.exitCode == 0 && result.stdout.trim() == FIXTURE_PARENT_PATH) dispatchNext(Phase.PARENT_DIRECTORY)
+                TermuxCreateDirectoryPhase.PARENT_CANONICAL -> {
+                    if (result.exitCode == 0 && result.stdout.trim() == FIXTURE_PARENT_PATH) dispatchNext(TermuxCreateDirectoryPhase.PARENT_DIRECTORY)
                     else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent could not be canonicalized safely.")
                 }
-                Phase.PARENT_DIRECTORY -> {
-                    if (result.exitCode == 0) dispatchNext(Phase.PARENT_WRITABLE)
+                TermuxCreateDirectoryPhase.PARENT_DIRECTORY -> {
+                    if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.PARENT_WRITABLE)
                     else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent is not a directory.")
                 }
-                Phase.PARENT_WRITABLE -> {
-                    if (result.exitCode == 0) dispatchNext(Phase.CREATE)
+                TermuxCreateDirectoryPhase.PARENT_WRITABLE -> {
+                    if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.CREATE)
                     else fail(repository, executionId, ActionErrorCategory.PERMISSION_DENIED, "The selected fixture parent is not writable by Termux.")
                 }
-                Phase.CREATE -> {
-                    if (result.exitCode == 0) dispatchNext(Phase.VERIFY)
-                    else dispatchNext(Phase.CLASSIFY_CREATE_FAILURE)
+                TermuxCreateDirectoryPhase.CREATE -> {
+                    if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.VERIFY)
+                    else dispatchNext(TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE)
                 }
-                Phase.VERIFY -> {
+                TermuxCreateDirectoryPhase.VERIFY -> {
                     if (result.exitCode == 0 && result.stdout.trim() == "directory") {
                         val latest = repository.get(executionId) ?: return
                         val location = CreatedLocationRef(
@@ -193,7 +194,7 @@ class TermuxCreateDirectoryAdapter(
                         fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The exact target did not verify as a directory after creation.")
                     }
                 }
-                Phase.CLASSIFY_CREATE_FAILURE -> {
+                TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE -> {
                     val type = result.stdout.trim()
                     if (result.exitCode == 0 && type in setOf("directory", "regular file", "symbolic link")) {
                         fail(repository, executionId, ActionErrorCategory.CONFLICT, "A filesystem object already exists at the requested target.")
