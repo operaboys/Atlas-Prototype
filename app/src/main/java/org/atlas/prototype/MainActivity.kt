@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Button(
                                 onClick = { runRealCreateDirectory() },
-                                enabled = g2FixtureSelected && !realActionRunning,
+                                enabled = g2FixtureSelected && selectedFolder != "No result folder selected" && !realActionRunning,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text(if (realActionRunning) "Submitting…" else "Run CreateDirectory (Termux)") }
                             Button(
@@ -209,6 +209,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AtlasLogger.log("lifecycle", "MainActivity resumed; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
         recoverLatestResult(silent = true)
+        if (realExecutionId != null) refreshRealCreateDirectory()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -233,6 +234,11 @@ class MainActivity : ComponentActivity() {
         }
         realActionRunning = true
         realActionResult = "Submitting CreateDirectory to the durable execution coordinator…"
+        if (selectedFolder == "No result folder selected") {
+            realActionResult = "Choose Documents/AtlasResults first; the adapter needs the existing SAF result channel."
+            return
+        }
+        val directoryName = directoryName
         val app = application as AtlasPrototypeApplication
         app.executeDatabaseTask {
             val submission = app.termuxCreateDirectoryCoordinator.submit(
