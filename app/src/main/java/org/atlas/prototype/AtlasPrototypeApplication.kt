@@ -10,6 +10,10 @@ import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepo
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
 
+    fun executeDatabaseTask(task: () -> Unit) {
+        databaseExecutor.execute(task)
+    }
+
     val executionDatabase: AtlasExecutionDatabase by lazy {
         Room.databaseBuilder(
             applicationContext,
