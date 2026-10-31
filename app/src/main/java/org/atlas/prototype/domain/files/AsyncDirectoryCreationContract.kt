@@ -16,7 +16,8 @@ data class DirectoryExecution(
     val status: DirectoryExecutionStatus = DirectoryExecutionStatus.PREPARED,
     val createdLocation: CreatedLocationRef? = null,
     val error: ActionError? = null,
-    val request: DirectoryExecutionRequestSnapshot? = null
+    val request: DirectoryExecutionRequestSnapshot? = null,
+    val revision: Long = 0
 )
 
 sealed interface DirectoryExecutionEvent {
