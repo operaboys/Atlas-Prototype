@@ -14,7 +14,7 @@ fun interface DirectoryExecutionEventSink {
     fun emit(event: DirectoryExecutionEvent)
 }
 
-interface AsyncDirectoryCreationPort {
+fun interface AsyncDirectoryCreationPort {
     fun dispatch(
         request: DirectoryCreationRequest,
         eventSink: DirectoryExecutionEventSink
