@@ -40,14 +40,14 @@ class CreateDirectoryTest {
         assertEquals(0, adapter.invocationCount)
     }
 
-    @Test fun implicitParentDoesNotDispatch() {
+    @Test fun implicitlyResolvedParentDoesNotDispatch() {
         val adapter = FakeDirectoryCreationAdapter()
         val result = action(adapter).execute(
-            input().copy(parent = parent.copy(provenance = ContextProvenance.values().first()))
+            input().copy(parent = parent.copy(provenance = ContextProvenance.ACTIVE_CONTEXT_RESOLUTION))
         )
-        // The current prototype has only EXPLICIT_SELECTION as a provenance value.
-        assertEquals(ActionStatus.SUCCESS, result.status)
-        assertEquals(1, adapter.invocationCount)
+        assertEquals(ActionStatus.FAILURE, result.status)
+        assertEquals(ActionErrorSource.VALIDATION, result.error?.source)
+        assertEquals(0, adapter.invocationCount)
     }
 
     @Test fun backslashAndControlCharactersAreRejectedBeforeDispatch() {
