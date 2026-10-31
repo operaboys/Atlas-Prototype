@@ -20,6 +20,7 @@ internal enum class TermuxCreateDirectoryPhase { PARENT_CANONICAL, PARENT_DIRECT
 class TermuxCreateDirectoryAdapter(
     private val context: Context
 ) : AsyncDirectoryCreationPort {
+    @Suppress("UNUSED_PARAMETER")
     override fun dispatch(
         request: DirectoryCreationRequest,
         eventSink: DirectoryExecutionEventSink
