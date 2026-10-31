@@ -1,0 +1,241 @@
+package org.atlas.prototype.infrastructure.termux
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import org.atlas.prototype.TermuxResultFiles
+import org.atlas.prototype.TermuxResultReceiver
+import org.atlas.prototype.domain.files.*
+import java.util.UUID
+
+/**
+ * First, deliberately narrow RUN_COMMAND adapter for the G2 disposable Termux fixture.
+ * It accepts only the stable opaque fixture reference; callers never supply a path or command.
+ */
+class TermuxCreateDirectoryAdapter(
+    private val context: Context
+) : AsyncDirectoryCreationPort {
+    override fun dispatch(
+        request: DirectoryCreationRequest,
+        eventSink: DirectoryExecutionEventSink
+    ): DirectoryDispatchReceipt {
+        if (request.parent.referenceId != FIXTURE_REFERENCE_ID ||
+            request.parent.kind != LocationKind.TERMUX_PATH ||
+            request.parent.provenance != ContextProvenance.EXPLICIT_SELECTION
+        ) {
+            return DirectoryDispatchReceipt.Rejected("Unsupported or non-explicit Termux parent reference.")
+        }
+        if (request.conflictPolicy != ConflictPolicy.CREATE_ONLY) {
+            return DirectoryDispatchReceipt.Rejected("Only CREATE_ONLY is supported.")
+        }
+        val service = Intent(RUN_COMMAND_ACTION).setClassName(TERMUX_PACKAGE, RUN_COMMAND_SERVICE)
+        if (packageInfoOrNull(context.packageManager, TERMUX_PACKAGE) == null ||
+            resolveServiceOrNull(context.packageManager, service) == null
+        ) {
+            return DirectoryDispatchReceipt.Rejected("Termux RUN_COMMAND service is unavailable.")
+        }
+        if (context.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            return DirectoryDispatchReceipt.Rejected("Atlas does not have Termux RUN_COMMAND permission.")
+        }
+
+        return try {
+            dispatchPhase(context, request.executionId, Phase.PARENT_CANONICAL)
+            DirectoryDispatchReceipt.Accepted
+        } catch (error: SecurityException) {
+            DirectoryDispatchReceipt.Rejected("Android rejected the Termux dispatch before acceptance: ${error.javaClass.simpleName}")
+        } catch (error: Exception) {
+            DirectoryDispatchReceipt.Rejected("Termux dispatch could not be started: ${error.javaClass.simpleName}")
+        }
+    }
+
+    companion object {
+        const val FIXTURE_REFERENCE_ID = "termux:g2-createdirectory-fixture:v1"
+        const val FIXTURE_PARENT_PATH = "/data/data/com.termux/files/home/atlas-g2-createdirectory-fixture"
+
+        private const val TERMUX_PACKAGE = "com.termux"
+        private const val RUN_COMMAND_ACTION = "com.termux.RUN_COMMAND"
+        private const val RUN_COMMAND_SERVICE = "com.termux.app.RunCommandService"
+        private const val RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
+
+        enum class Phase { PARENT_CANONICAL, PARENT_DIRECTORY, PARENT_WRITABLE, CREATE, VERIFY, CLASSIFY_CREATE_FAILURE }
+
+        internal fun dispatchPhase(context: Context, executionId: ExecutionId, phase: Phase) {
+            val execution = (context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication)
+                ?.executionRepository?.get(executionId)
+                ?: throw IllegalStateException("Execution record is unavailable.")
+
+            val snapshot = execution.request ?: throw IllegalStateException("Execution request snapshot is missing.")
+            if (snapshot.parentReferenceId != FIXTURE_REFERENCE_ID ||
+                snapshot.parentKind != LocationKind.TERMUX_PATH ||
+                snapshot.parentProvenance != ContextProvenance.EXPLICIT_SELECTION ||
+                snapshot.conflictPolicy != ConflictPolicy.CREATE_ONLY
+            ) throw IllegalArgumentException("Execution snapshot is outside the supported G2 fixture contract.")
+
+            val parent = FIXTURE_PARENT_PATH
+            val target = "$parent/${snapshot.directoryName}"
+            val (binary, args) = when (phase) {
+                Phase.PARENT_CANONICAL -> "/data/data/com.termux/files/usr/bin/realpath" to arrayOf("-e", "--", parent)
+                Phase.PARENT_DIRECTORY -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-d", parent)
+                Phase.PARENT_WRITABLE -> "/data/data/com.termux/files/usr/bin/test" to arrayOf("-w", parent)
+                Phase.CREATE -> "/data/data/com.termux/files/usr/bin/mkdir" to arrayOf("--", target)
+                Phase.VERIFY, Phase.CLASSIFY_CREATE_FAILURE -> "/data/data/com.termux/files/usr/bin/stat" to arrayOf("-c", "%F", "--", target)
+            }
+
+            val resultDirectoryId = UUID.randomUUID().toString()
+            val resultDirectory = TermuxResultFiles.createExecutionDirectory(context, resultDirectoryId)
+            val callbackIntent = Intent(context, TermuxResultReceiver::class.java)
+                .setAction(ACTION_G2_RESULT)
+                .setData(Uri.parse("atlas-prototype://g2/${executionId.value}/${phase.name}/$resultDirectoryId"))
+                .putExtra(EXTRA_G2_EXECUTION_ID, executionId.value)
+                .putExtra(EXTRA_G2_PHASE, phase.name)
+                .putExtra(EXTRA_G2_RESULT_DIRECTORY_ID, resultDirectoryId)
+            val flags = PendingIntent.FLAG_ONE_SHOT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val callback = PendingIntent.getBroadcast(
+                context,
+                (executionId.value + phase.name + resultDirectoryId).hashCode(),
+                callbackIntent,
+                flags
+            )
+
+            val command = Intent(RUN_COMMAND_ACTION).apply {
+                setClassName(TERMUX_PACKAGE, RUN_COMMAND_SERVICE)
+                putExtra("com.termux.RUN_COMMAND_PATH", binary)
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback)
+                putExtra("com.termux.RUN_COMMAND_RESULT_DIRECTORY", resultDirectory)
+                putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Atlas G2 CreateDirectory")
+                putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Verifies and creates one child in the Atlas G2 disposable fixture.")
+            }
+            if (resolveServiceOrNull(context.packageManager, command) == null) {
+                throw IllegalStateException("Termux RUN_COMMAND service no longer resolves.")
+            }
+            if (context.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("RUN_COMMAND permission is no longer granted.")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(command)
+            else context.startService(command)
+        }
+
+        internal fun parseResult(raw: String): ParsedCommandResult? = TermuxCommandResultParser.parse(raw)
+
+        internal fun handlePhaseResult(
+            context: Context,
+            executionId: ExecutionId,
+            phase: Phase,
+            result: ParsedCommandResult
+        ) {
+            val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication ?: return
+            val repository = app.executionRepository
+            val current = repository.get(executionId) ?: return
+            if (current.status == DirectoryExecutionStatus.SUCCEEDED || current.status == DirectoryExecutionStatus.FAILED) return
+
+            if (current.status == DirectoryExecutionStatus.PREPARED) {
+                val accepted = DirectoryExecutionReducer.apply(current, DirectoryExecutionEvent.DispatchAccepted(executionId))
+                if (accepted != current && !repository.update(accepted)) return
+            }
+
+            fun dispatchNext(next: Phase) {
+                try {
+                    dispatchPhase(context, executionId, next)
+                } catch (error: Exception) {
+                    markUnknown(repository, executionId, "Could not continue ${next.name}: ${error.javaClass.simpleName}")
+                }
+            }
+
+            when (phase) {
+                Phase.PARENT_CANONICAL -> {
+                    if (result.exitCode == 0 && result.stdout.trim() == FIXTURE_PARENT_PATH) dispatchNext(Phase.PARENT_DIRECTORY)
+                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent could not be canonicalized safely.")
+                }
+                Phase.PARENT_DIRECTORY -> {
+                    if (result.exitCode == 0) dispatchNext(Phase.PARENT_WRITABLE)
+                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent is not a directory.")
+                }
+                Phase.PARENT_WRITABLE -> {
+                    if (result.exitCode == 0) dispatchNext(Phase.CREATE)
+                    else fail(repository, executionId, ActionErrorCategory.PERMISSION_DENIED, "The selected fixture parent is not writable by Termux.")
+                }
+                Phase.CREATE -> {
+                    if (result.exitCode == 0) dispatchNext(Phase.VERIFY)
+                    else dispatchNext(Phase.CLASSIFY_CREATE_FAILURE)
+                }
+                Phase.VERIFY -> {
+                    if (result.exitCode == 0 && result.stdout.trim() == "directory") {
+                        val latest = repository.get(executionId) ?: return
+                        val location = CreatedLocationRef(
+                            "termux-g2:${current.request?.parentReferenceId}/${current.request?.directoryName}",
+                            LocationKind.TERMUX_PATH
+                        )
+                        val next = DirectoryExecutionReducer.apply(latest, DirectoryExecutionEvent.CompletionVerified(executionId, location))
+                        if (next != latest) repository.update(next)
+                    } else {
+                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The exact target did not verify as a directory after creation.")
+                    }
+                }
+                Phase.CLASSIFY_CREATE_FAILURE -> {
+                    val type = result.stdout.trim()
+                    if (result.exitCode == 0 && type in setOf("directory", "regular file", "symbolic link")) {
+                        fail(repository, executionId, ActionErrorCategory.CONFLICT, "A filesystem object already exists at the requested target.")
+                    } else {
+                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "Termux could not create the requested directory.")
+                    }
+                }
+            }
+        }
+
+        internal fun markUnknown(repository: DirectoryExecutionRepository, id: ExecutionId, reason: String) {
+            val current = repository.get(id) ?: return
+            val next = DirectoryExecutionReducer.apply(current, DirectoryExecutionEvent.OutcomeUncertain(id, reason))
+            if (next != current) repository.update(next)
+        }
+
+        private fun fail(repository: DirectoryExecutionRepository, id: ExecutionId, category: ActionErrorCategory, message: String) {
+            val current = repository.get(id) ?: return
+            val next = DirectoryExecutionReducer.apply(
+                current,
+                DirectoryExecutionEvent.CompletionFailed(
+                    id,
+                    ActionError(category, ActionErrorSource.RUNTIME, message)
+                )
+            )
+            if (next != current) repository.update(next)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun packageInfoOrNull(pm: PackageManager, packageName: String) = try {
+            if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            else pm.getPackageInfo(packageName, 0)
+        } catch (_: PackageManager.NameNotFoundException) { null }
+
+        @Suppress("DEPRECATION")
+        private fun resolveServiceOrNull(pm: PackageManager, intent: Intent) =
+            if (Build.VERSION.SDK_INT >= 33) pm.resolveService(intent, PackageManager.ResolveInfoFlags.of(0))
+            else pm.resolveService(intent, 0)
+
+        const val ACTION_G2_RESULT = "org.atlas.prototype.action.G2_TERMUX_RESULT"
+        const val EXTRA_G2_EXECUTION_ID = "org.atlas.prototype.extra.G2_EXECUTION_ID"
+        const val EXTRA_G2_PHASE = "org.atlas.prototype.extra.G2_PHASE"
+        const val EXTRA_G2_RESULT_DIRECTORY_ID = "org.atlas.prototype.extra.G2_RESULT_DIRECTORY_ID"
+    }
+}
+
+internal data class ParsedCommandResult(val exitCode: Int, val stdout: String)
+
+internal object TermuxCommandResultParser {
+    fun parse(raw: String): ParsedCommandResult? {
+        val exit = Regex("(?m)^Exit code: (-?\\d+)\\s*$").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return null
+        val stdoutMarker = Regex("(?m)^\\n?stdout:\\n").find(raw)
+        val stderrMarker = Regex("(?m)^\\n?stderr:\\n").find(raw)
+        val start = stdoutMarker?.range?.last?.plus(1)
+        val end = stderrMarker?.range?.first ?: Regex("(?m)^\\nTermux (internal err|message):").find(raw)?.range?.first ?: raw.length
+        val stdout = if (start != null && end >= start) raw.substring(start, end).trimEnd() else ""
+        return ParsedCommandResult(exit, stdout)
+    }
+}
