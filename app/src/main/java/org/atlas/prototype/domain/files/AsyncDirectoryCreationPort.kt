@@ -7,7 +7,7 @@ package org.atlas.prototype.domain.files
  */
 sealed interface DirectoryDispatchReceipt {
     data object Accepted : DirectoryDispatchReceipt
-    data class Rejected(val reason: String? = null) : DirectoryDispatchReceipt
+    data class Rejected(val reason: String? = null, val error: ActionError? = null) : DirectoryDispatchReceipt
 }
 
 fun interface DirectoryExecutionEventSink {
