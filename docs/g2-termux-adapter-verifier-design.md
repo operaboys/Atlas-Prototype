@@ -1,0 +1,226 @@
+# G2 — Termux CreateDirectory Adapter and Exact-Target Verifier Design
+
+Status: DESIGN PROPOSAL — no production adapter implemented
+Decision basis: G2-ADR-001 and the Termux Private Filesystem CreateDirectory Test Card
+Scope: one disposable child directory under one explicitly selected Termux-private fixture parent
+Action: `atlas.files.create-directory` v1
+Policy: `CREATE_ONLY`
+
+## 1. Design objective
+
+Implement one real Termux-backed CreateDirectory path without leaking Android, Intent, Termux, shell, or filesystem implementation details into the domain contract.
+
+The adapter may report SUCCESS only when both conditions are established:
+1. the atomic create operation for this execution returned an unambiguous success result; and
+2. a Termux-side verification confirms that the exact expected target is a directory under the exact resolved parent.
+
+A callback, service acceptance, zero exit code from an unrelated command, or mere existence after an ambiguous dispatch is not enough.
+
+This is a controlled G2 prototype, not a final Filesystem adapter or canonical RootReference design.
+
+## 2. Resource boundary and fixture
+
+The first supported parent is one dedicated disposable directory under Termux private home, for example:
+
+`$HOME/atlas-g2-createdirectory-fixture`
+
+The app must not accept an arbitrary path string from the UI. The user explicitly selects the named G2 fixture as the parent context. That selection produces an opaque reference with:
+- kind: `TERMUX_PATH`;
+- provenance: `EXPLICIT_SELECTION`;
+- reference ID: a stable fixture identifier, not a path.
+
+The infrastructure resolver maps only that known reference ID to the configured fixture. It must reject unknown IDs, wrong kinds, non-explicit provenance, stale references, and any reference outside the approved fixture.
+
+Before dispatch, Termux-side preflight must establish:
+- fixture parent exists;
+- it is a directory;
+- it is writable by the Termux execution identity;
+- its canonical resolved location remains within the approved fixture boundary.
+
+The fixture parent is prepared separately and manually for the device test. CreateDirectory creates only one child beneath it. It must never create or clean up the fixture parent automatically.
+
+The current `LocationKind`, `ParentLocationRef`, and opaque reference ID are prototype placeholders, not a finalized cross-resource reference schema.
+
+## 3. Component responsibilities
+
+### Domain
+
+Existing domain responsibilities remain:
+- validate a single child name and `CREATE_ONLY`;
+- require explicit parent provenance;
+- create and persist an execution ID before dispatch;
+- retain the immutable request snapshot;
+- model PREPARED, DISPATCHED, UNKNOWN, SUCCEEDED and FAILED;
+- reject events correlated to another execution ID;
+- never convert uncertainty into success or failure without evidence.
+
+Domain must not parse Termux paths, construct Intents, invoke shell commands, or inspect Android permissions.
+
+### Android/Termux infrastructure adapter
+
+The adapter owns:
+- RUN_COMMAND service/package/permission preflight;
+- resolution of the approved opaque fixture reference;
+- Termux-side parent preflight;
+- safe invocation of fixed Termux executables;
+- callback/result correlation by execution ID;
+- mapping transport and process evidence into semantic events;
+- independent exact-target verification;
+- safe, bounded diagnostics.
+
+The adapter must not accept a command string or executable name from UI/domain input.
+
+### Repository and startup recovery
+
+Room remains the durable execution source of truth. The request snapshot records the semantic parent reference, kind, provenance, child name and conflict policy. No shell command, raw callback token, environment variable, or credential is persisted.
+
+Startup recovery continues to map PREPARED and DISPATCHED to UNKNOWN. It must not redispatch. UNKNOWN can only be reconciled by evidence tied to the original execution ID and exact request snapshot.
+
+## 4. Safe CREATE_ONLY execution
+
+Use a direct executable invocation through RUN_COMMAND, not a shell command assembled from user input.
+
+Candidate operation:
+- executable: the fixed Termux `mkdir` binary resolved by the adapter;
+- arguments: `--` followed by the fully resolved absolute target path as a separate argument;
+- working directory: fixed/known and not relied upon for target resolution.
+
+The target path is constructed only after the opaque parent reference has been resolved and validated:
+`canonicalParent + oneValidatedChildName`
+
+The name is one argument. It is never concatenated into shell source. The `--` option terminator prevents a name/path beginning with a dash from being interpreted as an option.
+
+Do not use `mkdir -p`. A single atomic `mkdir` must fail if the target already exists. A preflight existence check is useful for diagnostics but is not the conflict guarantee; the atomic create result is.
+
+The exact executable path and argument behavior must be confirmed against the installed Termux version during adapter implementation. If direct executable invocation is unavailable, stop and revise the design rather than falling back to unsafe shell interpolation.
+
+## 5. Exact-target verification
+
+Verification is a separate Termux-side operation against the exact resolved target, not a broad directory listing and not an Atlas-side guess.
+
+The verifier receives only adapter-derived values:
+- canonical parent;
+- exact expected child name;
+- exact expected target path;
+- original execution ID for correlation.
+
+It must confirm:
+1. the parent still resolves to the approved fixture;
+2. the target resolves as the exact direct child of that parent;
+3. the target exists and its filesystem type is directory (not a regular file or symlink);
+4. the verification result belongs to the same execution ID.
+
+Use a fixed Termux filesystem inspection executable with structured arguments (for example, a verified `stat` invocation); do not interpolate paths into shell source. The exact executable, flags, output format and symlink behavior must be validated on-device before implementation is considered complete.
+
+A successful `mkdir` result followed by successful exact-target verification permits CompletionVerified → SUCCEEDED.
+
+If the create operation reports an existing target, map it to CONFLICT. Never treat an existing directory as success and never modify it.
+
+### Attribution rule for lost results
+
+If dispatch may have occurred but the create result is lost, a later check that merely finds a directory is not proof that this execution created it. Another actor may have created the same target.
+
+Therefore:
+- successful correlated mkdir result + exact-target verification → SUCCEEDED;
+- unambiguous mkdir conflict → FAILED/CONFLICT;
+- proven pre-dispatch rejection → FAILED with the appropriate preflight/adapter category;
+- lost/ambiguous dispatch or lost create result, even if the target now exists → remain UNKNOWN unless authoritative execution-specific evidence establishes attribution;
+- target absent after an ambiguous dispatch → remain UNKNOWN unless non-execution is proven.
+
+Do not add a marker file and call it transactional proof. A crash can occur between directory creation and marker creation. Do not blindly retry CREATE_ONLY to resolve ambiguity.
+
+## 6. Event and state mapping
+
+| Infrastructure evidence | Domain event | Result |
+|---|---|---|
+| Service/permission/package preflight proves no dispatch occurred | DispatchRejected (or pre-dispatch semantic failure) | FAILED |
+| RUN_COMMAND accepted request | DispatchAccepted | DISPATCHED, not SUCCESS |
+| Atomic mkdir returns success and exact verifier confirms target | CompletionVerified | SUCCEEDED |
+| Atomic mkdir reports target already exists | CompletionFailed(CONFLICT) | FAILED |
+| Permission or capability failure is proven before dispatch | DispatchRejected with semantic error | FAILED |
+| Dispatch may have happened; receipt/result is missing or contradictory | OutcomeUncertain | UNKNOWN |
+| Late correlated verified result for original execution | CompletionVerified / CompletionFailed | Reconcile UNKNOWN |
+| Event has a different execution ID | no state change | unchanged |
+| Duplicate or late event after terminal state | no state change | terminal state preserved |
+
+The current domain reducer's semantic error taxonomy may need a narrowly scoped refinement before implementation so preflight failures and filesystem conflict retain distinct categories. Do not encode transport-specific Termux error strings as domain categories.
+
+## 7. Callback and result channel
+
+Callback and Termux result files are separate evidence channels, as established by Experiment 5. Neither is automatically authoritative for CreateDirectory until the adapter defines and tests its result contract.
+
+Every dispatch/result must carry the original execution ID. Activity identity, request order, and a global “latest execution” preference are not correlation keys.
+
+A callback can trigger result collection, but success still requires exact-target verification. A missing callback does not mean the command failed. Result files may support later reconciliation only if the result directory and record can be mapped unambiguously to the same execution ID and their contents are complete and validated.
+
+The existing Experiment 5 SAF result-file path is a prototype capability for Termux command results. It is not, by itself, proof that the Room execution record was reconciled or that a directory was created by a particular execution.
+
+## 8. Concurrency and duplicate prevention
+
+The in-process coordinator lock is not a cross-process transaction.
+
+Required behavior:
+- persist PREPARED before adapter dispatch;
+- atomically reserve execution ID in Room;
+- rely on atomic `mkdir` for same-target CREATE_ONLY collision;
+- ensure two concurrent same-name requests cannot both report success;
+- correlate every callback and verification with its own execution ID;
+- do not redispatch PREPARED, DISPATCHED or UNKNOWN after process restart;
+- treat a stale Room revision update as a failed state transition, not as an applied event.
+
+For concurrent requests targeting the same absent child, the expected filesystem result is one successful mkdir and one conflict. If the result channel cannot establish which execution won, preserve UNKNOWN for the ambiguous execution rather than inventing a winner.
+
+## 9. Failure and security boundaries
+
+Preflight must fail closed for:
+- Termux missing or RUN_COMMAND service unavailable;
+- permission absent;
+- external-app policy rejection;
+- wrong resource kind or provenance;
+- unknown/stale parent reference;
+- fixture path missing, not a directory, not writable, or outside the approved boundary;
+- invalid child name;
+- inability to establish safe argument passing.
+
+Never:
+- enable Termux external-app settings automatically;
+- request broad storage access for this private-home test;
+- use the current terminal working directory as an implicit parent;
+- accept arbitrary shell source from UI/domain;
+- log environment variables, credentials, unrelated stdout/stderr, or full directory listings;
+- overwrite, rename, chmod, chown, recursively delete, or automatically clean up user data.
+
+## 10. Implementation gates
+
+Do not implement the adapter until the following design questions are resolved by evidence:
+1. Exact RUN_COMMAND invocation for direct Termux executable plus argument array on the installed Termux version.
+2. Exact service/permission/package-visibility preflight behavior on the target Android version.
+3. Exact canonicalization and fixture-boundary enforcement strategy.
+4. Exact Termux executable and output contract for directory-type verification, including symlink rejection.
+5. Which callback/result-file fields are trustworthy and how they correlate to Room execution IDs.
+6. How a completed create result is persisted before the app reports terminal success.
+7. How late verification updates UNKNOWN without allowing stale/duplicate events to overwrite terminal state.
+
+After these are resolved, implement infrastructure only, keep the Fake Adapter path intact, add contract/integration tests, and then execute the existing Termux Test Card on-device.
+
+## 11. Required test mapping
+
+The existing `g2-createdirectory-termux-test-card.md` remains the device acceptance authority. The implementation must at minimum prove:
+- new absent child → one SUCCESS after exact verification;
+- repeated same child → CONFLICT, existing target unchanged;
+- invalid names and wrong parent kind/provenance → zero dispatches;
+- missing permission/service → zero command dispatches;
+- callback/result loss after possible dispatch → UNKNOWN, no retry;
+- concurrent same-name requests → at most one SUCCESS;
+- exact-target verifier rejects regular file, symlink, wrong parent and absent target;
+- no result for one execution can update another execution's record.
+
+A fake adapter test or successful APK build is not device evidence.
+
+## 12. Current status and next action
+
+The Room repository, schema v1, startup recovery and their CI tests are implemented. The Termux adapter and exact-target verifier are not implemented.
+
+Next action: validate the RUN_COMMAND direct-executable argument contract and Termux `mkdir` / `stat` behavior on the user's installed Termux version, then finalize the infrastructure interface and error mapping. No Android code is changed by this design document.
+
+End.
