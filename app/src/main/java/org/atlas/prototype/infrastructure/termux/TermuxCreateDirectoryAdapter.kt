@@ -145,7 +145,8 @@ class TermuxCreateDirectoryAdapter(
             app.armTermuxStageTimeout(executionId)
         }
 
-        internal fun parseResult(raw: String): ParsedCommandResult? = TermuxCommandResultParser.parse(raw)
+        internal fun parseResult(raw: String, expectedResultDirectoryId: String): ParsedCommandResult? =
+            TermuxCommandResultParser.parse(raw, expectedResultDirectoryId)
 
         internal fun handlePhaseResult(
             context: Context,
@@ -259,7 +260,12 @@ class TermuxCreateDirectoryAdapter(
 internal data class ParsedCommandResult(val exitCode: Int, val stdout: String)
 
 internal object TermuxCommandResultParser {
-    fun parse(raw: String): ParsedCommandResult? {
+    fun parse(raw: String, expectedResultDirectoryId: String? = null): ParsedCommandResult? {
+        if (expectedResultDirectoryId != null) {
+            val actualId = Regex("(?m)^Execution ID: ([0-9a-fA-F-]{36})\\s*$")
+                .find(raw)?.groupValues?.get(1)
+            if (actualId != expectedResultDirectoryId) return null
+        }
         val exit = Regex("(?m)^Exit code: (-?\\d+)\\s*$").find(raw)?.groupValues?.get(1)?.toIntOrNull()
             ?: return null
         val stdoutMarker = Regex("(?m)^\\n?stdout:\\n").find(raw)
