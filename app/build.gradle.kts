@@ -75,7 +75,7 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     // SQLCipher Android 4.20.0 documents Room 2 SupportOpenHelperFactory integration.
-    implementation("net.zetetic:sqlcipher-android:4.20.0")
+    implementation("net.zetetic:sqlcipher-android:4.19.1@aar")
     implementation("androidx.sqlite:sqlite:2.7.0")
     ksp("androidx.room:room-compiler:2.6.1")
     testImplementation("androidx.room:room-testing:2.6.1")
