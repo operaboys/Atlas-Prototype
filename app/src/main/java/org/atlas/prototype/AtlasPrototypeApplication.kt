@@ -12,6 +12,7 @@ import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepo
 import org.atlas.prototype.domain.files.AsyncCreateDirectoryCoordinator
 import org.atlas.prototype.domain.files.CreateDirectoryValidator
 import org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter
+import org.atlas.prototype.presentation.createdirectory.AsyncCreateDirectoryPresenter
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
@@ -54,11 +55,14 @@ class AtlasPrototypeApplication : Application() {
         RoomDirectoryExecutionRepository(executionDatabase)
     }
 
-    /** G2 real adapter path; callers must submit on executeDatabaseTask, never the UI thread. */
-    val termuxCreateDirectoryCoordinator: AsyncCreateDirectoryCoordinator by lazy {
-        AsyncCreateDirectoryCoordinator(
-            CreateDirectoryValidator(),
-            TermuxCreateDirectoryAdapter(applicationContext),
+    /** G2 asynchronous presentation boundary; callers must submit on executeDatabaseTask. */
+    val asyncCreateDirectoryPresenter: AsyncCreateDirectoryPresenter by lazy {
+        AsyncCreateDirectoryPresenter(
+            AsyncCreateDirectoryCoordinator(
+                CreateDirectoryValidator(),
+                TermuxCreateDirectoryAdapter(applicationContext),
+                executionRepository
+            ),
             executionRepository
         )
     }
