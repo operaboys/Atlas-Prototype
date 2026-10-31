@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
                             Text(demoActionResult, style = MaterialTheme.typography.bodySmall)
                             Text("G2 · CreateDirectory (real Termux adapter)", style = MaterialTheme.typography.titleMedium)
                             Text("Disposable parent: ${TermuxCreateDirectoryAdapter.FIXTURE_PARENT_PATH}", style = MaterialTheme.typography.bodySmall)
+                            Text("Create this empty parent manually in Termux first. Atlas will not create or clean up the parent.", style = MaterialTheme.typography.bodySmall)
                             Text(
                                 if (g2FixtureSelected) "Parent context explicitly selected."
                                 else "Parent context not selected. Select it before running.",
@@ -232,37 +233,44 @@ class MainActivity : ComponentActivity() {
             realActionResult = "Select the approved G2 fixture parent first."
             return
         }
-        realActionRunning = true
-        realActionResult = "Submitting CreateDirectory to the durable execution coordinator…"
         if (selectedFolder == "No result folder selected") {
             realActionResult = "Choose Documents/AtlasResults first; the adapter needs the existing SAF result channel."
             return
         }
-        val directoryName = directoryName
+        val directoryName = realDirectoryName
+        realActionRunning = true
+        realActionResult = "Submitting CreateDirectory to the durable execution coordinator…"
         val app = application as AtlasPrototypeApplication
         app.executeDatabaseTask {
-            val submission = app.termuxCreateDirectoryCoordinator.submit(
-                CreateDirectoryInput(
-                    parent = ParentLocationRef(
-                        TermuxCreateDirectoryAdapter.FIXTURE_REFERENCE_ID,
-                        LocationKind.TERMUX_PATH,
-                        ContextProvenance.EXPLICIT_SELECTION
-                    ),
-                    directoryName = realDirectoryName
+            try {
+                val submission = app.termuxCreateDirectoryCoordinator.submit(
+                    CreateDirectoryInput(
+                        parent = ParentLocationRef(
+                            TermuxCreateDirectoryAdapter.FIXTURE_REFERENCE_ID,
+                            LocationKind.TERMUX_PATH,
+                            ContextProvenance.EXPLICIT_SELECTION
+                        ),
+                        directoryName = directoryName
+                    )
                 )
-            )
-            runOnUiThread {
-                realActionRunning = false
-                realExecutionId = submission.executionId.value
-                val execution = submission.execution
-                realActionResult = if (execution == null) {
-                    "Execution record could not be persisted.\nExecution: ${submission.executionId.value}"
-                } else {
-                    buildString {
-                        append("Execution: ").append(execution.executionId.value)
-                        append("\\nStatus: ").append(execution.status)
-                        execution.error?.let { append("\\nError: ").append(it.category).append(" — ").append(it.userMessage) }
+                runOnUiThread {
+                    realActionRunning = false
+                    realExecutionId = submission.executionId.value
+                    val execution = submission.execution
+                    realActionResult = if (execution == null) {
+                        "Execution record could not be persisted.\nExecution: ${submission.executionId.value}"
+                    } else {
+                        buildString {
+                            append("Execution: ").append(execution.executionId.value)
+                            append("\nStatus: ").append(execution.status)
+                            execution.error?.let { append("\nError: ").append(it.category).append(" — ").append(it.userMessage) }
+                        }
                     }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    realActionRunning = false
+                    realActionResult = "Submission failed: ${error.javaClass.simpleName}: ${error.message ?: "no details"}"
                 }
             }
         }
