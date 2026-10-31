@@ -221,6 +221,48 @@ A fake adapter test or successful APK build is not device evidence.
 
 The Room repository, schema v1, startup recovery and their CI tests are implemented. The Termux adapter and exact-target verifier are not implemented.
 
-Next action: validate the RUN_COMMAND direct-executable argument contract and Termux `mkdir` / `stat` behavior on the user's installed Termux version, then finalize the infrastructure interface and error mapping. No Android code is changed by this design document.
+The local Termux executable behavior probe is now recorded in §13. The next action is a read-only check of the effective `allow-external-apps` setting, followed by device-side confirmation that the Android permission is granted. No Termux settings are to be changed automatically.
+
+After those checks, validate service resolution and the complete RUN_COMMAND request/result contract on-device. Do not treat manifest declarations as proof that runtime permission or service availability is ready.
 
 End.
+
+
+## 13. On-device Termux executable behavior evidence
+
+Date: 2026-10-31
+
+The user ran a local probe in the installed Termux shell. This was a direct shell test of the Termux executables; it did not invoke Atlas, Android intents, or the RUN_COMMAND service.
+
+Environment and executable paths previously reported by the same Termux session:
+
+- `PREFIX=/data/data/com.termux/files/usr`
+- `mkdir=/data/data/com.termux/files/usr/bin/mkdir`
+- `stat=/data/data/com.termux/files/usr/bin/stat`
+- `$HOME` was confirmed as a directory.
+
+Probe output:
+
+```text
+CREATE=OK
+CONFLICT=OK
+/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S/child = directory
+/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S/regular-file = regular file
+/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S/symlink = symbolic link
+PROBE=/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S
+```
+
+What this evidence establishes:
+
+1. Invoking `mkdir -- "$P/child"` created the absent child directory.
+2. Repeating the same non-recursive mkdir against that target failed, which the probe correctly recorded as `CONFLICT=OK`. This supports the required fail-if-exists behavior for CREATE_ONLY.
+3. `stat -c '%n = %F' --` distinguished the created directory, a regular file, and a symbolic link using the expected type labels.
+4. The probe's temporary fixture remains at `/data/data/com.termux/files/home/atlas-g2-probe.2dZs6S`; it was not removed.
+
+Limitations:
+
+- This validates local Termux command behavior only. It does not prove that Atlas can invoke these executables through RUN_COMMAND.
+- It does not validate canonical-path containment, adversarial symlink races, callback/result correlation, service resolution, Android package visibility, or permission state.
+- The `stat` output is suitable evidence for a prototype verifier, but the adapter must still define a bounded, unambiguous machine-readable result contract and handle command/result failure as UNKNOWN when dispatch may have occurred.
+- The exact binary paths above are observed in this user's current Termux installation and must not be assumed portable to every Termux installation.
+
