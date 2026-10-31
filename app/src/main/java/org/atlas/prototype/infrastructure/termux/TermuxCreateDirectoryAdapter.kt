@@ -28,26 +28,26 @@ class TermuxCreateDirectoryAdapter(
             request.parent.kind != LocationKind.TERMUX_PATH ||
             request.parent.provenance != ContextProvenance.EXPLICIT_SELECTION
         ) {
-            return DirectoryDispatchReceipt.Rejected("Unsupported or non-explicit Termux parent reference.")
+            return rejected(ActionErrorCategory.INVALID_INPUT, "Choose the approved G2 fixture parent explicitly.", "Unsupported or non-explicit Termux parent reference.")
         }
         if (request.conflictPolicy != ConflictPolicy.CREATE_ONLY) {
-            return DirectoryDispatchReceipt.Rejected("Only CREATE_ONLY is supported.")
+            return rejected(ActionErrorCategory.INVALID_INPUT, "Only CREATE_ONLY is supported.", "Unsupported conflict policy.")
         }
         if (!isSingleDirectoryName(request.directoryName)) {
-            return DirectoryDispatchReceipt.Rejected("The directory name must be one safe path segment.")
+            return rejected(ActionErrorCategory.INVALID_INPUT, "Enter one valid directory name without separators.", "The directory name is not one safe path segment.")
         }
         val service = Intent(RUN_COMMAND_ACTION).setClassName(TERMUX_PACKAGE, RUN_COMMAND_SERVICE)
         if (packageInfoOrNull(context.packageManager, TERMUX_PACKAGE) == null ||
             resolveServiceOrNull(context.packageManager, service) == null
         ) {
-            return DirectoryDispatchReceipt.Rejected("Termux RUN_COMMAND service is unavailable.")
+            return rejected(ActionErrorCategory.CAPABILITY_UNAVAILABLE, "Termux RUN_COMMAND is unavailable.", "Termux package or RUN_COMMAND service could not be resolved.")
         }
         if (context.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            return DirectoryDispatchReceipt.Rejected("Atlas does not have Termux RUN_COMMAND permission.")
+            return rejected(ActionErrorCategory.PERMISSION_DENIED, "Atlas does not have Termux RUN_COMMAND permission.", "RUN_COMMAND permission check failed before dispatch.")
         }
 
         val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
-            ?: return DirectoryDispatchReceipt.Rejected("Atlas application runtime is unavailable.")
+            ?: return rejected(ActionErrorCategory.CAPABILITY_UNAVAILABLE, "Atlas execution services are unavailable.", "Atlas application runtime is unavailable.")
         val snapshot = DirectoryExecutionRequestSnapshot(
             request.parent.referenceId,
             request.parent.kind,
@@ -61,11 +61,17 @@ class TermuxCreateDirectoryAdapter(
             dispatchPhase(context, request.executionId, TermuxCreateDirectoryPhase.PARENT_CANONICAL, snapshot)
             DirectoryDispatchReceipt.Accepted
         } catch (error: SecurityException) {
-            DirectoryDispatchReceipt.Rejected("Android rejected the Termux dispatch: ${error.javaClass.simpleName}")
+            rejected(ActionErrorCategory.PERMISSION_DENIED, "Android denied Termux command execution.", "Android rejected the Termux dispatch: ${error.javaClass.simpleName}")
         } catch (error: Exception) {
-            DirectoryDispatchReceipt.Rejected("Termux dispatch could not be started: ${error.javaClass.simpleName}")
+            rejected(ActionErrorCategory.CAPABILITY_UNAVAILABLE, "The Termux result channel could not be started.", "Termux dispatch could not be started: ${error.javaClass.simpleName}")
         }
     }
+
+    private fun rejected(category: ActionErrorCategory, message: String, details: String) =
+        DirectoryDispatchReceipt.Rejected(
+            reason = details,
+            error = ActionError(category, ActionErrorSource.ADAPTER, message, details)
+        )
 
     companion object {
         const val FIXTURE_REFERENCE_ID = "termux:g2-createdirectory-fixture:v1"
