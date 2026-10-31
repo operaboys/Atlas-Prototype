@@ -400,7 +400,7 @@ Protocol stages use fixed executable paths and argument arrays; no shell command
 5. `stat -c %F -- <exact target>`; only the exact `directory` type after a successful mkdir permits SUCCEEDED.
 6. If mkdir fails, a separate stat classifies an already-existing filesystem object as CONFLICT; otherwise the result is a filesystem failure.
 
-Each stage receives a fresh SAF result directory and an explicit mutable PendingIntent whose data URI and extras carry the original execution ID, phase and result-directory ID. The non-exported receiver reads the correlated result files and advances the next stage on the application's serialized database executor. Terminal state transitions are applied through the existing domain reducer and Room repository. A missing or malformed result becomes UNKNOWN.
+Each stage receives a fresh SAF result directory and an explicit mutable PendingIntent whose data URI and extras carry the original execution ID, phase and result-directory ID. The non-exported receiver prefers the correlated callback payload, falls back to the per-stage SAF result files when required stdout/exit evidence is absent, and advances the next stage on the application's serialized database executor. Terminal state transitions are applied through the existing domain reducer and Room repository. A missing or malformed result becomes UNKNOWN.
 
 Important validation still outstanding:
 
