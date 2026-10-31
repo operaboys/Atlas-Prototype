@@ -261,8 +261,11 @@ internal object TermuxCommandResultParser {
             ?: return null
         val stdoutMarker = Regex("(?m)^\\n?stdout:\\n").find(raw)
         val stderrMarker = Regex("(?m)^\\n?stderr:\\n").find(raw)
+        val messageMarker = Regex("(?m)^\\nTermux message:").find(raw)
         val start = stdoutMarker?.range?.last?.plus(1)
-        val end = stderrMarker?.range?.first ?: Regex("(?m)^\\nTermux (internal err|message):").find(raw)?.range?.first ?: raw.length
+        val end = listOfNotNull(stderrMarker?.range?.first, messageMarker?.range?.first)
+            .filter { marker -> start != null && marker >= start }
+            .minOrNull() ?: raw.length
         val stdout = if (start != null && end >= start) raw.substring(start, end).trimEnd() else ""
         return ParsedCommandResult(exit, stdout)
     }
