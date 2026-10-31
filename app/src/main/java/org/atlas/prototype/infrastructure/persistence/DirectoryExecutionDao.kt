@@ -23,4 +23,13 @@ interface DirectoryExecutionDao {
 
     @Update
     fun update(entity: DirectoryExecutionEntity): Int
+
+    @Query("SELECT COALESCE(MAX(sequence), 0) + 1 FROM execution_events WHERE executionId = :executionId")
+    fun nextEventSequence(executionId: String): Long
+
+    @Insert
+    fun appendEvent(event: ExecutionEventEntity)
+
+    @Query("SELECT * FROM execution_events WHERE executionId = :executionId ORDER BY sequence ASC")
+    fun getEvents(executionId: String): List<ExecutionEventEntity>
 }
