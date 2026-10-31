@@ -156,7 +156,7 @@ Before the first real run:
 2. Ensure Atlas has the existing persisted `Documents/AtlasResults` SAF result folder. If not, use the Experiment 5 folder picker and select that folder.
 3. In Atlas, tap **Select approved G2 fixture**. This records explicit parent-context selection in the prototype UI.
 4. Enter a unique child name and tap **Run CreateDirectory (Termux)**.
-5. Record the execution ID and use **Refresh real execution status** to inspect the durable Room status.
+5. Record the execution ID and use **Refresh real execution status** to inspect the durable Room status. The latest G2 execution ID is retained across Activity/process recreation so the status can be refreshed after reopening Atlas.
 6. Independently inspect only that exact child from Termux and record the observed filesystem type.
 
 The app does not create or clean up the fixture parent. Do not run a second success case with the same name; it should be used as the conflict case. Do not remove the test data until evidence is captured and cleanup is separately reviewed.
