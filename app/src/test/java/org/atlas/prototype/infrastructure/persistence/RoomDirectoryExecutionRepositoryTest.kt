@@ -139,10 +139,10 @@ class RoomDirectoryExecutionRepositoryTest {
         val value = record("phase-journal")
         assertTrue(repository.insertIfAbsent(value))
 
-        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "DISPATCH_ATTEMPTED")
-        repository.recordPhaseEvent(value.executionId, "CREATE", "CALLBACK_RECEIVED")
-        repository.recordPhaseEvent(value.executionId, "CREATE", "RESULT_ACCEPTED")
-        repository.recordPhaseEvent(value.executionId, "/private/path", "raw stdout secret")
+        repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.PARENT_CANONICAL, ExecutionJournalOutcome.DISPATCH_ATTEMPTED)
+        repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.CREATE, ExecutionJournalOutcome.CALLBACK_RECEIVED)
+        repository.recordPhaseEvent(value.executionId, ExecutionJournalPhase.CREATE, ExecutionJournalOutcome.RESULT_ACCEPTED)
+        repository.recordPhaseEvent(value.executionId, "PARENT_CANONICAL", "raw stdout secret")
         repository.recordPhaseEvent(value.executionId, "UNKNOWN_PHASE", "CALLBACK_RECEIVED")
 
         val events = database.directoryExecutionDao().getEvents(value.executionId.value)
