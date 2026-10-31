@@ -67,4 +67,18 @@ class DirectoryExecutionReducerTest {
         assertEquals(DirectoryExecutionStatus.FAILED, next.status)
         assertEquals(error, next.error)
     }
+    @Test fun dispatchRejectionPreservesSemanticAdapterError() {
+        val error = ActionError(
+            ActionErrorCategory.PERMISSION_DENIED,
+            ActionErrorSource.ADAPTER,
+            "RUN_COMMAND permission is missing."
+        )
+        val next = DirectoryExecutionReducer.apply(
+            initial(),
+            DirectoryExecutionEvent.DispatchRejected(id, "permission", error)
+        )
+        assertEquals(DirectoryExecutionStatus.FAILED, next.status)
+        assertEquals(error, next.error)
+    }
+
 }
