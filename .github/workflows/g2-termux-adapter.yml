@@ -12,6 +12,7 @@ on:
       - 'app/src/main/java/org/atlas/prototype/MainActivity.kt'
       - 'app/src/main/java/org/atlas/prototype/AtlasPrototypeApplication.kt'
       - 'app/src/test/**'
+      - 'app/schemas/**'
       - 'app/build.gradle.kts'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
