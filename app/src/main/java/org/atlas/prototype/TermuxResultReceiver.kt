@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import org.atlas.prototype.domain.files.ExecutionJournalPhase
+import org.atlas.prototype.domain.files.ExecutionJournalOutcome
 
 class TermuxResultReceiver : BroadcastReceiver() {
 
