@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
         val app = application as AtlasPrototypeApplication
         app.executeDatabaseTask {
             try {
-                val submission = app.termuxCreateDirectoryCoordinator.submit(
+                val submission = app.asyncCreateDirectoryPresenter.submit(
                     CreateDirectoryInput(
                         parent = ParentLocationRef(
                             TermuxCreateDirectoryAdapter.FIXTURE_REFERENCE_ID,
@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
         realActionRunning = true
         val app = application as AtlasPrototypeApplication
         app.executeDatabaseTask {
-            val execution = app.executionRepository.get(ExecutionId(rawId))
+            val execution = app.asyncCreateDirectoryPresenter.execution(ExecutionId(rawId))
             runOnUiThread {
                 realActionRunning = false
                 realActionResult = if (execution == null) {
