@@ -287,10 +287,27 @@ The current `app/src/main/AndroidManifest.xml` on `main` was also inspected. It 
 
 These are manifest declarations, not proof of runtime permission grant or service resolution.
 
-Still unverified on the device:
+The first two items above are no longer classified as unverified for the historical Experiment 5 installation/run: the recorded successful dispatches, callback receipts, and result-file writes could not have occurred through the implemented guarded dispatch path unless the service resolved and the runtime permission check passed at that time.
 
-1. Android has actually granted `com.termux.permission.RUN_COMMAND` to the installed Atlas app.
-2. The installed Termux package exposes and resolves `com.termux.app.RunCommandService` for the expected intent.
-3. A real Atlas build can dispatch a harmless, controlled test command and receive a correctly correlated result.
+The current installed-build state should not be re-queried manually unless the app installation, package identity, permission state, or Termux installation has changed. The source-level preflight and historical successful device evidence are recorded in §15.
 
-Do not change Termux policy or grant permissions automatically. Confirm the runtime permission in Android app settings before proceeding.
+
+## 15. Cross-check against Experiment 5 and existing RUN_COMMAND implementation
+
+The repository's existing Experiment 5 report (`docs/experiment-05-result-recovery.md`) records successful Termux dispatches on 2026-10-30, including callback receipt and callback-independent recovery from Termux result files after Atlas restarted.
+
+The current `MainActivity.kt` dispatch path was inspected. Before dispatch it:
+- resolves the explicit `com.termux.app.RunCommandService` component;
+- checks `checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED`;
+- returns without dispatch if either preflight check fails;
+- starts the service only after both checks pass.
+
+The same implementation supplies the fixed RUN_COMMAND executable path, argument array, callback PendingIntent and per-execution result directory. The recorded Experiment 5 successful executions therefore establish that, for the tested installed Atlas build and Termux installation at that time:
+1. the RUN_COMMAND permission check passed;
+2. the RUN_COMMAND service resolved;
+3. Termux accepted and executed the requests sufficiently to produce the recorded callbacks and result files.
+
+This is stronger than merely seeing the permission in Android settings. Asking the user to manually inspect the permission again was unnecessary and is withdrawn.
+
+Scope limits remain: Experiment 5 validates the existing prototype commands and result-recovery path, not the future CreateDirectory adapter's mkdir/stat command contract, its path resolver, or its exact-target verifier. Revalidate service/permission only if the installed app/Termux environment changes or a new preflight failure is observed.
+
