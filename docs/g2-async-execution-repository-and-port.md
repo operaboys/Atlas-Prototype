@@ -1,85 +1,109 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: Async coordinator and unit tests implemented; durable persistence and Termux adapter are not implemented.
+Status: Coordinator concurrency hardening and request snapshot implemented; durable repository and Termux adapter not implemented.
 Related decision: G2-ADR-001.
-
-## Purpose
-
-Define the boundary needed to submit CreateDirectory to an asynchronous adapter and track its outcome without confusing dispatch acceptance with completion.
 
 ## Implemented contracts
 
 ### AsyncDirectoryCreationPort
-
-- Accepts the existing semantic DirectoryCreationRequest and a DirectoryExecutionEventSink.
-- Returns a dispatch receipt: Accepted or Rejected.
-- Emits later semantic events correlated by the original ExecutionId.
+- Accepts semantic DirectoryCreationRequest and DirectoryExecutionEventSink.
+- Returns Accepted or Rejected.
+- Emits later semantic events correlated by ExecutionId.
 - Contains no Android, Intent, PendingIntent, Termux, shell, or SAF types.
+- Coordinator calls adapter code outside its own lock.
 
 Accepted means only that the adapter accepted responsibility for dispatch. It is not evidence that the operation ran or succeeded.
 
 ### DirectoryExecutionRepository
-
 - insertIfAbsent(execution): atomically reserve a unique execution ID.
 - get(executionId): retrieve the tracked execution.
 - update(execution): update an existing record only.
-- getUnfinished(): return PREPARED, DISPATCHED, and UNKNOWN records for reconciliation.
+- getUnfinished(): return PREPARED, DISPATCHED, and UNKNOWN records.
 
 The interface requires atomic insert-if-absent semantics from any production implementation. The in-memory test fake is single-process and is not proof of durable or cross-process atomicity.
 
-## Fake coverage
+### Execution request snapshot
+DirectoryExecutionRequestSnapshot captures the immutable semantic identity required for reconciliation:
+- parent reference ID;
+- parent resource kind;
+- parent selection provenance;
+- one child directory name;
+- conflict policy.
 
-- Accepted dispatch does not itself emit or imply completion.
-- Fake adapter can emit semantic events with the same execution ID.
-- Rejected dispatch does not imply command execution.
-- Repository insert/read/update behavior.
-- Duplicate execution ID cannot overwrite the original record in the fake.
-- Unfinished query includes PREPARED, DISPATCHED, UNKNOWN, excludes terminal states.
+It deliberately does not store resolved shell commands, credentials, callback tokens, or platform Intent objects. The reference ID must resolve through the relevant resource registry; a snapshot is not proof that the parent still exists or is accessible.
 
-## Important ordering invariant for production coordinator
+## Coordinator behavior now implemented
+- Validates before dispatch and does not persist invalid input.
+- Persists PREPARED plus request snapshot before dispatch.
+- Calls external adapter code without holding the coordinator lock.
+- Buffers correlated callbacks racing with the dispatch receipt.
+- Applies DISPATCHED only after Accepted, then replays buffered events.
+- Maps a thrown/ambiguous dispatch to UNKNOWN.
+- Treats Rejected with contradictory early callback evidence as UNKNOWN.
+- Correlates events by ExecutionId.
+- Throws if repository update rejects a state transition; it does not silently report an unpersisted transition as applied.
+- Does not retry UNKNOWN.
 
-1. Validate the semantic request.
-2. Create execution ID.
-3. Persist PREPARED record successfully.
-4. Only then call adapter dispatch.
-5. If adapter returns Accepted, transition to DISPATCHED unless a correlated completion event has already been buffered.
-6. If adapter returns Rejected and rejection is proven pre-dispatch, transition to FAILED.
-7. If dispatch throws or transport outcome is ambiguous, transition to UNKNOWN.
-8. Every event is correlated by execution ID and reduced against the stored state.
-9. Duplicate events must be idempotent.
-10. Never blindly retry an UNKNOWN CREATE_ONLY request.
+The coordinator lock only serializes in-process state changes. It is not a cross-process transaction guarantee. A process crash can occur between any two durable writes or between PREPARED persistence and external dispatch.
 
-The callback/event sink may be invoked very quickly, including before dispatch returns. A production coordinator must buffer or serialize events so a verified completion cannot be lost or overwritten by a later DISPATCHED update. The current test fake demonstrates event shape only; it does not yet implement this coordinator.
+## Required durable storage design
+The first durable implementation should use a transactional local database (Room/SQLite is the current candidate; no dependency or schema has been committed yet). The table should be versioned and include at least:
 
-## Coordinator now implemented
+| Field | Purpose |
+|---|---|
+| execution_id (primary key) | Stable correlation key |
+| action_type, action_version | Interpret the stored operation contract |
+| status | PREPARED / DISPATCHED / SUCCEEDED / FAILED / UNKNOWN |
+| parent_reference_id | Resolve the selected parent resource |
+| parent_kind | Avoid confusing Termux paths with SAF/document resources |
+| parent_provenance | Preserve explicit-selection requirement |
+| directory_name | Exact single child name |
+| conflict_policy | CREATE_ONLY |
+| created_location_reference, created_location_kind | Verified result, nullable |
+| error_category, error_source, error_details | Semantic failure/reconciliation evidence |
+| created_at, updated_at | Ordering and stale-record detection |
+| revision | Optimistic concurrency / stale update guard |
 
-`AsyncCreateDirectoryCoordinator` now:
+Requirements:
+1. Insert PREPARED in a committed transaction before dispatch.
+2. Update state with a conditional revision/status check so stale callbacks cannot overwrite newer state.
+3. Keep each execution row independently addressable by execution ID.
+4. On startup, enumerate PREPARED, DISPATCHED, UNKNOWN. Do not automatically dispatch them again.
+5. PREPARED after process death is ambiguous: the crash may have happened before or after the adapter call. Reconcile first.
+6. DISPATCHED/UNKNOWN require adapter-specific evidence. If evidence cannot establish whether this execution created the target, retain UNKNOWN.
+7. Never infer success from mere existence when another actor could have created the same name.
+8. Retain terminal rows for audit/reconciliation policy; deletion/expiry policy must be decided separately.
+9. Do not persist secrets, raw shell strings, or transient Android callback objects.
 
-- validates before dispatch and does not persist invalid input;
-- reserves a PREPARED execution record before calling the adapter;
-- buffers same-thread/re-entrant events emitted before the dispatch receipt returns;
-- applies DISPATCHED only after Accepted, then replays buffered events;
-- maps a thrown/ambiguous dispatch to UNKNOWN;
-- treats a Rejected receipt with contradictory early callback evidence as UNKNOWN;
-- correlates events by ExecutionId and uses the reducer for idempotent state transitions;
-- never retries an UNKNOWN execution.
+## Crash-window analysis
+- Crash before PREPARED commit: no durable operation record; adapter must not yet have been called.
+- Crash after PREPARED commit but before/during dispatch: dispatch may or may not have happened; mark/recover as UNKNOWN unless adapter evidence proves otherwise.
+- Crash after Accepted but before DISPATCHED commit: same ambiguity; do not retry.
+- Crash after command execution but before callback/state commit: reconcile exact target with authoritative evidence; otherwise UNKNOWN.
+- Crash after SUCCEEDED commit: terminal success can be restored from database.
 
-The coordinator serializes its own calls with an in-process lock. This is not a cross-process or durable transaction guarantee. The repository implementation used by tests is in-memory only.
+This design does not promise exactly-once execution. CREATE_ONLY plus reconciliation avoids unsafe blind retries; it cannot manufacture certainty where the external system provides none.
 
-## Not implemented
+## Tests added in current coordinator hardening
+- request snapshot persisted with PREPARED;
+- callback from another thread can arrive before receipt without blocking on the dispatch lock;
+- repository update failure is surfaced;
+- existing callback ordering, duplicate, rejection, exception, and validation cases remain covered.
 
-- Durable database-backed repository.
-- Transactional event/state updates across process death.
-- Process-death recovery and startup reconciliation.
-- Production async Termux adapter.
-- Termux-side atomic create and verification.
+## Still not implemented
+- Room/SQLite dependency, entity, DAO, migrations, and repository.
+- Atomic revision-guarded reducer updates in durable storage.
+- Process restart tests against a real database.
+- Startup reconciliation policy and resource-reference resolver.
+- Production asynchronous Termux adapter.
+- Termux-side atomic create and exact-target verification.
 - UI integration.
 
-## Next implementation order
+## Next order
+1. Run domain tests for the coordinator hardening.
+2. Review and approve the durable schema and crash-window behavior.
+3. Implement the Room-backed repository and migration tests.
+4. Test process recreation/restart and concurrent updates.
+5. Only then implement the Termux RUN_COMMAND adapter and device validation.
 
-1. Review coordinator tests and close any remaining concurrency/reconciliation gaps.
-2. Select a durable storage implementation and schema; persist enough request identity to reconcile the exact target safely without storing secrets.
-3. Test process restart and atomic state updates against the durable repository.
-4. Only after those tests pass, implement Termux RUN_COMMAND adapter and device validation.
-
-No APK installation or device-side operation is required for this stage.
+No APK installation or device-side operation is required for the current stage.
