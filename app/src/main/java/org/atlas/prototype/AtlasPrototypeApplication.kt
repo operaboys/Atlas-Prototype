@@ -1,8 +1,11 @@
 package org.atlas.prototype
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
 import androidx.room.Room
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
@@ -12,9 +15,31 @@ import org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val termuxStageTimeouts = ConcurrentHashMap<String, Runnable>()
 
     fun executeDatabaseTask(task: () -> Unit) {
         databaseExecutor.execute(task)
+    }
+
+    fun armTermuxStageTimeout(executionId: org.atlas.prototype.domain.files.ExecutionId) {
+        clearTermuxStageTimeout(executionId)
+        val timeout = Runnable {
+            termuxStageTimeouts.remove(executionId.value)
+            executeDatabaseTask {
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
+                    executionRepository,
+                    executionId,
+                    "No correlated Termux result arrived within 30 seconds."
+                )
+            }
+        }
+        termuxStageTimeouts[executionId.value] = timeout
+        mainHandler.postDelayed(timeout, 30_000L)
+    }
+
+    fun clearTermuxStageTimeout(executionId: org.atlas.prototype.domain.files.ExecutionId) {
+        termuxStageTimeouts.remove(executionId.value)?.let(mainHandler::removeCallbacks)
     }
 
     val executionDatabase: AtlasExecutionDatabase by lazy {
