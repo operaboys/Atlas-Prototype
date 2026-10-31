@@ -16,6 +16,10 @@ val hasAtlasSigning = listOf(
     atlasKeyPassword
 ).all { !it.isNullOrBlank() }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "org.atlas.prototype"
     compileSdk = 35
