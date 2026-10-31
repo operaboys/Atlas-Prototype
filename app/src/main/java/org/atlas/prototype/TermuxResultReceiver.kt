@@ -57,7 +57,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
                     )
                 val parsed = if (callbackHasRequiredEvidence) callbackResult else
                     TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
-                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it)
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it, resultDirectoryId)
                     }
                 if (parsed == null) {
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
