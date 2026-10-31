@@ -36,4 +36,5 @@ interface DirectoryExecutionRepository {
     fun update(execution: DirectoryExecution): Boolean
     fun getUnfinished(): List<DirectoryExecution>
     fun recordPhaseEvent(executionId: ExecutionId, phase: ExecutionJournalPhase, outcome: ExecutionJournalOutcome) {}
+    fun getJournal(executionId: ExecutionId): List<ExecutionJournalEntry> = emptyList()
 }
