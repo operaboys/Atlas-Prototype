@@ -80,6 +80,53 @@ class AsyncCreateDirectoryCoordinatorTest {
         assertEquals(DirectoryExecutionStatus.UNKNOWN, subject.submit(input()).execution?.status)
     }
 
+    @Test fun requestIdentityIsStoredForFutureReconciliation() {
+        val (subject, repo) = coordinator(AsyncDirectoryCreationPort { _, _ ->
+            DirectoryDispatchReceipt.Accepted
+        })
+        val result = subject.submit(input())
+        val stored = repo.get(result.executionId)
+        assertEquals("selected-parent", stored?.request?.parentReferenceId)
+        assertEquals(LocationKind.TERMUX_PATH, stored?.request?.parentKind)
+        assertEquals("child", stored?.request?.directoryName)
+        assertEquals(ConflictPolicy.CREATE_ONLY, stored?.request?.conflictPolicy)
+    }
+
+    @Test fun callbackOnAnotherThreadCanArriveBeforeReceiptWithoutDeadlock() {
+        val (subject, _) = coordinator(AsyncDirectoryCreationPort { request, sink ->
+            val thread = Thread {
+                sink.emit(DirectoryExecutionEvent.CompletionVerified(request.executionId, location))
+            }
+            thread.start()
+            thread.join(2_000)
+            assertFalse("callback thread blocked behind dispatch lock", thread.isAlive)
+            DirectoryDispatchReceipt.Accepted
+        })
+        assertEquals(DirectoryExecutionStatus.SUCCEEDED, subject.submit(input()).execution?.status)
+    }
+
+    @Test fun repositoryUpdateFailureIsNotSilentlyIgnored() {
+        val failingRepository = object : DirectoryExecutionRepository {
+            private val delegate = InMemoryDirectoryExecutionRepository()
+            override fun insertIfAbsent(execution: DirectoryExecution) = delegate.insertIfAbsent(execution)
+            override fun get(executionId: ExecutionId) = delegate.get(executionId)
+            override fun update(execution: DirectoryExecution): Boolean = false
+            override fun getUnfinished() = delegate.getUnfinished()
+        }
+        val subject = AsyncCreateDirectoryCoordinator(
+            CreateDirectoryValidator(),
+            AsyncDirectoryCreationPort { _, _ -> DirectoryDispatchReceipt.Accepted },
+            failingRepository,
+            Ids()
+        )
+        try {
+            subject.submit(input())
+            fail("Expected persistence failure to be surfaced")
+        } catch (_: IllegalStateException) {
+            // A state transition must never be reported as applied when storage rejected it.
+        }
+    }
+
     @Test fun invalidInputIsNotPersistedOrDispatched() {
         var calls = 0
         val (subject, repo) = coordinator(AsyncDirectoryCreationPort { _, _ ->
