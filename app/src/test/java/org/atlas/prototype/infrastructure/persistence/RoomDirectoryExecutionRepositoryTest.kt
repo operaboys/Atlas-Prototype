@@ -75,6 +75,64 @@ class RoomDirectoryExecutionRepositoryTest {
         )
     }
 
+
+    @Test fun journalStartsWithPreparedEventAndNeverStoresRequestText() {
+        val value = record("journal-private")
+        assertTrue(repository.insertIfAbsent(value))
+
+        val events = database.directoryExecutionDao().getEvents(value.executionId.value)
+        assertEquals(1, events.size)
+        val event = events.single()
+        assertEquals(1L, event.sequence)
+        assertEquals("EXECUTION_PREPARED", event.eventType)
+        assertEquals("COORDINATOR", event.source)
+        assertEquals("PREPARED", event.outcome)
+
+        val persistedJournal = event.toString()
+        assertFalse(persistedJournal.contains("parent-ref"))
+        assertFalse(persistedJournal.contains("child"))
+    }
+
+    @Test fun stateTransitionsAppendOrderedImmutableJournalEntries() {
+        val value = record("journal-sequence")
+        assertTrue(repository.insertIfAbsent(value))
+
+        val prepared = database.directoryExecutionDao().getEvents(value.executionId.value).single()
+        val current = repository.get(value.executionId)!!
+        assertTrue(repository.update(current.copy(status = DirectoryExecutionStatus.DISPATCHED)))
+        assertTrue(repository.update(repository.get(value.executionId)!!.copy(
+            status = DirectoryExecutionStatus.UNKNOWN,
+            error = ActionError(
+                ActionErrorCategory.FILESYSTEM_FAILURE,
+                ActionErrorSource.RUNTIME,
+                "The outcome could not be confirmed.",
+                "/private/path/secret"
+            )
+        )))
+
+        val events = database.directoryExecutionDao().getEvents(value.executionId.value)
+        assertEquals(listOf(1L, 2L, 3L), events.map { it.sequence })
+        assertEquals(
+            listOf("EXECUTION_PREPARED", "DISPATCH_ACCEPTED", "OUTCOME_UNCERTAIN"),
+            events.map { it.eventType }
+        )
+        assertEquals(prepared, events.first())
+        assertEquals("FILESYSTEM_FAILURE", events.last().errorCategory)
+        assertFalse(events.toString().contains("/private/path/secret"))
+    }
+
+    @Test fun duplicateAndStaleUpdatesDoNotAppendJournalEvents() {
+        val value = record("journal-idempotency")
+        assertTrue(repository.insertIfAbsent(value))
+        val stale = repository.get(value.executionId)!!
+        assertTrue(repository.update(stale.copy(status = DirectoryExecutionStatus.DISPATCHED)))
+        assertFalse(repository.update(stale.copy(status = DirectoryExecutionStatus.FAILED)))
+
+        val events = database.directoryExecutionDao().getEvents(value.executionId.value)
+        assertEquals(2, events.size)
+        assertEquals(listOf(1L, 2L), events.map { it.sequence })
+    }
+
     @Test fun recordsSurviveDatabaseCloseAndReopen() {
         val name = "execution-restart-test.db"
         context.deleteDatabase(name)
