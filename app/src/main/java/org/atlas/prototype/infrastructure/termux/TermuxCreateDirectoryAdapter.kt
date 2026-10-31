@@ -33,6 +33,9 @@ class TermuxCreateDirectoryAdapter(
         if (request.conflictPolicy != ConflictPolicy.CREATE_ONLY) {
             return DirectoryDispatchReceipt.Rejected("Only CREATE_ONLY is supported.")
         }
+        if (!isSingleDirectoryName(request.directoryName)) {
+            return DirectoryDispatchReceipt.Rejected("The directory name must be one safe path segment.")
+        }
         val service = Intent(RUN_COMMAND_ACTION).setClassName(TERMUX_PACKAGE, RUN_COMMAND_SERVICE)
         if (packageInfoOrNull(context.packageManager, TERMUX_PACKAGE) == null ||
             resolveServiceOrNull(context.packageManager, service) == null
@@ -87,7 +90,8 @@ class TermuxCreateDirectoryAdapter(
             if (snapshot.parentReferenceId != FIXTURE_REFERENCE_ID ||
                 snapshot.parentKind != LocationKind.TERMUX_PATH ||
                 snapshot.parentProvenance != ContextProvenance.EXPLICIT_SELECTION ||
-                snapshot.conflictPolicy != ConflictPolicy.CREATE_ONLY
+                snapshot.conflictPolicy != ConflictPolicy.CREATE_ONLY ||
+                !isSingleDirectoryName(snapshot.directoryName)
             ) throw IllegalArgumentException("Execution snapshot is outside the supported G2 fixture contract.")
 
             val parent = FIXTURE_PARENT_PATH
@@ -150,6 +154,10 @@ class TermuxCreateDirectoryAdapter(
             val repository = app.executionRepository
             val current = repository.get(executionId) ?: return
             if (current.status == DirectoryExecutionStatus.SUCCEEDED || current.status == DirectoryExecutionStatus.FAILED) return
+            if (current.request == null) {
+                markUnknown(repository, executionId, "The durable execution request snapshot is missing.")
+                return
+            }
 
             if (current.status == DirectoryExecutionStatus.PREPARED) {
                 val accepted = DirectoryExecutionReducer.apply(current, DirectoryExecutionEvent.DispatchAccepted(executionId))
@@ -210,6 +218,10 @@ class TermuxCreateDirectoryAdapter(
             val next = DirectoryExecutionReducer.apply(current, DirectoryExecutionEvent.OutcomeUncertain(id, reason))
             if (next != current) repository.update(next)
         }
+
+        private fun isSingleDirectoryName(name: String): Boolean =
+            name.isNotBlank() && name != "." && name != ".." &&
+                name.none { it == '/' || it == '\\\\' || it.isISOControl() }
 
         private fun fail(repository: DirectoryExecutionRepository, id: ExecutionId, category: ActionErrorCategory, message: String) {
             val current = repository.get(id) ?: return
