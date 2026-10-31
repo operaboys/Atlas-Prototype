@@ -71,12 +71,12 @@ class MainActivity : ComponentActivity() {
         try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             val directory = TermuxResultFiles.persistSelection(this, uri, flags)
-            selectedFolder = directory.filesystemPath
+            selectedFolder = "Documents/AtlasResults selected"
             output = "Result folder selected. Next, run a test and verify Termux can write there."
-            AtlasLogger.log("result_files", "SAF folder selected; uri=$uri; candidatePath=${directory.filesystemPath}")
+            AtlasLogger.log("result_files", "SAF result folder selected")
         } catch (e: Exception) {
-            output = "Folder not accepted: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "SAF folder selection rejected: ${e.message}")
+            output = "Folder not accepted. Check the selected folder and permissions, then try again."
+            AtlasLogger.log("result_files", "SAF folder selection rejected")
         }
     }
 
@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
-        TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
+        TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = "Documents/AtlasResults selected" }
         realExecutionId = prefs.getString("g2_latest_execution_id", null)
 
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
             } catch (error: Exception) {
                 runOnUiThread {
                     realActionRunning = false
-                    realActionResult = "Submission failed: ${error.javaClass.simpleName}: ${error.message ?: "no details"}"
+                    realActionResult = "Submission failed. No additional diagnostic details are shown here."
                 }
             }
         }
@@ -313,8 +313,8 @@ class MainActivity : ComponentActivity() {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
             }
         } catch (e: Exception) {
-            if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Recovery failed; executionId=$id; error=${e.message}")
+            if (!silent) output = "Could not read result files. Check folder access and try again."
+            AtlasLogger.log("result_files", "Recovery failed")
         }
     }
 
@@ -322,7 +322,7 @@ class MainActivity : ComponentActivity() {
 
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas privacy-safe diagnostics", AtlasLogger.readAll()))
         Toast.makeText(this, "Privacy-safe diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
         AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
     }
@@ -359,8 +359,8 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("latest_execution_id", executionId).apply()
         val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
             running = false
-            output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Could not create execution directory; executionId=$executionId; error=${e.message}")
+            output = "Could not prepare the result folder. Check available storage and folder permissions."
+            AtlasLogger.log("result_files", "Could not create execution directory")
             return
         }
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
@@ -419,8 +419,8 @@ class MainActivity : ComponentActivity() {
             mainHandler.postDelayed(timeout, 30_000L)
         } catch (e: Exception) {
             running = false
-            output = "Dispatch failed (${e.javaClass.simpleName}): ${e.message ?: "no details"}"
-            AtlasLogger.log("dispatch_error", "${e.javaClass.simpleName}: ${e.message}")
+            output = "Dispatch failed. Check Termux availability and Atlas permissions."
+            AtlasLogger.log("dispatch_error", "Termux dispatch failed")
         }
     }
 
