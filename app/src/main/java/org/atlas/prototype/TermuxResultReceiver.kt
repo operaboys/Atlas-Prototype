@@ -45,10 +45,19 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.executeDatabaseTask {
             try {
-                // Prefer the correlated callback payload; consult SAF only when it is incomplete.
-                val parsed = parseG2CallbackResult(intent) ?: TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
-                    org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it)
-                }
+                // Prefer callback data, but require stdout for phases whose evidence is the command output.
+                val callbackResult = parseG2CallbackResult(intent)
+                val callbackHasRequiredEvidence = callbackResult != null && (
+                    callbackResult.exitCode != 0 ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_DIRECTORY ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_WRITABLE ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.CREATE ||
+                        callbackResult.stdout.isNotBlank()
+                    )
+                val parsed = if (callbackHasRequiredEvidence) callbackResult else
+                    TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it)
+                    }
                 if (parsed == null) {
                     org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
                         app.executionRepository, id, "Termux callback arrived without a complete, parseable result record."
