@@ -410,3 +410,22 @@ Important validation still outstanding:
 - Prepare the fixed disposable fixture path manually and execute TCD-01/TCD-02 plus failure and callback-loss cases.
 - Review the race window between `realpath`/preflight and `mkdir`; no atomic no-symlink traversal guarantee is claimed.
 - The UI submits through `AsyncCreateDirectoryPresenter` on the application's serialized executor. The adapter performs SAF result-folder creation and the Android service-start call synchronously within that background task, so `Accepted` is returned only after the start call succeeds. Never invoke synchronous Room repository operations from the UI thread.
+
+
+## 19. CI build evidence
+
+Date: 2026-10-31
+
+Workflow run: `41228527449`
+
+Built commit: `af4e6fa2ba2f71fc7aac5b6d6bcfb13ed9f3f572`
+
+Results:
+
+- `testDebugUnitTest`: SUCCESS
+- `assembleDebug` with the repository's stable Atlas signing key: SUCCESS
+- Artifact upload: SUCCESS
+
+Artifact: `atlas-g2-termux-adapter-apk` (9,291,259 bytes; ZIP SHA-256 `cc824df276505fa9e6dcc75f9498f03675aa4b9735a2a1d2a496d352cd93f7e1`)
+
+Artifact is available from GitHub Actions run `41228527449` and expires 2026-11-07. The feature branch is still a draft PR and has not been merged. A successful CI build is not device acceptance; the Termux TCD tests remain outstanding.
