@@ -2,7 +2,6 @@ package org.atlas.prototype.infrastructure.persistence
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
-import java.security.MessageDigest
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -23,16 +22,18 @@ class DatabasePassphraseProviderTest {
     private class TestProtector : PassphraseProtector {
         var failDecrypt = false
         var encryptCalls = 0
+        var wrappingKeyExists = false
+        override fun hasWrappingKey(): Boolean = wrappingKeyExists
         override fun encrypt(passphrase: ByteArray): ProtectedPassphrase {
             encryptCalls++
             return ProtectedPassphrase(
-                passphrase.mapIndexed { index, byte -> (byte.toInt() xor 0x5A).toByte() }.toByteArray(),
+                passphrase.map { byte -> (byte.toInt() xor 0x5A).toByte() }.toByteArray(),
                 ByteArray(12) { 7 }
             )
         }
         override fun decrypt(protected: ProtectedPassphrase): ByteArray {
             check(!failDecrypt) { "simulated authentication failure" }
-            return protected.ciphertext.mapIndexed { index, byte ->
+            return protected.ciphertext.map { byte ->
                 (byte.toInt() xor 0x5A).toByte()
             }.toByteArray()
         }
@@ -46,10 +47,7 @@ class DatabasePassphraseProviderTest {
         assertEquals(32, first.size)
         assertArrayEquals(first, second)
         assertEquals(1, protector.encryptCalls)
-        assertNotEquals(
-            MessageDigest.isEqual(ByteArray(32), first),
-            true
-        )
+        assertFalse(first.all { it == 0.toByte() })
     }
 
     @Test fun authenticationFailureDoesNotRotateOrReplaceKey() {
@@ -77,6 +75,20 @@ class DatabasePassphraseProviderTest {
         } catch (_: IllegalStateException) {
             // Expected. The provider must not generate a replacement passphrase.
         }
+    }
+
+
+    @Test fun missingMetadataWithExistingWrappingKeyFailsClosed() {
+        val protector = TestProtector()
+        protector.wrappingKeyExists = true
+
+        try {
+            DatabasePassphraseProvider(context, protector).getOrCreatePassphrase()
+            fail("Existing wrapping key with missing metadata must not create a replacement")
+        } catch (_: IllegalStateException) {
+            // Expected. A missing wrapped record may indicate data loss or tampering.
+        }
+        assertEquals(0, protector.encryptCalls)
     }
 
     @Test fun invalidWrappedPassphraseLengthFailsClosed() {
