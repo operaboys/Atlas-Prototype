@@ -1,6 +1,6 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: Interfaces and test fakes implemented; no production persistence or Termux adapter.
+Status: Async coordinator and unit tests implemented; durable persistence and Termux adapter are not implemented.
 Related decision: G2-ADR-001.
 
 ## Purpose
@@ -51,11 +51,25 @@ The interface requires atomic insert-if-absent semantics from any production imp
 
 The callback/event sink may be invoked very quickly, including before dispatch returns. A production coordinator must buffer or serialize events so a verified completion cannot be lost or overwritten by a later DISPATCHED update. The current test fake demonstrates event shape only; it does not yet implement this coordinator.
 
+## Coordinator now implemented
+
+`AsyncCreateDirectoryCoordinator` now:
+
+- validates before dispatch and does not persist invalid input;
+- reserves a PREPARED execution record before calling the adapter;
+- buffers same-thread/re-entrant events emitted before the dispatch receipt returns;
+- applies DISPATCHED only after Accepted, then replays buffered events;
+- maps a thrown/ambiguous dispatch to UNKNOWN;
+- treats a Rejected receipt with contradictory early callback evidence as UNKNOWN;
+- correlates events by ExecutionId and uses the reducer for idempotent state transitions;
+- never retries an UNKNOWN execution.
+
+The coordinator serializes its own calls with an in-process lock. This is not a cross-process or durable transaction guarantee. The repository implementation used by tests is in-memory only.
+
 ## Not implemented
 
 - Durable database-backed repository.
-- Transactional event/state updates.
-- Coordinator that enforces persist-before-dispatch.
+- Transactional event/state updates across process death.
 - Process-death recovery and startup reconciliation.
 - Production async Termux adapter.
 - Termux-side atomic create and verification.
@@ -63,9 +77,9 @@ The callback/event sink may be invoked very quickly, including before dispatch r
 
 ## Next implementation order
 
-1. Add coordinator with persist-before-dispatch and early-event buffering.
-2. Test callback-before-receipt, duplicate callbacks, late callback, thrown dispatch, and process restart semantics using fakes.
-3. Select a durable storage implementation and schema; persist enough request identity to reconcile the exact target safely without storing secrets.
+1. Review coordinator tests and close any remaining concurrency/reconciliation gaps.
+2. Select a durable storage implementation and schema; persist enough request identity to reconcile the exact target safely without storing secrets.
+3. Test process restart and atomic state updates against the durable repository.
 4. Only after those tests pass, implement Termux RUN_COMMAND adapter and device validation.
 
 No APK installation or device-side operation is required for this stage.
