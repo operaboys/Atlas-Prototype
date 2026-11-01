@@ -619,6 +619,7 @@ No user data or secrets are included in the evidence bundle.
 
 The engine is not done until all are true:
 
+- [ ] An ADR covering the persistence/security-sensitive migration behavior is reviewed and accepted under canonical §57 before implementation begins.
 - [ ] Architecture and state machine reviewed and approved.
 - [ ] Implementation remains isolated from `AtlasPrototypeApplication`.
 - [ ] Exclusive lock and database-access barrier contract implemented and tested.
