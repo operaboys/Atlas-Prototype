@@ -415,7 +415,7 @@ CLEANED
 | PREPARED | Recovery snapshot files copied, fsynced, and manifest-verified | Build working copy |
 | SNAPSHOT_VERIFIED | Working snapshot opens; integrity and source metadata readable | Export to temp |
 | EXPORT_IN_PROGRESS | Export, detach, close all handles | Persist OUTPUT_READY |
-| OUTPUT_READY | Temp reopens with key; cipher and raw equivalence checks pass | Run raw structural, metadata, and row-equivalence validation |
+| OUTPUT_READY | Temp reopens with the expected key and basic cipher access succeeds | Run raw structural, metadata, cryptographic, and row-equivalence validation |
 | OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
 | ROOM_VALIDATED | Room schema and semantic repository reads pass; all handles closed | Verify backup and promotion prerequisites |
 | BACKUP_VERIFIED | Recoverable snapshot manifest verified; source and sidecar set rechecked | Persist promotion intent |
