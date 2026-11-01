@@ -6,7 +6,7 @@ on:
       - spike/sqlcipher-bytearray-attach
   pull_request:
     branches:
-      - main
+      - design/sqlite-sqlcipher-migration-engine
     paths:
       - "app/src/**"
       - "app/build.gradle.kts"
