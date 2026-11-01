@@ -73,7 +73,7 @@ jobs:
           profile: pixel_2
           disk-size: 2048M
           pre-emulator-launch-script: >-
-            sed -i '/^disk.dataPartition.size=/d' "$ANDROID_AVD_HOME/test.avd/config.ini" && printf '%s\\n' 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/test.avd/config.ini" && test "$(grep -c '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini")" -eq 1 && grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
+            sed -i '/^disk.dataPartition.size=/d' "$ANDROID_AVD_HOME/test.avd/config.ini" && echo 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/test.avd/config.ini" && test "$(grep -c '^disk.dataPartition.size=2048M$' "$ANDROID_AVD_HOME/test.avd/config.ini")" -eq 1 && grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
           emulator-boot-timeout: 300
           disable-linux-hw-accel: false
           disable-animations: true
