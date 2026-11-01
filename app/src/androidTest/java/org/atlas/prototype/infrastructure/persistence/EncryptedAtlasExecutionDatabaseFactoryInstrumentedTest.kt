@@ -5,6 +5,9 @@ import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.atlas.prototype.domain.files.*
 import org.junit.After
 import org.junit.Assert.*
@@ -128,6 +131,39 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
         } finally {
             first.fill(0)
             second.fill(0)
+        }
+    }
+
+    @Test fun concurrentProviderInstancesCreateOneStablePassphrase() {
+        val workers = 8
+        val ready = CountDownLatch(workers)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workers)
+        val futures = (0 until workers).map {
+            executor.submit<ByteArray> {
+                ready.countDown()
+                check(start.await(10, TimeUnit.SECONDS))
+                keystoreProvider().getOrCreatePassphrase()
+            }
+        }
+
+        assertTrue(ready.await(10, TimeUnit.SECONDS))
+        start.countDown()
+        val results = try {
+            futures.map { it.get(20, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+        try {
+            results.drop(1).forEach { assertArrayEquals(results.first(), it) }
+            val persisted = keystoreProvider().getOrCreatePassphrase()
+            try {
+                assertArrayEquals(results.first(), persisted)
+            } finally {
+                persisted.fill(0)
+            }
+        } finally {
+            results.forEach { it.fill(0) }
         }
     }
 
