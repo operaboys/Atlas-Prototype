@@ -42,8 +42,9 @@ class TermuxResultReceiverInstrumentedTest {
     fun g2CallbackRecordsJournalAndProcessesResultOffMainThread() {
         val id = ExecutionId("receiver-${UUID.randomUUID()}")
         onDatabaseExecutor {
-            assertEquals(false, android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            assertEquals("Repository setup must run off the main thread", false, android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
             assertEquals(
+                "Execution fixture must be inserted exactly once",
                 true,
                 app.executionRepository.insertIfAbsent(
                     DirectoryExecution(
@@ -76,14 +77,14 @@ class TermuxResultReceiverInstrumentedTest {
 
         val journal = app.executionRepository.getJournal(id)
         assertNotNull(app.executionRepository.get(id))
-        assertEquals(true, journal.any {
+        assertEquals("VERIFY callback must be journaled as CALLBACK_RECEIVED; journal=$journal", true, journal.any {
             it.phase == ExecutionJournalPhase.VERIFY &&
                 it.outcome == ExecutionJournalOutcome.CALLBACK_RECEIVED
         })
-        assertEquals(true, journal.any {
+        assertEquals("VERIFY callback must be journaled as RESULT_ACCEPTED; journal=$journal", true, journal.any {
             it.phase == ExecutionJournalPhase.VERIFY &&
                 it.outcome == ExecutionJournalOutcome.RESULT_ACCEPTED
         })
-        assertEquals(DirectoryExecutionStatus.FAILED, app.executionRepository.get(id)?.status)
+        assertEquals("Non-zero VERIFY result must leave execution FAILED", DirectoryExecutionStatus.FAILED, app.executionRepository.get(id)?.status)
     }
 }
