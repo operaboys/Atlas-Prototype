@@ -44,7 +44,7 @@ class SqlCipherByteArrayAttachInstrumentedTest {
                     put("id", 7)
                     put("value", "atlas-attach-spike")
                 }
-                assertEquals(1L, plainDb.insertOrThrow("payload", null, values))
+                assertEquals(7L, plainDb.insertOrThrow("payload", null, values))
             }
 
             val source = SQLCipherDatabase.openDatabase(
