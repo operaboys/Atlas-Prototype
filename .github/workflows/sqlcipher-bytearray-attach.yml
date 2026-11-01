@@ -17,7 +17,8 @@ permissions:
 
 jobs:
   instrumented:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -26,12 +27,63 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: '8.9'
+
+      - name: Prepare stable Atlas signing key
+        env:
+          ATLAS_KEYSTORE_BASE64: ${{ secrets.ATLAS_KEYSTORE_BASE64 }}
+          ATLAS_KEY_ALIAS: ${{ secrets.ATLAS_KEY_ALIAS }}
+          ATLAS_KEYSTORE_PASSWORD: ${{ secrets.ATLAS_KEYSTORE_PASSWORD }}
+          ATLAS_KEY_PASSWORD: ${{ secrets.ATLAS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ATLAS_KEYSTORE_BASE64" || { echo "Missing repository secret: ATLAS_KEYSTORE_BASE64"; exit 1; }
+          test -n "$ATLAS_KEY_ALIAS" || { echo "Missing repository secret: ATLAS_KEY_ALIAS"; exit 1; }
+          test -n "$ATLAS_KEYSTORE_PASSWORD" || { echo "Missing repository secret: ATLAS_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$ATLAS_KEY_PASSWORD" || { echo "Missing repository secret: ATLAS_KEY_PASSWORD"; exit 1; }
+          printf '%s' "$ATLAS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/atlas-upload.jks"
+          test -s "$RUNNER_TEMP/atlas-upload.jks"
+          chmod 600 "$RUNNER_TEMP/atlas-upload.jks"
+          echo "ATLAS_SIGNING_STORE_FILE=$RUNNER_TEMP/atlas-upload.jks" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_KEY_ALIAS=$ATLAS_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_STORE_PASSWORD=$ATLAS_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ATLAS_SIGNING_KEY_PASSWORD=$ATLAS_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Run unit tests and prebuild APKs
+        run: gradle --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest
+
+      - name: Free unused runner disk space for Android 15 AVD
+        run: |
+          set -euo pipefail
+          echo "=== Disk space before cleanup ==="
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android/sdk/ndk \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          echo "=== Disk space after cleanup ==="
+          df -h /
+          test -x "$JAVA_HOME/bin/java"
+          gradle --version
+          avail_mb="$(df -m --output=avail / | tail -1 | tr -d ' ')"
+          echo "Available on / after cleanup: ${avail_mb} MB"
+          test "$avail_mb" -ge 12000
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+          test -r /dev/kvm -a -w /dev/kvm
 
       - name: Run SQLCipher instrumentation tests on Android 15 AOSP ATD emulator
         uses: reactivecircus/android-emulator-runner@v2
