@@ -733,3 +733,18 @@ The existing `EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest` verifies p
 Proposed decision record: [ADR-001 — SQLCipher-backed Room persistence and recoverable SQLite migration](adr/ADR-001-sqlcipher-room-migration.md).
 
 ADR-001 is **ACCEPTED** by explicit user approval on 2026-11-02. This acceptance satisfies the architecture decision gate under canonical §57 for the scope stated in ADR-001. It does not waive the technical verification checklist or authorize application integration, active database path changes, destructive migration, or plaintext-source deletion. Proceed with isolated technical spikes; the standalone engine remains gated on their results and its full Definition of Done. All constraints against changing `AtlasPrototypeApplication`, the active database path, or deleting plaintext data remain in force.
+
+
+## 20. Key-format compatibility gate — 2026-11-02
+
+A follow-up inspection of `EncryptedAtlasExecutionDatabaseFactory.kt` and its instrumentation tests found that the current factory passes the provider's 32-byte array directly to `SupportOpenHelperFactory`. This is the established passphrase-mode input path. Encoding those bytes as SQLCipher's Raw Key literal `x'<64 hex digits>'` bypasses passphrase KDF and changes the effective database key; it is **not** a transparent representation conversion for a database created by the current factory.
+
+Accordingly, Raw Key encoding is no longer treated as an approved drop-in adapter. The accepted architecture remains unchanged, but the final key-format choice is gated on:
+
+1. A pinned 4.15.0 instrumentation test proving legacy byte-array passphrase create/reopen/wrong-key behavior.
+2. A separate Raw Key create/reopen test to document its distinct semantics.
+3. A test proving bound ATTACH/export/DETACH for the selected representation.
+4. An inventory confirming whether any encrypted database artifact already exists or may have been created by the current factory.
+5. A versioned compatibility strategy if any legacy encrypted artifact exists; no implicit switch or silent key reinterpretation is allowed.
+
+Until these checks pass, do not modify `EncryptedAtlasExecutionDatabaseFactory`, the provider's key bytes, or any database file. This correction supersedes any earlier design wording that described Raw Key encoding as preserving the exact existing SQLCipher key.
