@@ -118,3 +118,10 @@ This addendum supersedes the generic “32-byte passphrase” wording in §3 and
 Source inspection of 4.15.0 also confirms `SupportOpenHelperFactory` retains the caller's `byte[]` reference and neither it nor `SupportHelper.close()` clears that array. The owning migration/staging lifecycle must close all helpers and explicitly wipe its owned buffers. The existing encrypted factory's successful-return path does not yet meet that lifecycle requirement.
 
 Status remains **PROPOSED**. This clarification does not authorize production integration or migration execution. See [ADR-001](adr/ADR-001-sqlcipher-room-migration.md) and the [migration-engine spike findings](migration-engine-architecture-recovery-protocol.md#19-technical-spike-findings--2026-11-02).
+
+
+## 11. Superseding SQLCipher Android 4.15.0 key API clarification — 2026-11-02
+
+The earlier Raw Key wording in this document is not the selected Room integration path. Inspection of the pinned Android 4.15.0 source shows that `SQLiteConnection` passes the configured password `byte[]` to native `nativeKey(connectionPtr, password)`. The existing `SupportOpenHelperFactory` and encrypted Room factory use this byte-array passphrase API. To preserve compatibility with any encrypted database already created by the current factory, the migration design retains the exact existing 32-byte byte-array passphrase semantics; it does not convert the bytes to the SQLCipher Raw Key literal. The migration ATTACH operation must bind that same byte array and prove successful export/reopen with the pinned version before implementation.
+
+The Raw Key approach is a distinct keying mode and would bypass passphrase KDF; it is not a transparent encoding conversion and is not selected for the current Room factory. See [ADR-001](adr/ADR-001-sqlcipher-room-migration.md) and the [migration-engine key-format decision](migration-engine-architecture-recovery-protocol.md#21-key-format-decision-resolution--2026-11-02).
