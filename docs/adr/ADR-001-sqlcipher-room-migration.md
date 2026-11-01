@@ -1,6 +1,6 @@
 # ADR-001: SQLCipher-backed Room persistence and recoverable SQLite migration
 
-- **Status:** PROPOSED — awaiting architecture review and explicit acceptance
+- **Status:** ACCEPTED — user architecture approval received on 2026-11-02
 - **Date:** 2026-11-02
 - **Scope:** Atlas-Prototype persistence at rest; standalone migration engine only
 - **Canonical trigger:** Project-Atlas, `canonical/10_Technical_Implementation.md`, §57 (new persistence technology / security-sensitive behavior)
@@ -62,3 +62,8 @@ Migration is data-critical. The plaintext source must remain authoritative until
 - Zetetic, [SQLCipher API](https://www.zetetic.net/sqlcipher/sqlcipher-api/).
 - Android, [Files.move](https://developer.android.com/reference/java/nio/file/Files#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)) and [android.system.Os](https://developer.android.com/reference/android/system/Os).
 - Linux man-pages, [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html).
+
+
+## Acceptance record — 2026-11-02
+
+The user explicitly approved this ADR and delegated the remaining technical sequencing to the assistant: “از نظر من اوکی هستش ولی باز هر چی که خودت صلاح میدونی”. This is recorded as architecture acceptance for the proposed decision and its stated scope. Acceptance does **not** waive the verification checklist, authorize application integration, authorize destructive migration, or permit changes to the active database path. All required technical spikes and the standalone engine Definition of Done remain mandatory.
