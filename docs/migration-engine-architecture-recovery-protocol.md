@@ -417,11 +417,12 @@ CLEANED
 | EXPORT_IN_PROGRESS | Export, detach, close all handles | Persist OUTPUT_READY |
 | OUTPUT_READY | Temp reopens with key; cipher and raw equivalence checks pass | Run raw structural, metadata, and row-equivalence validation |
 | OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
-| OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
 | ROOM_VALIDATED | Room schema and semantic repository reads pass; all handles closed | Verify backup and promotion prerequisites |
 | BACKUP_VERIFIED | Recoverable snapshot manifest verified; source and sidecar set rechecked | Persist promotion intent |
 | PROMOTION_INTENT | All validation fingerprints still match; lock held | Quarantine sidecars and atomic replace |
 | PROMOTED | Source path matches encrypted output fingerprint | Final-path encrypted verification |
+| RESTORE_INTENT | Verified recovery snapshot exists; source restoration is required | Restore staged plaintext main file and required sidecars |
+| RESTORED_FROM_BACKUP | Restored source file set and logical database validate | Record rollback result and release lock |
 | FINAL_VERIFIED | Final path opens with key and passes checks; backup still valid | Commit and cleanup |
 | COMMITTED | Encrypted DB authoritative; cleanup outcome recorded | Remove temporary plaintext artifacts |
 | CLEANUP_PENDING | Encrypted DB remains valid; backup deletion failed | Retry cleanup only; never rerun export |
