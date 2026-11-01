@@ -30,58 +30,91 @@ class TermuxResultReceiver : BroadcastReceiver() {
     }
 
     private fun handleG2Result(context: Context, intent: Intent) {
-        val executionId = intent.getStringExtra(
-            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_EXECUTION_ID
-        ) ?: return
-        val phaseName = intent.getStringExtra(
-            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_PHASE
-        ) ?: return
-        val resultDirectoryId = intent.getStringExtra(
-            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_RESULT_DIRECTORY_ID
-        ) ?: return
-        val phase = runCatching {
-            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.valueOf(phaseName)
-        }.getOrNull() ?: return
-        val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
-        val app = context.applicationContext as? AtlasPrototypeApplication ?: return
-        app.clearTermuxStageTimeout(id)
-        app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.CALLBACK_RECEIVED)
+        // Keep the broadcast alive before parsing or scheduling any potentially slow work.
         val pending = goAsync()
-        app.executeDatabaseTask {
-            try {
-                // Prefer callback data, but require stdout for phases whose evidence is the command output.
-                val callbackResult = parseG2CallbackResult(intent)
-                val callbackHasRequiredEvidence = callbackResult != null && (
-                    callbackResult.exitCode != 0 ||
-                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_DIRECTORY ||
-                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_WRITABLE ||
-                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.CREATE ||
-                        callbackResult.stdout.isNotBlank()
+        try {
+            val executionId = intent.getStringExtra(
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_EXECUTION_ID
+            ) ?: run { pending.finish(); return }
+            val phaseName = intent.getStringExtra(
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_PHASE
+            ) ?: run { pending.finish(); return }
+            val resultDirectoryId = intent.getStringExtra(
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_RESULT_DIRECTORY_ID
+            ) ?: run { pending.finish(); return }
+            val phase = runCatching {
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.valueOf(phaseName)
+            }.getOrNull() ?: run { pending.finish(); return }
+            val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
+            val app = context.applicationContext as? AtlasPrototypeApplication
+                ?: run { pending.finish(); return }
+
+            app.executeDatabaseTask {
+                try {
+                    // All repository/Room work, including the first journal event, stays
+                    // on the serialized database executor rather than BroadcastReceiver's main thread.
+                    app.clearTermuxStageTimeout(id)
+                    app.executionRepository.recordPhaseEvent(
+                        id,
+                        ExecutionJournalPhase.valueOf(phase.name),
+                        ExecutionJournalOutcome.CALLBACK_RECEIVED
                     )
-                val parsed = if (callbackHasRequiredEvidence) callbackResult else
-                    TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
-                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it, resultDirectoryId)
+
+                    // Prefer callback data, but require stdout for phases whose evidence is the command output.
+                    val callbackResult = parseG2CallbackResult(intent)
+                    val callbackHasRequiredEvidence = callbackResult != null && (
+                        callbackResult.exitCode != 0 ||
+                            phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_DIRECTORY ||
+                            phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_WRITABLE ||
+                            phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.CREATE ||
+                            callbackResult.stdout.isNotBlank()
+                        )
+                    val parsed = if (callbackHasRequiredEvidence) callbackResult else
+                        TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
+                            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it, resultDirectoryId)
+                        }
+                    if (parsed == null) {
+                        app.executionRepository.recordPhaseEvent(
+                            id,
+                            ExecutionJournalPhase.valueOf(phase.name),
+                            ExecutionJournalOutcome.RESULT_UNPARSEABLE
+                        )
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
+                            app.executionRepository, id,
+                            "Termux callback arrived without a complete, parseable result record."
+                        )
+                    } else {
+                        app.executionRepository.recordPhaseEvent(
+                            id,
+                            ExecutionJournalPhase.valueOf(phase.name),
+                            ExecutionJournalOutcome.RESULT_ACCEPTED
+                        )
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
+                            context, id, phase, parsed
+                        )
                     }
-                if (parsed == null) {
-                    app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.RESULT_UNPARSEABLE)
-                    org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
-                        app.executionRepository, id, "Termux callback arrived without a complete, parseable result record."
+                } catch (error: Exception) {
+                    runCatching {
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
+                            app.executionRepository, id,
+                            "Termux result processing failed: ${error.javaClass.simpleName}"
+                        )
+                    }
+                    AtlasLogger.log(
+                        "g2_callback",
+                        "Result processing failed; executionId=$executionId; phase=$phaseName; error=${error.javaClass.simpleName}"
                     )
-                } else {
-                    app.executionRepository.recordPhaseEvent(id, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.RESULT_ACCEPTED)
-                    org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
-                        context, id, phase, parsed
-                    )
+                } finally {
+                    pending.finish()
                 }
-            } catch (error: Exception) {
-                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
-                    app.executionRepository, id,
-                    "Termux result processing failed: ${error.javaClass.simpleName}"
-                )
-                AtlasLogger.log("g2_callback", "Result processing failed; executionId=$executionId; phase=$phaseName; error=${error.javaClass.simpleName}")
-            } finally {
-                pending.finish()
             }
+        } catch (error: Exception) {
+            // Scheduling can fail (for example, during shutdown); never leak the broadcast token.
+            pending.finish()
+            AtlasLogger.log(
+                "g2_callback",
+                "Could not schedule callback processing; error=${error.javaClass.simpleName}"
+            )
         }
     }
 
