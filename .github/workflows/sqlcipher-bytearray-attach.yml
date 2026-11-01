@@ -33,11 +33,17 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Run SQLCipher instrumentation tests on API 35
+      - name: Run SQLCipher instrumentation tests on Android 15 AOSP ATD emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: aosp_atd
           arch: x86_64
-          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 300
+          disable-linux-hw-accel: false
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: gradle --no-daemon connectedDebugAndroidTest
