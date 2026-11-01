@@ -1,8 +1,10 @@
 package org.atlas.prototype.infrastructure.persistence
 
 import android.content.Context
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.security.KeyStore
 import org.atlas.prototype.domain.files.*
 import org.junit.After
 import org.junit.Assert.*
@@ -29,6 +31,11 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
     private fun provider(mask: Int = 0x5A) =
         DatabasePassphraseProvider(context, TestProtector(mask))
 
+    private fun keystoreProvider() = DatabasePassphraseProvider(
+        context,
+        AndroidKeystoreAesGcmProtector()
+    )
+
     private fun openDatabase(mask: Int = 0x5A): AtlasExecutionDatabase =
         EncryptedAtlasExecutionDatabaseFactory.create(context, databaseName, provider(mask))
             .also {
@@ -48,17 +55,24 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
         )
     )
 
+    private fun clearKeystoreAlias() {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+    }
+
     @Before fun setUp() {
         context.deleteDatabase(databaseName)
-        context.getSharedPreferences("atlas_database_key", Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
+        clearKeystoreAlias()
     }
 
     @After fun tearDown() {
         if (::database.isInitialized) database.close()
         context.deleteDatabase(databaseName)
-        context.getSharedPreferences("atlas_database_key", Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
+        clearKeystoreAlias()
     }
 
     @Test fun encryptedDatabasePersistsAndReopensWithSamePassphrase() {
@@ -80,13 +94,84 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
         assertTrue(RoomDirectoryExecutionRepository(first).insertIfAbsent(record("wrong-key")))
         first.close()
 
+        val wrongKeyDatabase = EncryptedAtlasExecutionDatabaseFactory.create(
+            context,
+            databaseName,
+            provider(mask = 0x5B)
+        )
         try {
-            val wrongKeyDatabase = openDatabase(mask = 0x5B)
             wrongKeyDatabase.openHelper.writableDatabase
-            wrongKeyDatabase.close()
             fail("SQLCipher must reject a database opened with the wrong passphrase.")
         } catch (_: Exception) {
-            // Expected: wrong key must fail rather than opening or replacing the database.
+            // The test protector successfully unwraps 32 bytes, but the bytes are wrong.
+            // Therefore this failure occurs while SQLCipher opens the existing database.
+        } finally {
+            wrongKeyDatabase.close()
         }
+    }
+
+    @Test fun androidKeystoreProtectorPersistsAndUnwrapsAcrossProviderInstances() {
+        val first = keystoreProvider().getOrCreatePassphrase()
+        assertEquals(32, first.size)
+
+        val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val ciphertext = preferences.getString(KEY_CIPHERTEXT, null)
+        val iv = preferences.getString(KEY_IV, null)
+        assertFalse(ciphertext.isNullOrBlank())
+        assertFalse(iv.isNullOrBlank())
+        assertEquals(12, Base64.decode(iv, Base64.NO_WRAP).size)
+        assertFalse(ciphertext == Base64.encodeToString(first, Base64.NO_WRAP))
+
+        val second = keystoreProvider().getOrCreatePassphrase()
+        try {
+            assertArrayEquals(first, second)
+        } finally {
+            first.fill(0)
+            second.fill(0)
+        }
+    }
+
+    @Test fun androidKeystoreProtectorRejectsTamperedWrappedPassphrase() {
+        val original = keystoreProvider().getOrCreatePassphrase()
+        original.fill(0)
+
+        val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val encoded = requireNotNull(preferences.getString(KEY_CIPHERTEXT, null))
+        val ciphertext = Base64.decode(encoded, Base64.NO_WRAP)
+        ciphertext[0] = (ciphertext[0].toInt() xor 0x01).toByte()
+        assertTrue(
+            preferences.edit()
+                .putString(KEY_CIPHERTEXT, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+                .commit()
+        )
+
+        try {
+            keystoreProvider().getOrCreatePassphrase()
+            fail("Modified ciphertext must fail AES-GCM authentication.")
+        } catch (_: IllegalStateException) {
+            // Authenticated decryption must fail closed.
+        }
+    }
+
+    @Test fun androidKeystoreProtectorFailsClosedWhenWrappedMetadataIsMissing() {
+        val passphrase = keystoreProvider().getOrCreatePassphrase()
+        passphrase.fill(0)
+
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        try {
+            keystoreProvider().getOrCreatePassphrase()
+            fail("An existing Keystore key with missing metadata must not rotate the key.")
+        } catch (_: IllegalStateException) {
+            // Existing key + missing wrapped metadata is an unrecoverable state.
+        }
+    }
+
+    companion object {
+        private const val PREFERENCES_NAME = "atlas_database_key"
+        private const val KEY_CIPHERTEXT = "wrapped_passphrase"
+        private const val KEY_IV = "gcm_iv"
+        private const val KEY_ALIAS = "org.atlas.prototype.database.passphrase.v1"
     }
 }
