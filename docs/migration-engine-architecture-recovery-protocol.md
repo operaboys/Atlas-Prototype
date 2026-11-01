@@ -209,7 +209,8 @@ To keep the live source untouched during export:
 4. Recheck the live source file-set fingerprint. If it changed during snapshotting, discard only the incomplete snapshot and retry from a newly quiesced source; do not proceed.
 5. Create a separate working copy from the verified recovery snapshot.
 6. Open and validate the working copy using the pinned SQLite/SQLCipher implementation. Let SQLite recover any committed WAL state on the working copy only; checkpoint/close the working copy before export if required.
-7. The recovery snapshot remains immutable until migration is committed or restored.
+7. Before copying/exporting, a space planner must estimate peak required capacity for the immutable snapshot, working copy, encrypted output, Room migration/WAL overhead, and digest spool. If the conservative reserve is unavailable, abort before any live-source mutation.
+8. The recovery snapshot remains immutable until migration is committed or restored.
 
 The live source database and its sidecars are not checkpointed, rewritten, or deleted during export. The only live-source filesystem transition occurs in the promotion protocol after all staging validations and backup checks pass.
 
@@ -322,7 +323,7 @@ After raw schema/data equivalence has passed, open the encrypted staging file un
 - Existing `execution_events` rows must be preserved exactly when present.
 - Newly created Room migration structures must match the checked-in Room schema for the target version.
 - Repository reads for all fixture execution IDs must succeed.
-- Close Room fully and ensure staging WAL/SHM handles are closed before the final staging fingerprint is recorded.
+- Close Room fully; checkpoint the staging WAL on the staging copy if required; ensure no non-empty WAL, active SHM, or rollback journal remains before the final staging fingerprint is recorded.
 
 This stage validates compatibility; it does not connect the active application database path.
 
