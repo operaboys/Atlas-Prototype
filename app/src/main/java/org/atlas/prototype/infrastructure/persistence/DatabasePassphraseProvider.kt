@@ -19,8 +19,7 @@ class DatabasePassphraseProvider(
         Context.MODE_PRIVATE
     )
 
-    @Synchronized
-    fun getOrCreatePassphrase(): ByteArray {
+    fun getOrCreatePassphrase(): ByteArray = synchronized(PROCESS_LOCK) {
         val encodedCiphertext = preferences.getString(KEY_CIPHERTEXT, null)
         val encodedIv = preferences.getString(KEY_IV, null)
 
@@ -74,5 +73,7 @@ class DatabasePassphraseProvider(
         private const val PASSPHRASE_LENGTH_BYTES = 32
         private const val GCM_IV_LENGTH_BYTES = 12
         private val random = SecureRandom()
+        // Shared across provider instances in this process; instance-level locking is insufficient.
+        private val PROCESS_LOCK = Any()
     }
 }
