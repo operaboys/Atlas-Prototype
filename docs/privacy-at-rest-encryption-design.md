@@ -109,3 +109,12 @@ CI success is not device acceptance. At least one real Android-device test is re
 5. Add tests for schema migration, journal preservation, wrong-key behavior, and no plaintext fallback.
 6. Run CI and inspect the APK/native libraries.
 7. Perform device acceptance before considering the privacy-hardening branch complete.
+
+
+## 10. 2026-11-02 clarification — SQLCipher Raw Key representation
+
+This addendum supersedes the generic “32-byte passphrase” wording in §3 and §7 for the pinned SQLCipher Android 4.15.0 integration. The provider's 32 cryptographically random bytes are externally generated raw key material, not a user-entered passphrase. Zetetic's documented Raw Key representation is the ASCII/UTF-8 BLOB literal `x'<64 hex digits>'`, which directs SQLCipher to use the exact 32-byte key without passphrase KDF. The literal must be created only at the SQLCipher boundary, never logged or persisted, and must be tested through the pinned 4.15.0 APIs for Room open/reopen and ATTACH KEY binding.
+
+Source inspection of 4.15.0 also confirms `SupportOpenHelperFactory` retains the caller's `byte[]` reference and neither it nor `SupportHelper.close()` clears that array. The owning migration/staging lifecycle must close all helpers and explicitly wipe its owned buffers. The existing encrypted factory's successful-return path does not yet meet that lifecycle requirement.
+
+Status remains **PROPOSED**. This clarification does not authorize production integration or migration execution. See [ADR-001](adr/ADR-001-sqlcipher-room-migration.md) and the [migration-engine spike findings](migration-engine-architecture-recovery-protocol.md#19-technical-spike-findings--2026-11-02).
