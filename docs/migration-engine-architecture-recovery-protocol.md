@@ -748,3 +748,12 @@ Accordingly, Raw Key encoding is no longer treated as an approved drop-in adapte
 5. A versioned compatibility strategy if any legacy encrypted artifact exists; no implicit switch or silent key reinterpretation is allowed.
 
 Until these checks pass, do not modify `EncryptedAtlasExecutionDatabaseFactory`, the provider's key bytes, or any database file. This correction supersedes any earlier design wording that described Raw Key encoding as preserving the exact existing SQLCipher key.
+
+
+## 21. Key-format decision resolution — 2026-11-02
+
+Further inspection of the exact SQLCipher Android 4.15.0 source (`SQLiteConnection.java`) confirms that the configured `byte[]` is passed to native `nativeKey(connectionPtr, password)`. The current Room factory and existing reopen tests use this passphrase-mode API. The accepted integration decision is therefore to preserve the existing 32-byte byte-array passphrase semantics in both Room and migration; do not convert to the SQLCipher Raw Key literal. This avoids changing the effective key for any database already created by the current factory.
+
+The migration ATTACH operation must bind the same passphrase as a `byte[]` value, not interpolate it and not convert it to a Raw Key literal. The pinned Android instrumentation spike must prove that `ATTACH DATABASE ? AS encrypted KEY ?` with a `byte[]` key binding exports a database that reopens through the existing `SupportOpenHelperFactory` using the same bytes. Until that test passes, ATTACH/export remains NOT RUN and the factory must not be changed.
+
+This resolves the prior uncertainty about which key representation to use. It does not waive the need to inventory encrypted artifacts, test key-buffer ownership, or prove Room staging and recovery.
