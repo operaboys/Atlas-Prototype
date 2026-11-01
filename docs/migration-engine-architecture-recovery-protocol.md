@@ -393,6 +393,10 @@ PROMOTION_INTENT
   ▼
 PROMOTED
   │ reopen final encrypted path; verify cipher + file fingerprint
+  ├── verification fails; persist RESTORE_INTENT
+  │       │ rebuild source main + sidecars from verified snapshot
+  │       ▼
+  │   RESTORED_FROM_BACKUP
   ▼
 FINAL_VERIFIED
   │ mark COMMITTED; then perform best-effort logical cleanup
@@ -410,8 +414,9 @@ CLEANED
 | IDLE | Exclusive lock; known source identity; no ambiguous prior artifacts | Create journal |
 | PREPARED | Recovery snapshot files copied, fsynced, and manifest-verified | Build working copy |
 | SNAPSHOT_VERIFIED | Working snapshot opens; integrity and source metadata readable | Export to temp |
-| EXPORT_IN_PROGRESS | Export, detach, close all handles | Validate output or discard incomplete temp |
-| OUTPUT_READY | Temp reopens with key; cipher and raw equivalence checks pass | Room staging validation |
+| EXPORT_IN_PROGRESS | Export, detach, close all handles | Persist OUTPUT_READY |
+| OUTPUT_READY | Temp reopens with key; cipher and raw equivalence checks pass | Run raw structural, metadata, and row-equivalence validation |
+| OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
 | OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
 | ROOM_VALIDATED | Room schema and semantic repository reads pass; all handles closed | Verify backup and promotion prerequisites |
 | BACKUP_VERIFIED | Recoverable snapshot manifest verified; source and sidecar set rechecked | Persist promotion intent |
@@ -439,11 +444,14 @@ Recovery always runs under the same exclusive lock and begins with a read-only i
 | `OUTPUT_READY` / `OUTPUT_VALIDATED`; source unchanged and temp valid | Continue Room staging validation; do not re-export |
 | `ROOM_VALIDATED`; source unchanged, temp valid, backup not yet verified | Verify/create backup and continue |
 | `BACKUP_VERIFIED`; source still plaintext and temp valid | Persist promotion intent and continue |
-| `PROMOTION_INTENT`; source still matches original plaintext fingerprint, temp valid | Quarantine sidecars and retry atomic replace |
-| `PROMOTION_INTENT`; source matches encrypted temp fingerprint | Promotion happened before crash; mark `PROMOTED` and verify final path |
-| `PROMOTION_INTENT`; source missing, backup valid, temp valid | Prefer completing promotion from validated temp; if temp fails, restore verified snapshot |
+| `PROMOTION_INTENT`; source main still matches its original plaintext hash and every captured sidecar is found either at its live path or its exact quarantine path (never both) | Finish sidecar quarantine if needed, then retry atomic replace |
+| `PROMOTION_INTENT`; source main matches encrypted temp fingerprint and sidecars are quarantined | Promotion happened before crash; mark `PROMOTED` and verify final path |
+| `PROMOTION_INTENT`; source main missing/unknown, backup valid, temp valid | Prefer completing promotion from validated temp; if temp fails, persist `RESTORE_INTENT` and restore snapshot |
 | `PROMOTED`; final encrypted source valid and backup valid | Continue final verification |
-| `PROMOTED`; final encrypted source invalid but backup valid | Restore source snapshot atomically/recoverably; report `RESTORED_FROM_BACKUP` |
+| `PROMOTED`; final encrypted source invalid but backup valid | Persist `RESTORE_INTENT`; rebuild plaintext source main + sidecars from snapshot and report `RESTORED_FROM_BACKUP` |
+| `RESTORE_INTENT`; source already matches verified snapshot manifest | Mark `RESTORED_FROM_BACKUP` |
+| `RESTORE_INTENT`; source missing, partial, or still encrypted; snapshot valid | Rebuild restore staging files from snapshot and retry recoverable restoration |
+| `RESTORE_INTENT`; snapshot missing or invalid | `BLOCKED`; preserve all remaining artifacts |
 | `FINAL_VERIFIED`; encrypted source valid, backup valid | Mark committed and proceed to cleanup |
 | `COMMITTED`; backup still exists | Retry cleanup only; never re-export or replace the DB |
 | `CLEANUP_PENDING`; encrypted source valid | Retry deletion of engine-owned plaintext backup/snapshot artifacts |
@@ -467,12 +475,12 @@ Promotion is permitted only after raw data equivalence, cryptographic validation
 1. Reacquire/reconfirm the exclusive database maintenance barrier and migration lock.
 2. Recheck source main + sidecar fingerprint against the captured source manifest. Any change aborts promotion.
 3. Persist `PROMOTION_INTENT` durably.
-4. Move live source WAL/SHM/rollback-journal sidecars into the migration-owned quarantine area. Do not delete them at this point.
+4. Move live source WAL/SHM/rollback-journal sidecars into the migration-owned quarantine area one at a time. After each move, flush both affected directories and record the observed placement. Do not delete them.
 5. Atomically rename the encrypted temp main file over the source main file using a same-directory atomic replace operation.
 6. Flush the source directory metadata.
 7. Persist `PROMOTED`.
 8. Reopen the final source path using the passphrase and repeat cipher status, page integrity, SQLite integrity, schema, and fingerprint checks.
-9. If final verification fails, restore the verified plaintext snapshot using a recoverable replacement sequence while the lock remains held. Verify restored source + sidecars before releasing the lock.
+9. If final verification fails, first persist `RESTORE_INTENT`. Rebuild the source main file and required WAL/rollback-journal sidecars from the immutable verified snapshot into staging files, then restore under the lock. Verify the restored source file set and logical database before recording `RESTORED_FROM_BACKUP`.
 10. Only after final encrypted verification may the engine record `COMMITTED`.
 
 If the platform/filesystem cannot guarantee atomic same-directory replacement, promotion must fail before touching the source. No non-atomic copy-overwrite fallback is allowed.
@@ -546,6 +554,8 @@ Testing must include unit/state-machine tests, filesystem integration tests, SQL
 Inject process interruption/failure:
 - before and after every journal write;
 - during every source/sidecar snapshot copy;
+- after each individual live-sidecar quarantine move;
+- during every restore staging copy and restore rename;
 - after file data flush but before directory flush;
 - during working-copy creation;
 - during temp creation/export/detach/close;
