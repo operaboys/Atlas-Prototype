@@ -2,6 +2,8 @@ package org.atlas.prototype.infrastructure.persistence
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 /**
@@ -22,7 +24,33 @@ object EncryptedAtlasExecutionDatabaseFactory {
 
         System.loadLibrary(SQLCIPHER_NATIVE_LIBRARY)
         val passphrase = passphraseProvider.getOrCreatePassphrase()
-        val openHelperFactory = SupportOpenHelperFactory(passphrase)
+        val sqlCipherFactory = SupportOpenHelperFactory(passphrase)
+        val clearingFactory = SupportSQLiteOpenHelper.Factory { configuration ->
+            val delegate = sqlCipherFactory.create(configuration)
+            object : SupportSQLiteOpenHelper {
+                override fun getDatabaseName(): String? = delegate.databaseName
+
+                override fun setWriteAheadLoggingEnabled(enabled: Boolean) {
+                    delegate.setWriteAheadLoggingEnabled(enabled)
+                }
+
+                override fun getWritableDatabase(): SupportSQLiteDatabase =
+                    delegate.writableDatabase
+
+                override fun getReadableDatabase(): SupportSQLiteDatabase =
+                    delegate.readableDatabase
+
+                override fun close() {
+                    try {
+                        delegate.close()
+                    } finally {
+                        // SQLCipher's helper retains this same array for possible reopen.
+                        // Room closes this helper when its database is closed.
+                        passphrase.fill(0)
+                    }
+                }
+            }
+        }
 
         return try {
             Room.databaseBuilder(
@@ -30,10 +58,11 @@ object EncryptedAtlasExecutionDatabaseFactory {
                 AtlasExecutionDatabase::class.java,
                 databaseName
             )
-                .openHelperFactory(openHelperFactory)
+                .openHelperFactory(clearingFactory)
                 .addMigrations(AtlasExecutionDatabase.MIGRATION_1_2)
                 .build()
         } catch (error: Throwable) {
+            // Covers builder/helper construction failures before ownership is transferred.
             passphrase.fill(0)
             throw error
         }
