@@ -26,7 +26,15 @@ object EncryptedAtlasExecutionDatabaseFactory {
         val passphrase = passphraseProvider.getOrCreatePassphrase()
         val sqlCipherFactory = SupportOpenHelperFactory(passphrase)
         val clearingFactory = SupportSQLiteOpenHelper.Factory { configuration ->
-            val delegate = sqlCipherFactory.create(configuration)
+            // Room may defer factory invocation until the first database open,
+            // after databaseBuilder().build() has returned. Cover this failure
+            // here rather than relying only on the outer builder try/catch.
+            val delegate = try {
+                sqlCipherFactory.create(configuration)
+            } catch (error: Throwable) {
+                passphrase.fill(0)
+                throw error
+            }
             object : SupportSQLiteOpenHelper {
                 override val databaseName: String?
                     get() = delegate.databaseName
