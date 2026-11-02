@@ -340,7 +340,7 @@ Before promotion:
 
 ## 9. Durable migration journal
 
-The journal is a versioned record, not a boolean. Store it with Android `AtomicFile` or an equivalent implementation that provides atomic replacement and durable flush semantics.
+The journal is a versioned record, not a boolean. Use the normative durable journal protocol: write a same-directory temporary record, sync its file descriptor, atomically replace the journal with `android.system.Os.rename`, then fsync the parent directory with `android.system.Os.fsync`. A transition is not durable unless every step succeeds. Android 15 app-private-filesystem fault tests are required before live-source promotion is accepted.
 
 Minimum fields:
 
@@ -362,113 +362,24 @@ Journal writes must be atomic and flushed before the engine performs the side ef
 
 If the journal is missing or corrupt while migration artifacts exist, do not treat the system as a clean first run. Inspect artifacts read-only and return `BLOCKED` unless a recovery decision is unambiguous and backed by verified manifests.
 
-## 10. State machine
+## 10. Normative state machine
 
-```text
-IDLE
-  │ acquire exclusive lock; inspect source and artifacts
-  ▼
-PREPARED
-  │ snapshot source + sidecars; manifest and fsync
-  ▼
-SNAPSHOT_VERIFIED
-  │ create working copy; recover/validate working SQLite snapshot
-  ▼
-EXPORT_IN_PROGRESS
-  │ ATTACH + sqlcipher_export + DETACH; close all handles
-  ▼
-OUTPUT_READY
-  │ raw structural, metadata, row-equivalence and cipher checks
-  ▼
-OUTPUT_VALIDATED
-  │ open encrypted staging copy through Room; run Room migrations
-  ▼
-ROOM_VALIDATED
-  │ seal temp file; create/verify recoverable backup and promotion plan
-  ▼
-BACKUP_VERIFIED
-  │ persist PROMOTION_INTENT; quarantine live source sidecars
-  ▼
-PROMOTION_INTENT
-  │ atomic same-directory replacement of source main file by encrypted temp
-  ▼
-PROMOTED
-  │ reopen final encrypted path; verify cipher + file fingerprint
-  ├── verification fails; persist RESTORE_INTENT
-  │       │ rebuild source main + sidecars from verified snapshot
-  │       ▼
-  │   RESTORED_FROM_BACKUP
-  ▼
-FINAL_VERIFIED
-  │ mark COMMITTED; then perform best-effort logical cleanup
-  ▼
-COMMITTED / CLEANUP_PENDING
-  │ cleanup confirmed
-  ▼
-CLEANED
-```
+The complete persisted state enum, durable transition ordering, recovery actions, and crash matrix are specified in [Migration Engine — Normative State Model and Recovery Policy](migration-engine-state-model.md). That document is authoritative for implementation and supersedes the illustrative state diagram and transition names formerly shown in this section.
 
-### Transition rules
+The engine must:
+- persist each transition intent durably before its associated non-idempotent side effect;
+- recover from both journal state and a fresh observed-artifact inventory;
+- hold the process lock, OS lock, and source-quiescence lease through the complete critical operation;
+- preserve the plaintext source until the encrypted database at the final path has been reopened and verified;
+- return `BLOCKED` for unknown, corrupt, contradictory, or fingerprint-mismatched evidence.
 
-| From | Required evidence before transition | Side effect allowed next |
-| --- | --- | --- |
-| IDLE | Exclusive lock; known source identity; no ambiguous prior artifacts | Create journal |
-| PREPARED | Recovery snapshot files copied, fsynced, and manifest-verified | Build working copy |
-| SNAPSHOT_VERIFIED | Working snapshot opens; integrity and source metadata readable | Export to temp |
-| EXPORT_IN_PROGRESS | Export, detach, close all handles | Persist OUTPUT_READY |
-| OUTPUT_READY | Temp reopens with the expected key and basic cipher access succeeds | Run raw structural, metadata, cryptographic, and row-equivalence validation |
-| OUTPUT_VALIDATED | Raw equivalence and cryptographic validation recorded | Room staging validation |
-| ROOM_VALIDATED | Room schema and semantic repository reads pass; all handles closed | Verify backup and promotion prerequisites |
-| BACKUP_VERIFIED | Recoverable snapshot manifest verified; source and sidecar set rechecked | Persist promotion intent |
-| PROMOTION_INTENT | All validation fingerprints still match; lock held | Quarantine sidecars and atomic replace |
-| PROMOTED | Source path matches encrypted output fingerprint | Final-path encrypted verification |
-| RESTORE_INTENT | Verified recovery snapshot exists; source restoration is required | Restore staged plaintext main file and required sidecars |
-| RESTORED_FROM_BACKUP | Restored source file set and logical database validate | Record rollback result and release lock |
-| FINAL_VERIFIED | Final path opens with key and passes checks; backup still valid | Commit and cleanup |
-| COMMITTED | Encrypted DB authoritative; cleanup outcome recorded | Remove temporary plaintext artifacts |
-| CLEANUP_PENDING | Encrypted DB remains valid; backup deletion failed | Retry cleanup only; never rerun export |
-| CLEANED | No engine-owned plaintext snapshot/working/spool artifacts remain | Release lock |
+`IDLE` is an inferred clean condition, not a persisted state. Persisted states are defined only in the normative state model. Do not add local aliases or alternative state names.
 
-A state is written durably before its corresponding non-idempotent filesystem operation. On recovery, the engine verifies the observed result before repeating or advancing the operation.
+## 11. Crash recovery policy
 
-## 11. Crash recovery decision table
+The full recovery decision table is maintained in [Migration Engine — Normative State Model and Recovery Policy](migration-engine-state-model.md). The policy is a pure function of the journal read result and observed artifact inventory. It performs no I/O, logging, key access, or mutation.
 
-Recovery always runs under the same exclusive lock and begins with a read-only inventory of source, temp, backup, sidecars, journal, and fingerprints.
-
-| Journal / observed condition | Recovery decision |
-| --- | --- |
-| No journal and no migration artifacts; source valid plaintext | `IDLE`; migration may be started |
-| No journal but any temp, backup, quarantine, or sidecar anomaly exists | `BLOCKED`; preserve all files |
-| `PREPARED` / snapshot incomplete; source fingerprint unchanged | Discard only incomplete snapshot artifacts and restart snapshot |
-| `SNAPSHOT_VERIFIED`; source snapshot manifest valid | Rebuild disposable working copy if needed and continue |
-| `EXPORT_IN_PROGRESS`; temp absent or invalid; source and backup valid | Delete only invalid temp, then restart export from working snapshot |
-| `EXPORT_IN_PROGRESS`; temp is fully valid despite stale journal | Re-run all validators; advance only if every check passes |
-| `OUTPUT_READY` / `OUTPUT_VALIDATED`; source unchanged and temp valid | Continue Room staging validation; do not re-export |
-| `ROOM_VALIDATED`; source unchanged, temp valid, backup not yet verified | Verify/create backup and continue |
-| `BACKUP_VERIFIED`; source still plaintext and temp valid | Persist promotion intent and continue |
-| `PROMOTION_INTENT`; source main still matches its original plaintext hash and every captured sidecar is found either at its live path or its exact quarantine path (never both) | Finish sidecar quarantine if needed, then retry atomic replace |
-| `PROMOTION_INTENT`; source main matches encrypted temp fingerprint and sidecars are quarantined | Promotion happened before crash; mark `PROMOTED` and verify final path |
-| `PROMOTION_INTENT`; source main missing/unknown, backup valid, temp valid | Prefer completing promotion from validated temp; if temp fails, persist `RESTORE_INTENT` and restore snapshot |
-| `PROMOTED`; final encrypted source valid and backup valid | Continue final verification |
-| `PROMOTED`; final encrypted source invalid but backup valid | Persist `RESTORE_INTENT`; rebuild plaintext source main + sidecars from snapshot and report `RESTORED_FROM_BACKUP` |
-| `RESTORE_INTENT`; source already matches verified snapshot manifest | Mark `RESTORED_FROM_BACKUP` |
-| `RESTORE_INTENT`; source missing, partial, or still encrypted; snapshot valid | Rebuild restore staging files from snapshot and retry recoverable restoration |
-| `RESTORE_INTENT`; snapshot missing or invalid | `BLOCKED`; preserve all remaining artifacts |
-| `FINAL_VERIFIED`; encrypted source valid, backup valid | Mark committed and proceed to cleanup |
-| `COMMITTED`; backup still exists | Retry cleanup only; never re-export or replace the DB |
-| `CLEANUP_PENDING`; encrypted source valid | Retry deletion of engine-owned plaintext backup/snapshot artifacts |
-| Any fingerprint mismatch, wrong key, unknown file, corrupt journal, missing verified backup during an incomplete promotion, or contradictory state | `BLOCKED`; preserve every candidate source and require explicit inspection |
-
-### Recovery invariants
-
-- At every point before promotion, the original live source remains authoritative.
-- Before any live-source sidecar is moved, a verified recovery snapshot exists.
-- During the promotion window, the migration lock prevents Room from opening the source path.
-- After promotion, either the encrypted target is verified or the plaintext recovery snapshot is available to restore.
-- A file is never deleted if it may be the only valid copy of user data.
-- Recovery does not generate a new passphrase to make an encrypted file appear recoverable.
-- Repeated recovery runs are idempotent.
-- A failed cleanup never triggers a second export or an automatic rollback of an already verified encrypted database.
+The coordinator may execute only the typed action returned by the policy, after rechecking its required evidence. Unknown artifacts, a corrupt/unsupported journal, duplicate or missing artifact placement, wrong passphrase, and any fingerprint mismatch fail closed as `BLOCKED`. Recovery must be idempotent. A `CLEANUP_PENDING` run retries owned plaintext cleanup only; it never re-exports or rolls back an already verified encrypted database.
 
 ## 12. Atomic promotion and rollback
 
