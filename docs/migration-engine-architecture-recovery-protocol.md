@@ -642,7 +642,7 @@ Only after this DoD passes may a separate change propose wiring migration into a
 
 These are not to be silently assumed:
 
-1. **Pinned Android API surface:** source-level inspection of the exact 4.15.0 tag confirms `SupportOpenHelperFactory`, `SupportHelper`, `SQLiteOpenHelper`, `SQLiteDatabase.execSQL(String, Object[])`, and `SQLiteDatabase.openDatabase(..., byte[] ...)`. Bound `String` values are supported. The `SupportOpenHelperFactory` does not clear the supplied key buffer. The bound Raw Key literal and complete ATTACH/export/DETACH flow still require an Android instrumentation spike.
+1. **Pinned Android API surface:** source-level inspection of the exact 4.15.0 tag confirms `SupportOpenHelperFactory`, `SupportHelper`, `SQLiteOpenHelper`, `SQLiteDatabase.execSQL(String, Object[])`, and `SQLiteDatabase.openDatabase(..., byte[] ...)`. Bound `String` and `byte[]` values are supported. The `SupportOpenHelperFactory` does not clear the supplied key buffer. Passphrase-mode ATTACH/export/DETACH/reopen still requires an Android instrumentation spike.
 2. **Atomic replace primitive:** Android API 26+ exposes `Files.move(ATOMIC_MOVE)`, but its contract makes replacement of an existing target implementation-specific; do not rely on it for this existing live DB. Candidate: `android.system.Os.rename(temp, live)` in the same directory, followed by `Os.fsync` on the parent directory descriptor. Linux rename/fsync documentation supports the semantics, but the exact Android 15 private-filesystem behavior remains device-test required. If preflight or fsync fails, block promotion.
 3. **Room staging migration:** Room 2.6.1 builder source/API supports a database name, `openHelperFactory`, and explicit migrations. Use a unique simple filename in the app database directory (not an arbitrary absolute path) so staging stays beside the live DB. Exact v1→v2 encrypted staging behavior remains instrumentation-test required.
 4. **Snapshot sidecars:** confirm exact handling of WAL and rollback-journal snapshots on Android when all app DB handles are quiesced; include real-device fault tests.
@@ -680,7 +680,7 @@ Confirmed:
 - `SQLiteDatabase.execSQL(String, Object[])` exists and supports `byte[]`, `String`, `Long`, and `Double` bind values.
 - Byte-array database-open overloads exist.
 
-**Status:** source API inspection PASS. Runtime Raw Key binding and key-buffer lifecycle tests NOT RUN. The existing encrypted factory's successful-return path does not currently wipe its buffer.
+**Status:** source API inspection PASS. Passphrase-mode ATTACH/export and runtime key-buffer lifecycle tests NOT RUN. The existing encrypted factory's successful-return path does not currently wipe its buffer.
 
 ### 19.2 Established passphrase-mode compatibility
 
