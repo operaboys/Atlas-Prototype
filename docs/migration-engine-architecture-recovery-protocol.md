@@ -229,13 +229,13 @@ The migration adapter must be implemented against this exact artifact, not again
 High-level operation:
 
 1. Open the working plaintext snapshot through SQLCipher without applying an encryption key to the plaintext main database.
-2. Attach a new temporary database using the canonical SQLCipher Raw Key literal derived from the existing 32-byte value returned by `DatabasePassphraseProvider` (ASCII `x'<64 hex digits>'`; do not treat arbitrary random bytes as a UTF-8 passphrase).
+2. Attach a new temporary encrypted database using the existing 32-byte passphrase array from `DatabasePassphraseProvider`, preserving the established passphrase-mode semantics. Do not convert the bytes to another key representation.
 3. Execute `sqlcipher_export` for the attached encrypted database.
 4. Detach the encrypted database.
 5. Close all database handles.
-6. Reopen the temporary database with the passphrase and perform cryptographic and logical validation.
+6. Reopen the temporary database through the existing `SupportOpenHelperFactory` path using the same 32-byte passphrase array, then perform cryptographic and logical validation.
 
-The expected SQLCipher operation is based on the documented `ATTACH DATABASE ... KEY ...`, `SELECT sqlcipher_export(...)`, and `DETACH DATABASE ...` flow. In the pinned 4.15.0 source, `SQLiteDatabase.execSQL(String, Object[])` supports bound `String` and `byte[]` values. The candidate statement is `ATTACH DATABASE ? AS encrypted KEY ?`, with the temporary path and Raw Key literal bound as values. Execute `SELECT sqlcipher_export('encrypted')` through a result-capable query API and close its cursor; `execSQL` is documented for non-result statements. Never interpolate the path or key into SQL. The exact bound Raw Key behavior must pass an Android instrumentation test.
+The expected SQLCipher operation is based on the documented `ATTACH DATABASE ... KEY ...`, `SELECT sqlcipher_export(...)`, and `DETACH DATABASE ...` flow. The candidate statement is `ATTACH DATABASE ? AS encrypted KEY ?`, binding the path and the original passphrase as values (the key parameter must retain established byte-array passphrase semantics). Execute `SELECT sqlcipher_export('encrypted')` through a result-capable query API and close its cursor; `execSQL` is documented for non-result statements. Never interpolate the path or key into SQL. This exact byte-array ATTACH/export/reopen behavior requires Android instrumentation proof.
 
 Important SQLCipher behavior that the implementation must explicitly handle:
 
@@ -250,9 +250,9 @@ The implementation must inspect and preserve all source metadata relevant to the
 
 ### Passphrase lifecycle
 
-Use the existing provider; do not introduce a second key store or generate a second key. Its 32 random bytes are raw key material. Convert them at the SQLCipher boundary to the documented ASCII Raw Key literal `x'<64 hex digits>'`; this is a representation of the same 256-bit key, not a new key. Do not pass the arbitrary 32-byte array as a normal UTF-8 passphrase.
+Use the existing provider and preserve its 32-byte array as the SQLCipher passphrase-mode input. Do not introduce a second key store, generate a second key, or convert between passphrase and Raw Key formats.
 
-- Never persist the raw key, Raw Key literal, wrapped passphrase, or IV in the journal, manifest, temporary text file, or logs.
+- Never persist the passphrase, wrapped passphrase, or IV in the journal, manifest, temporary text file, or logs.
 - Keep key representations short-lived and clear owned copies in `finally` blocks.
 - Exact 4.15.0 source inspection confirms `SupportOpenHelperFactory` stores the supplied `byte[]` reference directly; `SupportHelper` passes that same reference to `SQLiteOpenHelper`, which stores it in `mPassword`. Neither factory nor helper clears the array on `close()`. The migration/staging owner must therefore own the mutable array, close all Room/helper/database handles, then explicitly zero its owned buffers. Room opens lazily, so do not clear before the helper has consumed the key.
 - Missing or undecryptable wrapping metadata is a hard failure. Do not rotate or recreate a key when encrypted artifacts may already exist.
@@ -640,15 +640,15 @@ Only after this DoD passes may a separate change propose wiring migration into a
 
 ## 17. Open decisions / implementation spikes required before coding
 
-These are not to be silently assumed:
+These items remain open unless explicitly marked PASS below. Runtime evidence is tied to the exact workflow and inspected artifact; architecture acceptance is not a substitute for tests.
 
-1. **Pinned Android API surface:** source-level inspection of the exact 4.15.0 tag confirms `SupportOpenHelperFactory`, `SupportHelper`, `SQLiteOpenHelper`, `SQLiteDatabase.execSQL(String, Object[])`, and `SQLiteDatabase.openDatabase(..., byte[] ...)`. Bound `String` values are supported. The `SupportOpenHelperFactory` does not clear the supplied key buffer. The bound Raw Key literal and complete ATTACH/export/DETACH flow still require an Android instrumentation spike.
-2. **Atomic replace primitive:** Android API 26+ exposes `Files.move(ATOMIC_MOVE)`, but its contract makes replacement of an existing target implementation-specific; do not rely on it for this existing live DB. Candidate: `android.system.Os.rename(temp, live)` in the same directory, followed by `Os.fsync` on the parent directory descriptor. Linux rename/fsync documentation supports the semantics, but the exact Android 15 private-filesystem behavior remains device-test required. If preflight or fsync fails, block promotion.
-3. **Room staging migration:** Room 2.6.1 builder source/API supports a database name, `openHelperFactory`, and explicit migrations. Use a unique simple filename in the app database directory (not an arbitrary absolute path) so staging stays beside the live DB. Exact v1→v2 encrypted staging behavior remains instrumentation-test required.
+1. **Pinned Android API and passphrase-mode ATTACH/export — PASS.** Workflow [#18](https://github.com/operaboys/Atlas-Prototype/actions/runs/41540399184), commit `3172ecb785a74bb6b71365fadbd856c9c462821b`, completed successfully on Android 15 AOSP ATD. The inspected instrumentation XML records PASS for `SqlCipherByteArrayAttachInstrumentedTest.boundByteArrayPassphraseExportsPlaintextAndReopensWithSameBytes`. The test binds the existing provider's 32-byte array directly as a `byte[]`, runs export and DETACH, then reopens with the same passphrase. No conversion or alternate key mode is involved.
+2. **Atomic replace primitive:** Android API 26+ exposes `Files.move(ATOMIC_MOVE)`, but replacement of an existing target is implementation-specific. Candidate: `android.system.Os.rename(temp, live)` in the same directory, followed by `Os.fsync` on the parent directory descriptor. Exact Android 15 private-filesystem behavior remains device-test required. If preflight or fsync fails, block promotion.
+3. **Encrypted Room staging — PASS, isolated fixture only.** Workflow #18's inspected instrumentation XML records PASS for `EncryptedRoomStagingInstrumentedTest.encryptedRoomStagingOpensAndMigratesLegacyV1FixtureToV2`. It verifies v1→v2 migration on a disposable staging database, preserves the fixture row, and creates `execution_events` and its unique index. The test uses a test-only XOR protector, not production cryptography; this proves SQLCipher/Room staging compatibility, not production key-protection security.
 4. **Snapshot sidecars:** confirm exact handling of WAL and rollback-journal snapshots on Android when all app DB handles are quiesced; include real-device fault tests.
 5. **Data equivalence implementation:** choose and test the bounded-memory digest spool implementation, including duplicate multiplicity and large BLOB handling.
-6. **Database metadata inventory:** capture all relevant PRAGMAs from actual source fixtures; specifically verify `user_version`, `application_id`, `auto_vacuum`, encoding, page size, and any custom collations/extensions.
-7. **Backup retention policy:** confirm the app's no-backup storage capacity and cleanup failure policy. A retained plaintext backup must remain visible as `CLEANUP_PENDING`, never be described as fully encrypted at rest.
+6. **Database metadata inventory:** capture relevant PRAGMAs from source fixtures; verify `user_version`, `application_id`, `auto_vacuum`, encoding, page size, and custom collations/extensions.
+7. **Backup retention policy:** confirm no-backup storage capacity and cleanup failure policy. A retained plaintext backup must remain visible as `CLEANUP_PENDING`, never be described as fully encrypted at rest.
 
 ## 18. External technical references
 
@@ -661,7 +661,7 @@ The implementation must re-check the exact pinned 4.15.0 behavior during the ada
 
 ---
 
-**Current decision:** design candidate only; ADR-001 is proposed and awaits review/acceptance under canonical §57. No migration code, production database path change, application startup integration, schema change, or data deletion is authorized by this document.
+**Current decision:** design candidate only; ADR-001 is ACCEPTED under canonical §57. The existing 32-byte SQLCipher passphrase mode is mandatory; Raw Key literal format and conversion are out of scope and superseded. No migration code, production database path change, application startup integration, schema change, or data deletion is authorized by this document.
 
 
 ## 19. Technical spike findings — 2026-11-02
@@ -680,21 +680,21 @@ Confirmed:
 - `SQLiteDatabase.execSQL(String, Object[])` exists and supports `byte[]`, `String`, `Long`, and `Double` bind values.
 - Byte-array database-open overloads exist.
 
-**Status:** source API inspection PASS. Runtime Raw Key binding and key-buffer lifecycle tests NOT RUN. The existing encrypted factory's successful-return path does not currently wipe its buffer.
+**Status:** source API inspection PASS. Passphrase-mode ATTACH/export and runtime key-buffer lifecycle tests NOT RUN. The existing encrypted factory's successful-return path does not currently wipe its buffer.
 
-### 19.2 Raw Key representation correction
+### 19.2 Established passphrase-mode compatibility — runtime PASS
 
-The provider currently generates exactly 32 random bytes. Zetetic's guidance distinguishes passphrases from externally generated random key material and specifies the Raw Key BLOB-literal representation `x'<64 hex digits>'` for using those exact 32 bytes without KDF. It recommends valid UTF-8 for passphrase-style input; arbitrary random bytes are not guaranteed to satisfy that requirement.
+The provider returns a 32-byte array that the existing `EncryptedAtlasExecutionDatabaseFactory` passes directly to `SupportOpenHelperFactory`. This is Atlas's mandatory SQLCipher passphrase-mode contract. Migration preserves those exact input semantics: the same byte array is bound to ATTACH as a `byte[]`, and the exported database is reopened through the existing factory using the same bytes. No key-format conversion or alternate key derivation is permitted.
 
-The design therefore requires a single SQLCipher-boundary adapter that encodes the existing 32-byte value as an ASCII Raw Key literal. The same representation must be used for Room's `SupportOpenHelperFactory`, the ATTACH KEY bind value, encrypted output reopen, and wrong-key validation. This conversion must not generate or rotate the underlying key.
+**Runtime evidence:** Workflow [#18](https://github.com/operaboys/Atlas-Prototype/actions/runs/41540399184), commit `3172ecb785a74bb6b71365fadbd856c9c462821b`, SUCCESS. The uploaded instrumentation XML artifact (ID `13187475132`) records PASS for `SqlCipherByteArrayAttachInstrumentedTest.boundByteArrayPassphraseExportsPlaintextAndReopensWithSameBytes`. The test performs bound byte-array ATTACH, export, DETACH, and reopen with the same 32-byte passphrase.
 
-**Status:** protocol decision proposed in ADR-001. Exact AAR behavior with the bound Raw Key literal NOT RUN.
+**Qualification:** this is an isolated instrumentation fixture. It does not implement the standalone migration engine or touch the active application database.
 
-### 19.3 Export SQL execution
+### 19.3 Export SQL execution — runtime PASS
 
-The 4.15.0 `SQLiteDatabase` source provides bound `execSQL(String, Object[])`. The candidate statement is `ATTACH DATABASE ? AS encrypted KEY ?`, with path and Raw Key literal bound. The export is a `SELECT sqlcipher_export(...)` that returns a result; use a result-capable query API and close the cursor, then issue DETACH.
+The pinned 4.15.0 adapter uses bound ATTACH parameters, executes `SELECT sqlcipher_export(...)` through a result-capable query API, closes the cursor, and DETACHes the encrypted database.
 
-**Status:** source API supports bound parameters; end-to-end Android test NOT RUN.
+**Runtime evidence:** the same workflow #18 XML artifact records PASS for the ATTACH/export/reopen instrumentation test named above. It proves this passphrase-mode sequence on the pinned Android dependency, not snapshotting, validation, promotion, or recovery.
 
 ### 19.4 Atomic replacement and durability
 
@@ -704,29 +704,31 @@ Android exposes `android.system.Os.rename` and `Os.fsync`. Linux `rename(2)` doc
 
 **Status:** candidate primitive identified; target-filesystem proof NOT RUN.
 
-### 19.5 Room staging
+### 19.5 Room staging — runtime PASS, isolated fixture only
 
-Room 2.6.1 exposes the builder pattern used by the application: database name, custom `SupportSQLiteOpenHelper.Factory`, and explicit migrations. The staging design will use a unique simple filename under the app database directory, rather than depend on arbitrary absolute-path interpretation.
+Room 2.6.1 staging opens the encrypted output through the existing custom helper factory and runs the explicit v1→v2 migration.
 
-**Status:** API surface confirmed; encrypted temporary-name open and v1→v2 staging migration NOT RUN.
+**Runtime evidence:** workflow #18 artifact ID `13187475132` records PASS for `EncryptedRoomStagingInstrumentedTest.encryptedRoomStagingOpensAndMigratesLegacyV1FixtureToV2`. The test preserves the legacy execution row and verifies creation of `execution_events` and its unique index; the event journal remains queryable and empty.
+
+**Qualification:** the test uses a test-only XOR protector. It does not establish production cryptographic protection and does not run against the active database.
 
 ### 19.6 Existing test coverage boundary
 
-The existing `EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest` verifies persistence/reopen with the same 32-byte array, wrong-key rejection, Keystore wrap/unwrap, and eight-provider concurrency. It does not assert the documented Raw Key literal representation, bound ATTACH, SQLCipher export, or the migration state machine. Its green result must not be interpreted as proof of those behaviors.
+The passphrase-mode ATTACH/export/DETACH/reopen and encrypted Room staging proofs are covered by workflow #18 and its inspected XML artifact. PR #4 / workflow #17 and PR #5 / workflow #18 also exercise passphrase-buffer lifecycle and failure-path zeroization. These results do not prove the migration state machine, filesystem snapshot, metadata/row-equivalence verifier, atomic promotion, or crash recovery.
 
 ### 19.7 Updated spike status
 
 | Spike | Status | Remaining proof |
 | --- | --- | --- |
-| Exact 4.15.0 API and bind surface | PARTIAL — source inspection complete | Instrumented ATTACH + export + DETACH |
-| Raw Key encoding | DECISION PROPOSED | Instrumented create/reopen/wrong-key test |
-| Key buffer ownership | SOURCE-LEVEL PASS | Runtime owner/wipe lifecycle test |
+| Exact 4.15.0 API and bound passphrase ATTACH/export/DETACH/reopen | PASS — workflow #18, inspected XML artifact | None for this isolated compatibility spike |
+| Encrypted Room staging and v1→v2 fixture migration | PASS — workflow #18, inspected XML artifact | Production protector remains outside this fixture's proof |
+| Passphrase-buffer ownership and failure cleanup | PASS within PR #4/#5 test scope; workflows #17/#18 | Review complete lifecycle against future engine ownership |
 | Atomic replacement + directory fsync | CANDIDATE IDENTIFIED | Android 15 target-filesystem/device test |
-| Room temporary staging | API SURFACE CONFIRMED | Encrypted v1→v2 instrumentation test |
 | WAL/rollback-journal snapshot | NOT RUN | Quiesced-source and crash tests |
 | Exact row-multiset verifier | NOT RUN | Large BLOB, duplicates, bounded-memory tests |
 | Actual source metadata inventory | NOT RUN | Fixture/production PRAGMA inventory |
 | noBackupFilesDir capacity and cleanup | NOT RUN | Device capacity and cleanup-failure tests |
+| Full migration/recovery state machine | NOT IMPLEMENTED | Component implementation, fault injection, device acceptance |
 
 ### 19.8 ADR gate
 
@@ -735,25 +737,18 @@ Proposed decision record: [ADR-001 — SQLCipher-backed Room persistence and rec
 ADR-001 is **ACCEPTED** by explicit user approval on 2026-11-02. This acceptance satisfies the architecture decision gate under canonical §57 for the scope stated in ADR-001. It does not waive the technical verification checklist or authorize application integration, active database path changes, destructive migration, or plaintext-source deletion. Proceed with isolated technical spikes; the standalone engine remains gated on their results and its full Definition of Done. All constraints against changing `AtlasPrototypeApplication`, the active database path, or deleting plaintext data remain in force.
 
 
-## 20. Key-format compatibility gate — 2026-11-02
+## 20. Historical key-format review — superseded, 2026-11-02
 
-A follow-up inspection of `EncryptedAtlasExecutionDatabaseFactory.kt` and its instrumentation tests found that the current factory passes the provider's 32-byte array directly to `SupportOpenHelperFactory`. This is the established passphrase-mode input path. Encoding those bytes as SQLCipher's Raw Key literal `x'<64 hex digits>'` bypasses passphrase KDF and changes the effective database key; it is **not** a transparent representation conversion for a database created by the current factory.
+This section preserves the decision history. Earlier text in this document proposed a Raw Key representation for export and then introduced a compatibility gate. Those proposals are superseded by the accepted decision in §21 and the subsequent project handoff checkpoint.
 
-Accordingly, Raw Key encoding is no longer treated as an approved drop-in adapter. The accepted architecture remains unchanged, but the final key-format choice is gated on:
+Raw Key literal format (`x'<64 hex digits>'`) is out of scope and must not be proposed or tested. Atlas must preserve the existing 32-byte passphrase-mode input directly to `SupportOpenHelperFactory`. No implicit or explicit format conversion is authorized.
 
-1. A pinned 4.15.0 instrumentation test proving legacy byte-array passphrase create/reopen/wrong-key behavior.
-2. A separate Raw Key create/reopen test to document its distinct semantics.
-3. A test proving bound ATTACH/export/DETACH for the selected representation.
-4. An inventory confirming whether any encrypted database artifact already exists or may have been created by the current factory.
-5. A versioned compatibility strategy if any legacy encrypted artifact exists; no implicit switch or silent key reinterpretation is allowed.
+The historical gate's request for a separate Raw Key test is also superseded; do not execute it. The relevant remaining proof is exclusively passphrase-mode migration behavior: bound ATTACH/export/DETACH and reopen with the same 32-byte array, along with independent validation of key-buffer ownership, staging, recovery, and artifact inventory. This historical note does not authorize modifying the active factory or database.
 
-Until these checks pass, do not modify `EncryptedAtlasExecutionDatabaseFactory`, the provider's key bytes, or any database file. This correction supersedes any earlier design wording that described Raw Key encoding as preserving the exact existing SQLCipher key.
+## 21. Final key-format decision — passphrase mode only
 
+The accepted and tested integration decision is to preserve the existing 32-byte byte-array passphrase semantics end-to-end. The provider's 32-byte array is passed directly to `SupportOpenHelperFactory` and bound as a `byte[]` value for ATTACH. The same bytes reopen the exported encrypted fixture.
 
-## 21. Key-format decision resolution — 2026-11-02
+This decision is supported by the inspected workflow #18 instrumentation artifact recorded in §19.2–§19.3. Earlier Raw Key proposals and tests are superseded historical material only. They are not implementation options, compatibility fallbacks, or future test targets.
 
-Further inspection of the exact SQLCipher Android 4.15.0 source (`SQLiteConnection.java`) confirms that the configured `byte[]` is passed to native `nativeKey(connectionPtr, password)`. The current Room factory and existing reopen tests use this passphrase-mode API. The accepted integration decision is therefore to preserve the existing 32-byte byte-array passphrase semantics in both Room and migration; do not convert to the SQLCipher Raw Key literal. This avoids changing the effective key for any database already created by the current factory.
-
-The migration ATTACH operation must bind the same passphrase as a `byte[]` value, not interpolate it and not convert it to a Raw Key literal. The pinned Android instrumentation spike must prove that `ATTACH DATABASE ? AS encrypted KEY ?` with a `byte[]` key binding exports a database that reopens through the existing `SupportOpenHelperFactory` using the same bytes. Until that test passes, ATTACH/export remains NOT RUN and the factory must not be changed.
-
-This resolves the prior uncertainty about which key representation to use. It does not waive the need to inventory encrypted artifacts, test key-buffer ownership, or prove Room staging and recovery.
+No implicit or explicit key-format conversion is permitted. This decision does not authorize wiring encryption into the active application database, changing bootstrap or migration behavior, deleting plaintext data, or running migration against user data.
