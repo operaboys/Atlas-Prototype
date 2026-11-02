@@ -11,6 +11,7 @@ on:
     branches:
       - design/sqlite-sqlcipher-migration-engine
       - spike/sqlcipher-bytearray-attach
+      - spike/sqlcipher-passphrase-lifecycle
     paths:
       - "app/src/**"
       - "app/build.gradle.kts"
