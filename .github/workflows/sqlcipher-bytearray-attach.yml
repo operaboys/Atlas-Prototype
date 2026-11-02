@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - design/sqlite-sqlcipher-migration-engine
+      - spike/sqlcipher-bytearray-attach
     paths:
       - "app/src/**"
       - "app/build.gradle.kts"
