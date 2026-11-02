@@ -81,7 +81,7 @@ Journal deletion is also ordered: first persist `CLEANED`, then unlink the journ
 | `CLEANUP_PENDING` | No engine-owned plaintext artifacts remain; directory metadata synced | `CLEANED` | Clear journal |
 | `CLEANED` | Journal still exists | `CLEANED` | Retry journal unlink + parent fsync only |
 
-The repeated `PROMOTION_INTENT` state is intentional: sidecar placement progress is stored in the journal's artifact manifest while the state remains in the promotion critical section. Do not invent a state transition that would permit the application to open the database between sidecar moves and main-file replacement.
+The repeated `PROMOTION_INTENT` state is intentional: before each sidecar move, durably record that artifact's `MOVE_INTENT`; after the move, durably record its observed `QUARANTINED` placement. Do the same for the main-file replacement intent and result. Before each cleanup deletion, durably record `DELETE_INTENT`; after deletion and directory sync, record `DELETED`. These per-artifact substates are journal fields, not top-level migration states. Do not invent a state transition that would permit the application to open the database between sidecar moves and main-file replacement.
 
 ## 5. Recovery decision table
 
