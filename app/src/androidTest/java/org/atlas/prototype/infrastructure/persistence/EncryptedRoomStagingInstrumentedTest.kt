@@ -23,7 +23,6 @@ class EncryptedRoomStagingInstrumentedTest {
     private val plaintext = File(context.cacheDir, SOURCE_NAME)
     private val stagingName = "atlas-room-staging-v1-to-v2.db"
     private val stagingFile: File get() = context.getDatabasePath(stagingName)
-    private val passphrase = ByteArray(32) { index -> (index * 11 + 5).toByte() }
 
     @Before fun setUp() {
         context.deleteDatabase(stagingName)
@@ -35,37 +34,41 @@ class EncryptedRoomStagingInstrumentedTest {
         deleteDatabaseFiles(plaintext)
         context.deleteDatabase(stagingName)
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-        passphrase.fill(0)
     }
 
     @Test
     fun encryptedRoomStagingOpensAndMigratesLegacyV1FixtureToV2() {
-        createVersionOnePlaintextFixture()
-        exportFixtureToEncryptedStaging()
-        assertTrue("Encrypted staging file must exist", stagingFile.isFile)
-        assertTrue("Encrypted staging file must be non-empty", stagingFile.length() > 0L)
-
         val provider = DatabasePassphraseProvider(context, XorTestProtector())
-        val staging = EncryptedAtlasExecutionDatabaseFactory.create(context, stagingName, provider)
+        // Export and Room must use the exact same provider-owned key.
+        val passphrase = provider.getOrCreatePassphrase()
         try {
-            val database = staging.openHelper.writableDatabase
-            assertEquals(2, database.version)
-            val migrated = RoomDirectoryExecutionRepository(staging).get(ExecutionId(EXECUTION_ID))
-            assertNotNull("The v1 execution row must survive export and Room migration", migrated)
-            assertEquals("UNKNOWN", migrated?.status?.name)
-            assertEquals("legacy-parent", migrated?.request?.parentReferenceId)
-            assertEquals("legacy-child", migrated?.request?.directoryName)
-            assertTrue("The migration must create execution_events", database.query(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='execution_events'"
-            ).use { it.moveToFirst() })
-            assertTrue("The v2 unique journal index must exist", database.query(
-                "SELECT name FROM sqlite_master WHERE type='index' " +
-                    "AND name='index_execution_events_executionId_sequence'"
-            ).use { it.moveToFirst() })
-            assertTrue("The migrated journal must be queryable and empty",
-                staging.directoryExecutionDao().getEvents(EXECUTION_ID).isEmpty())
+            createVersionOnePlaintextFixture()
+            exportFixtureToEncryptedStaging(passphrase)
+            assertTrue("Encrypted staging file must exist", stagingFile.isFile)
+            assertTrue("Encrypted staging file must be non-empty", stagingFile.length() > 0L)
+            val staging = EncryptedAtlasExecutionDatabaseFactory.create(context, stagingName, provider)
+            try {
+                val database = staging.openHelper.writableDatabase
+                assertEquals(2, database.version)
+                val migrated = RoomDirectoryExecutionRepository(staging).get(ExecutionId(EXECUTION_ID))
+                assertNotNull("The v1 execution row must survive export and Room migration", migrated)
+                assertEquals("UNKNOWN", migrated?.status?.name)
+                assertEquals("legacy-parent", migrated?.request?.parentReferenceId)
+                assertEquals("legacy-child", migrated?.request?.directoryName)
+                assertTrue("The migration must create execution_events", database.query(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='execution_events'"
+                ).use { it.moveToFirst() })
+                assertTrue("The v2 unique journal index must exist", database.query(
+                    "SELECT name FROM sqlite_master WHERE type='index' " +
+                        "AND name='index_execution_events_executionId_sequence'"
+                ).use { it.moveToFirst() })
+                assertTrue("The migrated journal must be queryable and empty",
+                    staging.directoryExecutionDao().getEvents(EXECUTION_ID).isEmpty())
+            } finally {
+                staging.close()
+            }
         } finally {
-            staging.close()
+            passphrase.fill(0)
         }
     }
 
@@ -101,7 +104,7 @@ class EncryptedRoomStagingInstrumentedTest {
         }
     }
 
-    private fun exportFixtureToEncryptedStaging() {
+    private fun exportFixtureToEncryptedStaging(passphrase: ByteArray) {
         stagingFile.parentFile?.let { parent ->
             check(parent.isDirectory || parent.mkdirs()) { "Unable to create app database directory." }
         }
