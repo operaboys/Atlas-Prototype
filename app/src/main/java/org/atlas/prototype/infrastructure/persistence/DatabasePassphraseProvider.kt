@@ -32,11 +32,13 @@ class DatabasePassphraseProvider(
             check(ciphertext.isNotEmpty() && iv.size == GCM_IV_LENGTH_BYTES) {
                 "Database key metadata is invalid."
             }
-            return protector.decrypt(ProtectedPassphrase(ciphertext, iv)).also {
-                check(it.size == PASSPHRASE_LENGTH_BYTES) {
-                    "Unwrapped database passphrase has an invalid length."
-                }
+            val unwrapped = protector.decrypt(ProtectedPassphrase(ciphertext, iv))
+            if (unwrapped.size != PASSPHRASE_LENGTH_BYTES) {
+                // The returned plaintext is sensitive even when malformed.
+                unwrapped.fill(0)
+                throw IllegalStateException("Unwrapped database passphrase has an invalid length.")
             }
+            return unwrapped
         }
 
         check(!protector.hasWrappingKey()) {
