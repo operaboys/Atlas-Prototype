@@ -1,10 +1,10 @@
 package org.atlas.prototype.infrastructure.persistence
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import org.atlas.prototype.AtlasPrototypeApplication
 import org.atlas.prototype.TermuxResultReceiver
 import org.atlas.prototype.domain.files.*
@@ -70,10 +70,25 @@ class TermuxResultReceiverInstrumentedTest {
             .putExtra("exitCode", 1)
             .putExtra("stdout", "")
 
-        // Deliver through Android's broadcast machinery so goAsync() has a real PendingResult.
-        context.sendBroadcast(intent)
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        onDatabaseExecutor { /* FIFO barrier after the receiver's queued work. */ }
+        // The ordered broadcast's final receiver runs after goAsync() work calls finish().
+        val broadcastCompleted = CountDownLatch(1)
+        context.sendOrderedBroadcast(
+            intent,
+            null,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    broadcastCompleted.countDown()
+                }
+            },
+            null,
+            0,
+            null,
+            null
+        )
+        check(broadcastCompleted.await(10, TimeUnit.SECONDS)) {
+            "Ordered broadcast did not complete; TermuxResultReceiver may not have finished goAsync()."
+        }
+        onDatabaseExecutor { }
 
         val journal = app.executionRepository.getJournal(id)
         assertNotNull(app.executionRepository.get(id))
