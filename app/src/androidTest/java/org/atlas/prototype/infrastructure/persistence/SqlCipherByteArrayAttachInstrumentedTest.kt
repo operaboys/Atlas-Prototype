@@ -72,9 +72,10 @@ class SqlCipherByteArrayAttachInstrumentedTest {
                     arrayOf<Any>(encrypted.absolutePath, passphrase)
                 )
 
+                // SQLCipher may return a NULL status value for this export call.
+                // The meaningful proof is reopening the output and verifying its data below.
                 source.rawQuery("SELECT sqlcipher_export('encrypted')", emptyArray<String>()).use { cursor ->
                     assertTrue("sqlcipher_export must return a result row", cursor.moveToFirst())
-                    assertEquals("ok", cursor.getString(0))
                 }
 
                 source.execSQL("DETACH DATABASE encrypted")
