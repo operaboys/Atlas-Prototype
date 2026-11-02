@@ -28,17 +28,18 @@ object EncryptedAtlasExecutionDatabaseFactory {
         val clearingFactory = SupportSQLiteOpenHelper.Factory { configuration ->
             val delegate = sqlCipherFactory.create(configuration)
             object : SupportSQLiteOpenHelper {
-                override fun getDatabaseName(): String? = delegate.databaseName
+                override val databaseName: String?
+                    get() = delegate.databaseName
 
                 override fun setWriteAheadLoggingEnabled(enabled: Boolean) {
                     delegate.setWriteAheadLoggingEnabled(enabled)
                 }
 
-                override fun getWritableDatabase(): SupportSQLiteDatabase =
-                    delegate.writableDatabase
+                override val writableDatabase: SupportSQLiteDatabase
+                    get() = delegate.writableDatabase
 
-                override fun getReadableDatabase(): SupportSQLiteDatabase =
-                    delegate.readableDatabase
+                override val readableDatabase: SupportSQLiteDatabase
+                    get() = delegate.readableDatabase
 
                 override fun close() {
                     try {
