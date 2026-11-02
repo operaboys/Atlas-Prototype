@@ -97,6 +97,11 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
     }
 
     @Test fun passphraseBufferIsClearedWhenRoomDatabaseClosesAndCanBeUnwrappedAgain() {
+        // Seed the persisted wrapped passphrase first. The tracked provider below
+        // must take the decrypt path so the test can observe its returned byte array.
+        val seedPassphrase = provider().getOrCreatePassphrase()
+        seedPassphrase.fill(0)
+
         val protector = TestProtector()
         val trackedProvider = DatabasePassphraseProvider(context, protector)
         val firstDatabase = EncryptedAtlasExecutionDatabaseFactory.create(
