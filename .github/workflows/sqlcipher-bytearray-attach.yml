@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - spike/sqlcipher-bytearray-attach
+      - spike/sqlcipher-room-staging
   pull_request:
     branches:
       - design/sqlite-sqlcipher-migration-engine
