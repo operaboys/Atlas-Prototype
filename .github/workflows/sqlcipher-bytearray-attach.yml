@@ -5,9 +5,12 @@ on:
     branches:
       - spike/sqlcipher-bytearray-attach
       - spike/sqlcipher-room-staging
+      - spike/sqlcipher-passphrase-lifecycle
+      - spike/sqlcipher-room-staging
   pull_request:
     branches:
       - design/sqlite-sqlcipher-migration-engine
+      - spike/sqlcipher-bytearray-attach
     paths:
       - "app/src/**"
       - "app/build.gradle.kts"

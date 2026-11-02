@@ -22,13 +22,17 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
     private lateinit var database: AtlasExecutionDatabase
 
     private class TestProtector(private val mask: Int = 0x5A) : PassphraseProtector {
+        var lastUnwrappedPassphrase: ByteArray? = null
+
         override fun encrypt(passphrase: ByteArray) = ProtectedPassphrase(
             passphrase.map { (it.toInt() xor mask).toByte() }.toByteArray(),
             ByteArray(12) { 9 }
         )
-        override fun decrypt(protected: ProtectedPassphrase) = protected.ciphertext.map {
-            (it.toInt() xor mask).toByte()
-        }.toByteArray()
+
+        override fun decrypt(protected: ProtectedPassphrase): ByteArray =
+            protected.ciphertext.map { (it.toInt() xor mask).toByte() }
+                .toByteArray()
+                .also { lastUnwrappedPassphrase = it }
     }
 
     private fun provider(mask: Int = 0x5A) =
@@ -90,6 +94,41 @@ class EncryptedAtlasExecutionDatabaseFactoryInstrumentedTest {
         val reopenedRepository = RoomDirectoryExecutionRepository(reopened)
         assertEquals(value, reopenedRepository.get(value.executionId))
         assertEquals(1, reopenedRepository.getJournal(value.executionId).size)
+    }
+
+    @Test fun passphraseBufferIsClearedWhenRoomDatabaseClosesAndCanBeUnwrappedAgain() {
+        // Seed the persisted wrapped passphrase first. The tracked provider below
+        // must take the decrypt path so the test can observe its returned byte array.
+        val seedPassphrase = provider().getOrCreatePassphrase()
+        seedPassphrase.fill(0)
+
+        val protector = TestProtector()
+        val trackedProvider = DatabasePassphraseProvider(context, protector)
+        val firstDatabase = EncryptedAtlasExecutionDatabaseFactory.create(
+            context,
+            databaseName,
+            trackedProvider
+        )
+        val firstRepository = RoomDirectoryExecutionRepository(firstDatabase)
+        val value = record("passphrase-lifecycle")
+        assertTrue(firstRepository.insertIfAbsent(value))
+
+        val retainedPassphrase = requireNotNull(protector.lastUnwrappedPassphrase)
+        assertEquals(32, retainedPassphrase.size)
+        assertTrue(retainedPassphrase.any { it != 0.toByte() })
+
+        firstDatabase.close()
+        assertTrue(
+            "The helper-owned passphrase buffer must be zeroed on close",
+            retainedPassphrase.all { it == 0.toByte() }
+        )
+
+        val reopenedDatabase = openDatabase()
+        try {
+            assertEquals(value, RoomDirectoryExecutionRepository(reopenedDatabase).get(value.executionId))
+        } finally {
+            reopenedDatabase.close()
+        }
     }
 
     @Test fun encryptedDatabaseRejectsIncorrectPassphrase() {
