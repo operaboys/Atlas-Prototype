@@ -27,8 +27,12 @@ class SqlCipherByteArrayAttachInstrumentedTest {
     fun boundByteArrayPassphraseExportsPlaintextAndReopensWithSameBytes() {
         System.loadLibrary("sqlcipher")
 
-        val plaintext = File(context.cacheDir, "sqlcipher-attach-source.db")
-        val encrypted = File(context.cacheDir, "sqlcipher-attach-output.db")
+        val cacheDir = context.cacheDir
+        assertTrue("Instrumentation cache directory must exist: ${cacheDir.absolutePath}", cacheDir.isDirectory)
+        assertTrue("Instrumentation cache directory must be writable: ${cacheDir.absolutePath}", cacheDir.canWrite())
+
+        val plaintext = File(cacheDir, "sqlcipher-attach-source.db")
+        val encrypted = File(cacheDir, "sqlcipher-attach-output.db")
         deleteDatabaseFiles(plaintext)
         deleteDatabaseFiles(encrypted)
 
@@ -46,6 +50,16 @@ class SqlCipherByteArrayAttachInstrumentedTest {
                 }
                 assertEquals(7L, plainDb.insertOrThrow("payload", null, values))
             }
+
+            // Experiment: ATTACH was failing with ENOENT on a not-yet-created target.
+            // Pre-create the empty target and verify its parent/file state before ATTACH.
+            assertTrue(
+                "Encrypted output parent must be the cache directory: ${encrypted.parentFile?.absolutePath}",
+                encrypted.parentFile == cacheDir
+            )
+            assertTrue("Unable to pre-create encrypted output file: ${encrypted.absolutePath}", encrypted.createNewFile())
+            assertTrue("Encrypted output must exist before ATTACH: ${encrypted.absolutePath}", encrypted.isFile)
+            assertTrue("Encrypted output must be writable before ATTACH: ${encrypted.absolutePath}", encrypted.canWrite())
 
             val source = SQLCipherDatabase.openDatabase(
                 plaintext.absolutePath,
@@ -68,7 +82,7 @@ class SqlCipherByteArrayAttachInstrumentedTest {
                 source.close()
             }
 
-            assertTrue("Encrypted output file must exist", encrypted.isFile)
+            assertTrue("Encrypted output file must exist after export", encrypted.isFile)
             val reopened = SQLCipherDatabase.openDatabase(
                 encrypted.absolutePath,
                 passphrase,
