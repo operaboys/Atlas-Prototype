@@ -31,8 +31,29 @@ Illustrative Kotlin shape:
 
 ```kotlin
 interface DatabaseMigrationEngine {
-    fun inspectAndRecover(): MigrationRecoveryReport
-    fun migrate(): DatabaseMigrationResult
+    fun inspectAndRecover(
+        cancellation: MigrationCancellationToken,
+        quiescence: SourceQuiescenceLease
+    ): MigrationRecoveryReport
+
+    fun migrate(
+        cancellation: MigrationCancellationToken,
+        quiescence: SourceQuiescenceLease
+    ): DatabaseMigrationResult
+}
+
+interface SourceQuiescenceGate {
+    fun acquire(): SourceQuiescenceLease
+}
+
+interface SourceQuiescenceLease : AutoCloseable
+
+interface MigrationPassphraseLease : AutoCloseable {
+    val bytes: ByteArray // exactly 32 bytes; owned and zeroed by this lease on close
+}
+
+interface MigrationCancellationToken {
+    fun isCancellationRequested(): Boolean
 }
 ```
 
@@ -148,7 +169,11 @@ Illustrative contract:
 
 ```kotlin
 interface SourceSnapshotter {
-    fun capture(source: SourceDatabaseSet, runId: MigrationRunId): VerifiedSnapshot
+    fun capture(
+        source: SourceDatabaseSet,
+        runId: MigrationRunId,
+        quiescence: SourceQuiescenceLease
+    ): VerifiedSnapshot
     fun createWorkingCopy(snapshot: VerifiedSnapshot, runId: MigrationRunId): WorkingSnapshot
 }
 ```
@@ -175,7 +200,7 @@ interface SqlCipherExportAdapter {
     fun export(
         source: WorkingSnapshot,
         encryptedTarget: EncryptedTempTarget,
-        passphrase: MigrationPassphrase
+        passphrase: MigrationPassphraseLease
     ): ExportArtifact
 }
 ```
@@ -222,7 +247,7 @@ Illustrative contract:
 
 ```kotlin
 interface EncryptedDatabaseVerifier {
-    fun verify(target: EncryptedArtifact, passphrase: MigrationPassphrase): CipherVerificationReport
+    fun verify(target: EncryptedArtifact, passphrase: MigrationPassphraseLease): CipherVerificationReport
 }
 ```
 
@@ -243,7 +268,7 @@ Illustrative contract:
 
 ```kotlin
 interface RoomStagingValidator {
-    fun validate(target: EncryptedArtifact, passphrase: MigrationPassphrase): RoomStagingReport
+    fun validate(target: EncryptedArtifact, passphrase: MigrationPassphraseLease): RoomStagingReport
 }
 ```
 
@@ -328,7 +353,7 @@ A later implementation review may extract a dedicated `PromotionCoordinator` if 
 The contract review resolves the design choices below. These decisions define interfaces and safety behavior; they do not claim that Android filesystem behavior or migration execution has been tested.
 
 1. **Database access barrier:** define a mandatory `SourceQuiescenceGate` lease. The engine refuses snapshot capture unless it holds that lease. The current application has no such barrier; no production adapter or application integration will be added in this stage. Unit/instrumentation tests use an explicit fixture-only gate. Eventual integration requires a separate approval and must prevent new Room opens and wait for every existing Room connection/transaction to close.
-2. **Passphrase ownership:** use a `MigrationPassphraseLease` that owns the exact provider-returned 32-byte array. The same array object is passed directly to `SupportOpenHelperFactory` and bound as `byte[]` for ATTACH. The lease remains open until every SQLCipher/Room helper, database, and cursor is closed, then zeroes that array exactly once. Before acquiring it, the engine must inspect journal, artifact inventory, and key metadata state. If any encrypted migration artifact or prior-key evidence exists while metadata is missing/corrupt, return `BLOCKED`; never call a get-or-create path that could generate a replacement key.
+2. **Passphrase ownership:** use a `MigrationPassphraseLease` that owns the exact provider-returned 32-byte array. The same array object is passed directly to `SupportOpenHelperFactory` and bound as `byte[]` for ATTACH. The lease remains open until every SQLCipher/Room helper, database, and cursor is closed, then zeroes that array exactly once. The engine must pass the lease's exact `bytes` object to both consumers; copying the array is forbidden. Before acquiring it, the engine must inspect journal, artifact inventory, and key metadata state. If any encrypted migration artifact or prior-key evidence exists while metadata is missing/corrupt, return `BLOCKED`; never call a get-or-create path that could generate a replacement key.
 3. **Durable journal write:** do not rely on `AtomicFile` alone as proof of parent-directory durability. Write a same-directory temporary journal, flush its file descriptor, atomically rename it over the journal using `Os.rename`, then open and `Os.fsync` the parent directory. If any step fails, the transition is not durable and the following side effect is forbidden. This primitive remains subject to Android 15 app-private-filesystem fault tests before any live-source promotion is permitted.
 4. **Snapshot sidecars:** capture only while the quiescence lease is held. Snapshot the main DB plus each present regular `-wal` or `-journal` file as a stable set; do not copy `-shm`. If both WAL and rollback journal coexist, a sidecar is non-regular, or an unknown sidecar is present, return `BLOCKED` pending an explicit supported-case test. Copy to a new snapshot directory, flush each file, verify the manifest, and re-inventory the source. Open/recover only a separate working copy; never open the immutable recovery snapshot for recovery/checkpoint writes.
 5. **Metadata contract:** inventory at minimum `user_version`, `application_id`, `auto_vacuum`, `page_size`, `encoding`, `journal_mode`, and Room schema identity. Preserve the first four file-level values where applicable; `encoding` must match; `journal_mode` is normalized to the engine's documented sealed-target mode rather than blindly copied. Connection-local PRAGMAs are recorded separately and are not treated as persistent database metadata. Any unrecognized non-default persistent setting blocks export until its handling is specified. Actual v1/v2 fixture values must be measured in the dedicated metadata-inventory test before implementation acceptance.
@@ -354,11 +379,11 @@ No CI workflow trigger changes are implied. Use the repository's existing manual
 
 ## 10. Normative state and recovery contract
 
-The complete enum, transitions, required evidence, observed-artifact rules, and crash matrix are in [Migration Engine State Model](migration-engine-state-model.md). That document is normative for implementation. The earlier architecture state diagram is a conceptual overview only where it conflicts with the normative model.
+The complete enum, transitions, required evidence, observed-artifact rules, and crash matrix are in [Migration Engine State Model](migration-engine-state-model.md). That document is normative for implementation. The earlier architecture state diagram is a conceptual overview only where it conflicts with the normative model. A source-quiescence lease and passphrase lease are explicit API dependencies, not nullable flags.
 
 Minimum API refinements:
 - `DatabaseMigrationEngine` receives explicit dependencies and an explicit source layout; it does not discover the active database through `Context`.
-- Snapshot capture requires a non-null `SourceQuiescenceLease`; there is no no-op/default implementation.
+- Snapshot capture requires a non-null `SourceQuiescenceLease`; there is no no-op/default implementation. The engine API accepts the acquired lease explicitly (or acquires it through an injected gate); never infer quiescence from the file lock.
 - SQLCipher export requires an open `MigrationPassphraseLease`; no raw `ByteArray` is accepted without an owner.
 - Every operation accepts a `MigrationCancellationToken`; cancellation is deferred after durable `PROMOTION_INTENT`.
 - Recovery policy remains pure: it returns a typed action and exact evidence requirements; it performs no I/O and cannot mutate journal/files.
