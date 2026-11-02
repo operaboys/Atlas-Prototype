@@ -666,7 +666,7 @@ The implementation must re-check the exact pinned 4.15.0 behavior during the ada
 
 ## 19. Technical spike findings — 2026-11-02
 
-These findings are source-level research and repository inspection, not runtime test results. No migration adapter or filesystem operation has been executed against user data.
+This section separates source-level findings from isolated runtime evidence. The successful ATTACH/export and Room staging tests ran only against disposable fixtures; no migration adapter or filesystem operation has been executed against user data.
 
 ### 19.1 Exact SQLCipher Android 4.15.0 API
 
@@ -680,7 +680,7 @@ Confirmed:
 - `SQLiteDatabase.execSQL(String, Object[])` exists and supports `byte[]`, `String`, `Long`, and `Double` bind values.
 - Byte-array database-open overloads exist.
 
-**Status:** source API inspection PASS. Passphrase-mode ATTACH/export and runtime key-buffer lifecycle tests NOT RUN. The existing encrypted factory's successful-return path does not currently wipe its buffer.
+**Status:** source API inspection PASS. Passphrase-mode ATTACH/export/reopen is runtime PASS under workflow #18 (§§19.2–19.3). Passphrase-buffer lifecycle and failure-path cleanup have runtime test coverage under PR #4/#5 workflows #17/#18 (§19.6). These tests are scoped to the exercised ownership paths; future engine-owned buffers still require explicit lifecycle tests.
 
 ### 19.2 Established passphrase-mode compatibility — runtime PASS
 
