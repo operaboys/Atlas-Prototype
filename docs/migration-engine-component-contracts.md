@@ -102,7 +102,7 @@ The versioned record contains:
 - timestamp and bounded failure/retry classification.
 
 Durability requirements:
-- Write using Android `AtomicFile` or a proven equivalent: write temp, flush file contents, atomically replace journal, flush parent directory where required.
+- Use the selected durable write protocol in §7: same-directory temp file, file-descriptor sync, `Os.rename`, then parent-directory `Os.fsync`.
 - A journal transition is durable before its associated side effect begins.
 - Reject unsupported future format versions without rewriting them.
 - Never serialize arbitrary exception messages or user-derived strings.
@@ -323,18 +323,20 @@ The architecture currently groups promotion primitives under `MigrationFileOps`.
 
 A later implementation review may extract a dedicated `PromotionCoordinator` if this orchestration becomes too large. Do not add it pre-emptively unless tests or complexity justify it.
 
-## 7. Open decisions before implementation
+## 7. Resolved contract decisions before implementation
 
-These points must be resolved in contract review; this document does not silently choose an implementation:
+The contract review resolves the design choices below. These decisions define interfaces and safety behavior; they do not claim that Android filesystem behavior or migration execution has been tested.
 
-1. **Application database access barrier:** no such migration barrier is present in the inspected current application code. It is required for eventual application integration, but remains out of scope now. Standalone tests must inject a fake gate and prove the engine refuses to run without an acquired lease.
-2. **Passphrase lease shape:** decide whether the engine receives a provider-created `ByteArray` wrapped in an explicit owner/lease or receives a narrow provider callback. In either case, the exact same 32-byte array must reach `SupportOpenHelperFactory` and ATTACH; its owner must outlive lazy helper use and zero it only after all handles close.
-3. **Journal atomicity primitive:** confirm Android `AtomicFile` guarantees needed for file and directory durability on API 26+; if insufficient, specify a tested wrapper.
-4. **Snapshot consistency with WAL/rollback journal:** specify supported sidecar combinations and exact copy order before implementing snapshot logic.
-5. **Metadata preservation inventory:** derive the explicit allowlist from actual source fixtures and the pinned SQLCipher version, not assumptions.
-6. **Bounded-memory verifier format:** select spool record encoding, sort strategy, maximum memory, disk reserve, and cleanup behavior.
-7. **Error taxonomy:** map low-level exceptions to stable bounded diagnostic codes without storing raw exception messages.
-8. **Cancellation contract:** cancellation may stop safely before promotion; once promotion intent begins, the critical section must run to a verified final or restored state.
+1. **Database access barrier:** define a mandatory `SourceQuiescenceGate` lease. The engine refuses snapshot capture unless it holds that lease. The current application has no such barrier; no production adapter or application integration will be added in this stage. Unit/instrumentation tests use an explicit fixture-only gate. Eventual integration requires a separate approval and must prevent new Room opens and wait for every existing Room connection/transaction to close.
+2. **Passphrase ownership:** use a `MigrationPassphraseLease` that owns the exact provider-returned 32-byte array. The same array object is passed directly to `SupportOpenHelperFactory` and bound as `byte[]` for ATTACH. The lease remains open until every SQLCipher/Room helper, database, and cursor is closed, then zeroes that array exactly once. Before acquiring it, the engine must inspect journal, artifact inventory, and key metadata state. If any encrypted migration artifact or prior-key evidence exists while metadata is missing/corrupt, return `BLOCKED`; never call a get-or-create path that could generate a replacement key.
+3. **Durable journal write:** do not rely on `AtomicFile` alone as proof of parent-directory durability. Write a same-directory temporary journal, flush its file descriptor, atomically rename it over the journal using `Os.rename`, then open and `Os.fsync` the parent directory. If any step fails, the transition is not durable and the following side effect is forbidden. This primitive remains subject to Android 15 app-private-filesystem fault tests before any live-source promotion is permitted.
+4. **Snapshot sidecars:** capture only while the quiescence lease is held. Snapshot the main DB plus each present regular `-wal` or `-journal` file as a stable set; do not copy `-shm`. If both WAL and rollback journal coexist, a sidecar is non-regular, or an unknown sidecar is present, return `BLOCKED` pending an explicit supported-case test. Copy to a new snapshot directory, flush each file, verify the manifest, and re-inventory the source. Open/recover only a separate working copy; never open the immutable recovery snapshot for recovery/checkpoint writes.
+5. **Metadata contract:** inventory at minimum `user_version`, `application_id`, `auto_vacuum`, `page_size`, `encoding`, `journal_mode`, and Room schema identity. Preserve the first four file-level values where applicable; `encoding` must match; `journal_mode` is normalized to the engine's documented sealed-target mode rather than blindly copied. Connection-local PRAGMAs are recorded separately and are not treated as persistent database metadata. Any unrecognized non-default persistent setting blocks export until its handling is specified. Actual v1/v2 fixture values must be measured in the dedicated metadata-inventory test before implementation acceptance.
+6. **Bounded-memory row verifier:** use canonical row encoding followed by SHA-256 per row and fixed-width 32-byte digest records in app-private no-backup spool files. Sort each table's digest stream with bounded-memory external merge sort, then compare sorted streams including duplicate multiplicity. Initial implementation memory ceiling is 8 MiB for sort buffers; disk capacity preflight reserves both source/target spool sizes plus merge workspace. This is cryptographic multiset equivalence (collision resistance assumption), not a mathematical byte-for-byte proof. Spool contains digests only, never row values, and is removed only after the verification result is durably journaled.
+7. **Error taxonomy:** use the bounded codes in architecture §13 as the base. Add only stable machine-readable codes when required; raw exception messages, SQL, paths, row values, and secrets are excluded from journal and diagnostics. Unknown errors map to `INTERNAL_UNCLASSIFIED` with a correlation/run ID.
+8. **Cancellation:** use an explicit cancellation token, not a coroutine dependency. Honor cancellation at safe checkpoints before `PROMOTION_INTENT`; persist a resumable state and preserve all artifacts. Once `PROMOTION_INTENT` is durable, defer cancellation until the engine reaches `FINAL_VERIFIED`, `RESTORED_FROM_BACKUP`, or a fail-closed `BLOCKED` state. Process death remains handled by journal recovery.
+9. **Recovery call semantics:** `inspectAndRecover()` never starts a new migration. `migrate()` first resolves any prior run; if recovery did work, it returns `RECOVERED` and does not silently start a second migration in the same call. A later explicit call may start from a clean state.
+10. **State model authority:** the state enum, durable-transition ordering, and recovery decision table in [Migration Engine State Model](migration-engine-state-model.md) are normative. The architecture's earlier illustrative diagrams are superseded where they differ.
 
 ## 8. Implementation order after contract approval
 
@@ -349,7 +351,20 @@ These points must be resolved in contract review; this document does not silentl
 
 No CI workflow trigger changes are implied. Use the repository's existing manual workflow approach when a test run is explicitly approved.
 
-## 9. Explicit non-goals
+
+## 10. Normative state and recovery contract
+
+The complete enum, transitions, required evidence, observed-artifact rules, and crash matrix are in [Migration Engine State Model](migration-engine-state-model.md). That document is normative for implementation. The earlier architecture state diagram is a conceptual overview only where it conflicts with the normative model.
+
+Minimum API refinements:
+- `DatabaseMigrationEngine` receives explicit dependencies and an explicit source layout; it does not discover the active database through `Context`.
+- Snapshot capture requires a non-null `SourceQuiescenceLease`; there is no no-op/default implementation.
+- SQLCipher export requires an open `MigrationPassphraseLease`; no raw `ByteArray` is accepted without an owner.
+- Every operation accepts a `MigrationCancellationToken`; cancellation is deferred after durable `PROMOTION_INTENT`.
+- Recovery policy remains pure: it returns a typed action and exact evidence requirements; it performs no I/O and cannot mutate journal/files.
+- `CLEANED` is persisted before the journal is cleared. If clearing fails, repeated recovery confirms no engine-owned plaintext artifacts remain and retries only journal clearing.
+
+## 11. Explicit non-goals
 
 - No active database open, close, rename, copy, or mutation.
 - No change to `AtlasPrototypeApplication`, its lazy plaintext Room builder, startup recovery, repositories, schema, bootstrap, or migration wiring.
