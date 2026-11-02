@@ -77,7 +77,6 @@ class DatabasePassphraseProviderTest {
         }
     }
 
-
     @Test fun missingMetadataWithExistingWrappingKeyFailsClosed() {
         val protector = TestProtector()
         protector.wrappingKeyExists = true
@@ -91,12 +90,18 @@ class DatabasePassphraseProviderTest {
         assertEquals(0, protector.encryptCalls)
     }
 
-    @Test fun invalidWrappedPassphraseLengthFailsClosed() {
+    @Test fun invalidWrappedPassphraseLengthFailsClosedAndClearsPlaintextBuffer() {
         val protector = object : PassphraseProtector {
+            var returnedPlaintext: ByteArray? = null
+
             override fun encrypt(passphrase: ByteArray) =
                 ProtectedPassphrase(byteArrayOf(1), ByteArray(12))
-            override fun decrypt(protected: ProtectedPassphrase) = byteArrayOf(1)
+
+            override fun decrypt(protected: ProtectedPassphrase): ByteArray =
+                byteArrayOf(1, 2, 3).also { returnedPlaintext = it }
         }
+
+        // Persist wrapped metadata using the normal creation path, then exercise decrypt.
         DatabasePassphraseProvider(context, protector).getOrCreatePassphrase()
         try {
             DatabasePassphraseProvider(context, protector).getOrCreatePassphrase()
@@ -104,5 +109,7 @@ class DatabasePassphraseProviderTest {
         } catch (_: IllegalStateException) {
             // Expected.
         }
+
+        assertArrayEquals(byteArrayOf(0, 0, 0), protector.returnedPlaintext)
     }
 }
