@@ -44,6 +44,44 @@ class SourceQuiescenceGateTest {
         }
     }
 
+    @Test fun queuedWriterPreventsLaterReadersFromOvertaking() {
+        val gate = FairSourceQuiescenceGate()
+        val existingReader = gate.acquireAccess(100)
+        val writerAcquired = CountDownLatch(1)
+        val releaseWriter = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val writer = executor.submit {
+                gate.acquire(2_000).use {
+                    writerAcquired.countDown()
+                    assertTrue(releaseWriter.await(2, TimeUnit.SECONDS))
+                }
+            }
+            val probe = executor.submit<Boolean> {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+                while (System.nanoTime() < deadline) {
+                    try {
+                        gate.acquireAccess(20).close()
+                    } catch (failure: SourceQuiescenceException) {
+                        if (failure.code == SourceQuiescenceFailureCode.TIMEOUT) return@submit true
+                    }
+                }
+                false
+            }
+            assertTrue("Writer did not close reader admission", probe.get(2, TimeUnit.SECONDS))
+            existingReader.close()
+            assertTrue(writerAcquired.await(1, TimeUnit.SECONDS))
+            failure(SourceQuiescenceFailureCode.TIMEOUT) { gate.acquireAccess(30) }
+            releaseWriter.countDown()
+            writer.get(2, TimeUnit.SECONDS)
+            gate.acquireAccess(100).close()
+        } finally {
+            existingReader.close()
+            releaseWriter.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     @Test fun timedOutWriterLeavesGateUsable() {
         val gate = FairSourceQuiescenceGate()
         val reader = gate.acquireAccess(100)
