@@ -28,7 +28,8 @@ jobs:
         run: |
           gradle --no-daemon :app:testDebugUnitTest \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationRecoveryPolicyTest" \
-            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationJournalStoreTest"
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationJournalStoreTest" \\
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationLockTest"
 
       - name: Upload migration engine unit test reports
         if: always()
