@@ -128,6 +128,7 @@ Durability requirements:
 - Reject unsupported future format versions without rewriting them.
 - Never serialize arbitrary exception messages or user-derived strings.
 - Clear only after all engine-owned plaintext artifacts are accounted for and cleanup is durably confirmed. If cleanup fails, retain a valid `CLEANUP_PENDING` record.
+- Journal unlink is followed by parent-directory sync. If unlink succeeds but that sync fails, restore the same valid `CLEANED` record using the complete temp-write/file-sync/rename/directory-sync protocol before propagating the failure. If restoration cannot be durably confirmed, fail closed and require fresh journal/artifact inventory; never report the journal as cleared.
 
 **Tests:** torn/corrupt records, unknown version, interrupted writes, replacement failures, ordering around side effects, no secret leakage, and idempotent repeated reads/writes.
 
