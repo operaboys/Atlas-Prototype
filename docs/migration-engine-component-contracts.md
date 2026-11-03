@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore vertical slice committed 2026-11-04; CI validation pending
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, and SourceQuiescenceGate standalone slices committed 2026-11-04; latest CI validation pending
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
@@ -10,7 +10,7 @@
 
 This document converts the architecture candidate into component-level contracts so implementation can be reviewed in small, testable units.
 
-Implementation status (2026-11-04): the standalone journal vertical slice now exists in code: `MigrationJournalRecord`, `MigrationJournalCodec`, `MigrationJournalStore`, `MigrationJournalFileOps`, and `AndroidMigrationJournalFileOps`, with `MigrationJournalStoreTest` covering codec validation, durability ordering, injected failures, and cleanup gates. These changes are committed but have not yet been validated by CI. All other components below remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
+Implementation status (2026-11-04): standalone code now exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. The current quiescence gate is a fair shared/exclusive admission primitive; its latest CI validation is pending. Other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
 
 The engine remains a standalone infrastructure component. It must not be referenced by `AtlasPrototypeApplication`, the active Room builder, repositories, or startup recovery in this stage.
 
