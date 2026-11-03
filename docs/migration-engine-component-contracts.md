@@ -74,27 +74,29 @@ Required outcomes remain those in the architecture: `NOT_REQUIRED`, `MIGRATED`, 
 
 **Responsibility:** establish single-run ownership across threads and processes.
 
-Illustrative contract:
+Implemented standalone contract:
 
 ```kotlin
 interface MigrationLock {
-    fun acquire(runId: MigrationRunId): MigrationLockLease
+    fun acquire(runId: String, timeoutMillis: Long): MigrationLockLease
 }
 
 interface MigrationLockLease : AutoCloseable {
-    val runId: MigrationRunId
+    val runId: String
 }
 ```
 
-Requirements:
-- Acquisition is bounded/non-blocking or has an explicit timeout; lock contention maps to `LOCK_UNAVAILABLE`.
-- Implementation combines an in-process mutex with an OS-level exclusive lock on the lock file.
-- The lease owns both lock layers. Closing it releases both exactly once.
-- A stale lock file is not itself proof of an active lock; OS lock acquisition is authoritative.
-- The lease is held across inspection, recovery, migration, promotion, and cleanup decision. It must not be released between critical steps.
-- No automatic lock stealing or PID-only stale-lock deletion.
+Implementation: `FileSystemMigrationLock` in `MigrationLock.kt`. It uses a path-keyed in-process fair semaphore plus `FileChannel.tryLock()` for the OS-level exclusive lock. One timeout budget bounds both acquisition layers. The lease owns the semaphore, file lock, and channel; idempotent `close()` releases all three even if one release operation fails. The semaphore is transferable, so a lease may be closed by a different thread.
 
-**Tests:** two threads, two engine instances, and (where feasible) two processes; contention, exception, cancellation, and double-close behavior.
+Requirements and boundaries:
+- Contention and interrupted acquisition map to `LOCK_UNAVAILABLE`; filesystem/open/release errors map to `IO_FAILURE`.
+- The parent directory must already exist and be app-private at eventual integration. The component does not create directories, delete stale lock files, or record PIDs.
+- A stale lock file is not itself proof of an active lock; OS lock acquisition is authoritative.
+- The lease must be held across inspection, recovery, migration, promotion, and cleanup decision. It must not be released between critical steps.
+- No automatic lock stealing or PID-only stale-lock deletion.
+- This lock does not prove that Room connections or transactions are closed. A separate mandatory `SourceQuiescenceGate` remains required before source snapshotting; no production gate or Application/database integration is implemented here.
+
+**Current JVM test coverage:** separate lock instances contending on the same file, two-thread contention, stale-file behavior, bounded timeout, failed-contender recovery, idempotent close, cross-thread lease close, and input validation. **Not yet tested:** separate-process contention and Android device/filesystem behavior. These remain explicit validation gates, not assumed outcomes.
 
 ### 4.2 MigrationJournalStore
 
