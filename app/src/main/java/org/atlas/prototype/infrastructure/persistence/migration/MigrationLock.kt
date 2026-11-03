@@ -8,8 +8,8 @@ import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class MigrationLockFailureCode {
     LOCK_UNAVAILABLE,
@@ -99,7 +99,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
             Thread.currentThread().interrupt()
             runCatching { osLock?.release() }
             runCatching { channel?.close() }
-            processLock.unlock()
+            processLock.release()
             throw MigrationLockException(
                 MigrationLockFailureCode.LOCK_UNAVAILABLE,
                 "Interrupted while waiting for OS migration lock",
@@ -108,7 +108,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
         } catch (failure: Exception) {
             runCatching { osLock?.release() }
             runCatching { channel?.close() }
-            processLock.unlock()
+            processLock.release()
             throw MigrationLockException(
                 MigrationLockFailureCode.IO_FAILURE,
                 "Unable to acquire migration lock",
@@ -137,9 +137,9 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
             try {
                 channel.close()
             } catch (error: IOException) {
-                if (failure == null) failure = error else failure.addSuppressed(error)
+                if (failure == null) failure = error else failure?.addSuppressed(error)
             } finally {
-                processLock.unlock()
+                processLock.release()
             }
             failure?.let {
                 throw MigrationLockException(
