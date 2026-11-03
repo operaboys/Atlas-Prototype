@@ -70,19 +70,21 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
         var channel: FileChannel? = null
         var osLock: FileLock? = null
         try {
-            channel = FileChannel.open(
+            val openedChannel = FileChannel.open(
                 canonicalFile.toPath(),
                 StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE
             )
+            channel = openedChannel
             while (true) {
-                try {
-                    osLock = channel.tryLock()
+                val acquiredLock = try {
+                    openedChannel.tryLock()
                 } catch (_: OverlappingFileLockException) {
-                    osLock = null
+                    null
                 }
-                if (osLock != null) {
-                    return Lease(runId, processLock, channel, osLock)
+                osLock = acquiredLock
+                if (acquiredLock != null) {
+                    return Lease(runId, processLock, openedChannel, acquiredLock)
                 }
 
                 val elapsed = System.nanoTime() - startedAt
