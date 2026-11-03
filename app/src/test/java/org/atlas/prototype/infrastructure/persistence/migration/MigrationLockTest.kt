@@ -105,6 +105,22 @@ class MigrationLockTest {
     }
 
     @Test
+    fun leaseCanBeClosedByAnotherThread() {
+        val file = lockFile()
+        val lease = FileSystemMigrationLock(file).acquire("run-transfer", 100)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            executor.submit { lease.close() }.get(2, TimeUnit.SECONDS)
+            val next = FileSystemMigrationLock(file).acquire("run-after-transfer", 100)
+            assertEquals("run-after-transfer", next.runId)
+            next.close()
+        } finally {
+            executor.shutdownNow()
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
     fun invalidRunIdAndNegativeTimeoutAreRejectedBeforeAcquisition() {
         val file = lockFile()
         val lock = FileSystemMigrationLock(file)
