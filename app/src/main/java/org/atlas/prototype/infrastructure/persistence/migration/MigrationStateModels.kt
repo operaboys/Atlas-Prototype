@@ -80,7 +80,7 @@ data class RecoveryDecision(
 /** Deterministic policy only: no filesystem, database, key, logger, or journal dependency. */
 class MigrationRecoveryPolicy {
     fun decide(journalResult: JournalReadResult, inventory: ArtifactInventory): RecoveryDecision {
-        if (inventory.unknownArtifacts || inventory.has(ArtifactKind.UNKNOWN)) return block(RecoveryDiagnostic.UNKNOWN_ARTIFACTS)
+        if (inventory.unknownArtifacts || inventory.has(ArtifactKind.UNKNOWN) || inventory.artifacts.values.any { it == Presence.UNKNOWN }) return block(RecoveryDiagnostic.UNKNOWN_ARTIFACTS)
         return when (journalResult) {
             JournalReadResult.Corrupt -> block(RecoveryDiagnostic.JOURNAL_CORRUPT)
             is JournalReadResult.UnsupportedVersion -> block(RecoveryDiagnostic.VERSION_UNSUPPORTED)
