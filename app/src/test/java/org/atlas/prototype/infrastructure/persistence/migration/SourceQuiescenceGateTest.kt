@@ -69,6 +69,7 @@ class SourceQuiescenceGateTest {
                 false
             }
             assertTrue("Writer did not close reader admission", probe.get(2, TimeUnit.SECONDS))
+            assertEquals(1L, writerAcquired.count)
             existingReader.close()
             assertTrue(writerAcquired.await(1, TimeUnit.SECONDS))
             failure(SourceQuiescenceFailureCode.TIMEOUT) { gate.acquireAccess(30) }
