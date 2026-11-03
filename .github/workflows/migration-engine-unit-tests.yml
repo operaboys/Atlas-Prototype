@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  migration-policy-tests:
+  migration-journal-and-policy-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out selected branch
@@ -24,14 +24,17 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run migration recovery policy unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationRecoveryPolicyTest"
+      - name: Run migration recovery policy and journal store unit tests
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest \
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationRecoveryPolicyTest" \
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationJournalStoreTest"
 
-      - name: Upload migration policy test reports
+      - name: Upload migration engine unit test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: migration-recovery-policy-test-reports
+          name: migration-engine-unit-test-reports
           path: |
             app/build/test-results/testDebugUnitTest/
             app/build/reports/tests/testDebugUnitTest/
