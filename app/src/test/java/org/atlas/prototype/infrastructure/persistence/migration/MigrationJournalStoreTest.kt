@@ -30,12 +30,22 @@ class MigrationJournalStoreTest {
             updatedAtEpochMillis = 1_799_000_000_000L
         )
 
-    private class FaultOps(private val failAt: String? = null) : MigrationJournalFileOps {
+    private class FaultOps(
+        private val failAt: String? = null,
+        private val failAtOccurrence: Int = 1
+    ) : MigrationJournalFileOps {
         val events = mutableListOf<String>()
+        private val occurrences = mutableMapOf<String, Int>()
+        private var failureInjected = false
 
         private fun event(name: String) {
             events += name
-            if (failAt == name) error("injected")
+            val occurrence = (occurrences[name] ?: 0) + 1
+            occurrences[name] = occurrence
+            if (!failureInjected && failAt == name && occurrence == failAtOccurrence) {
+                failureInjected = true
+                error("injected")
+            }
         }
 
         override fun createTempFile(directory: File, prefix: String): File {
@@ -203,6 +213,25 @@ class MigrationJournalStoreTest {
         assertEquals(MigrationJournalStoreReadResult.Missing, store.read())
         assertEquals(1, ops.events.count { it == "delete" })
         assertEquals(2, ops.events.count { it == "directory-sync" })
+        directory.deleteRecursively()
+    }
+
+    @Test
+    fun clearDirectorySyncFailureRestoresCleanedJournalForSafeRetry() {
+        val ops = FaultOps(failAt = "directory-sync", failAtOccurrence = 2)
+        val (directory, store) = fixture(ops)
+        store.write(record(MigrationState.CLEANED))
+
+        try {
+            store.clearAfterVerifiedCleanup(MigrationJournalCleanupEvidence(true, true))
+            fail("Expected directory sync failure")
+        } catch (_: IllegalStateException) {
+            // The failed unlink durability must not leave the journal missing.
+        }
+
+        assertEquals(MigrationJournalStoreReadResult.Valid(record(MigrationState.CLEANED)), store.read())
+        store.clearAfterVerifiedCleanup(MigrationJournalCleanupEvidence(true, true))
+        assertEquals(MigrationJournalStoreReadResult.Missing, store.read())
         directory.deleteRecursively()
     }
 
