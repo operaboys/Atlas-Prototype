@@ -129,6 +129,17 @@ class SourceQuiescenceGateTest {
         }
     }
 
+    @Test fun preInterruptedAcquisitionReportsInterruptionAndRestoresFlag() {
+        val gate = FairSourceQuiescenceGate()
+        Thread.currentThread().interrupt()
+        try {
+            failure(SourceQuiescenceFailureCode.INTERRUPTED) { gate.acquire(100) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
     @Test fun negativeTimeoutIsRejected() {
         val gate = FairSourceQuiescenceGate()
         assertTrue(runCatching { gate.acquireAccess(-1) }.isFailure)
