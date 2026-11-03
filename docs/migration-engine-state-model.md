@@ -56,7 +56,7 @@ Every journal update uses this exact sequence:
 
 If step 2–4 fails, the journal transition is not considered durable. Do not start the associated side effect. Re-read journal and inventory on the next recovery. Android 15 app-private-filesystem tests must exercise each interruption point before live-source promotion can be accepted.
 
-Journal deletion is also ordered: first persist `CLEANED`, then unlink the journal, then fsync its parent directory. If unlink/fsync fails, recovery observes `CLEANED` and retries only journal deletion.
+Journal deletion is also ordered: first persist `CLEANED`, then unlink the journal, then fsync its parent directory. If unlink succeeds but directory fsync fails, the store attempts to restore the same `CLEANED` record through the full durable write protocol before returning failure. If restoration cannot be durably confirmed, recovery must fail closed and re-inventory; it must never infer that the journal was cleared. A retry after a confirmed `CLEANED` record performs only journal deletion, never migration/export.
 
 ## 4. State transition table
 
