@@ -1,7 +1,6 @@
 package org.atlas.prototype.infrastructure.persistence.migration
 
 import java.io.File
-import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -130,10 +129,10 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
         override fun close() {
             if (!closed.compareAndSet(false, true)) return
 
-            var failure: IOException? = null
+            var failure: Exception? = null
             try {
                 osLock.release()
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 failure = error
             }
             try {
