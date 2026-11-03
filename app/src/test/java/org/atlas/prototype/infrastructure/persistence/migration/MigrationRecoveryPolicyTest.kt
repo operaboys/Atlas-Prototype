@@ -47,7 +47,7 @@ class MigrationRecoveryPolicyTest {
 
     @Test fun encryptedOrUnknownSourceAndMissingKeyMetadataBlocks() {
         assertTrue(policy.decide(JournalReadResult.Missing, inventory(source = SourceKind.ENCRYPTED_OR_UNRECOGNIZED)).blocked)
-        assertTrue(policy.decide(JournalReadResult.Missing, inventory(key = KeyMetadataStatus.MISSING)).blocked)
+        assertTrue(policy.decide(JournalReadResult.Missing, inventory(key = KeyMetadataStatus.MISSING)).blocked)\n        assertTrue(policy.decide(JournalReadResult.Missing, inventory(artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT))).blocked)
     }
 
     @Test fun corruptAndUnsupportedJournalsFailClosed() {
@@ -57,7 +57,7 @@ class MigrationRecoveryPolicyTest {
 
     @Test fun unknownArtifactsBlockEveryState() {
         assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(unknown = true)).blocked)
-        assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(artifacts = mapOf(ArtifactKind.UNKNOWN to Presence.PRESENT))).blocked)
+        assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(artifacts = mapOf(ArtifactKind.UNKNOWN to Presence.PRESENT))).blocked)\n        assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(artifacts = mapOf(ArtifactKind.ENCRYPTED_TEMP to Presence.UNKNOWN))).blocked)
     }
 
     @Test fun preparingOnlyDiscardsIncompleteSnapshotWhenSourceStillMatches() {
