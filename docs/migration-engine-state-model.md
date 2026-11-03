@@ -129,6 +129,23 @@ Recovery always acquires the same lock and quiescence lease, reads the journal, 
 
 The policy has no filesystem, database, key provider, logger, clock, or journal dependency. Same journal + inventory values produce the same decision. It cannot authorize deletion of unknown artifacts or mutation of the live source before `PROMOTION_INTENT`.
 
+### 6.1 Mandatory policy preconditions
+
+The pure policy implementation applies these guards before evaluating a persisted state:
+
+- Every `ArtifactKind` must have an explicit `PRESENT` or `ABSENT` inventory entry. An omitted entry is not interpreted as absence; `UNKNOWN` or incomplete inventory is `BLOCKED`.
+- Key metadata must be `CONSISTENT` for every persisted migration state. Missing, corrupt, or unknown key metadata never authorizes recovery or key regeneration.
+- `SourceKind` must agree with `SOURCE_MAIN` presence. `UNKNOWN`, or a missing/present contradiction, is `BLOCKED`.
+- From `PREPARING` through `BACKUP_VERIFIED`, the source must remain supported plaintext and its recorded source fingerprint must match. Any source-kind or fingerprint mismatch blocks the action.
+- A valid journal must have a supported format version, nonblank run ID, and nonblank source fingerprint. From `OUTPUT_READY onward, it must also retain the encrypted-temp fingerprint.
+- `OUTPUT_READY` and later export-validation states require the encrypted temporary artifact to be present and fingerprint-verified. `ROOM_VALIDATED` additionally requires the Room staging artifact.
+- `PROMOTION_INTENT` distinguishes exactly two recoverable observations: the unchanged plaintext source with unambiguous sidecar placement, or an already-promoted source path positively validated against the encrypted target. Ambiguous/missing evidence blocks.
+- `PROMOTED`, `FINAL_VERIFIED`, `COMMITTED`, and `CLEANUP_PENDING` require a positively validated final encrypted target before proceeding.
+- `CLEANED` requires both a positively validated final encrypted target and explicit evidence that all engine-owned plaintext artifacts are absent before the journal may be cleared.
+- Every nonblocked decision carries `KEY_METADATA_CONSISTENT` as required evidence. The no-journal `CLEAN_IDLE` result reports a supported plaintext source; it does not claim a journal-based fingerprint comparison.
+
+These guards are intentionally stricter than checking whether a candidate file exists. The coordinator must independently recheck each returned evidence item immediately before executing its action.
+
 ## 7. Result semantics
 
 - `NOT_REQUIRED`: only when a previously committed encrypted target is positively identified and reopened/verified with the existing passphrase; file appearance or a SQLCipher-looking header alone is insufficient.
