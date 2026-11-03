@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.Semaphore
 
 enum class MigrationLockFailureCode {
     LOCK_UNAVAILABLE,
@@ -56,7 +56,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
         val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         val startedAt = System.nanoTime()
         val processAcquired = try {
-            processLock.tryLock(timeoutNanos, TimeUnit.NANOSECONDS)
+            processLock.tryAcquire(timeoutNanos, TimeUnit.NANOSECONDS)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw MigrationLockException(
@@ -93,7 +93,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
         } catch (failure: MigrationLockException) {
             runCatching { osLock?.release() }
             runCatching { channel?.close() }
-            processLock.unlock()
+            processLock.release()
             throw failure
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -119,7 +119,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
 
     private class Lease(
         override val runId: String,
-        private val processLock: ReentrantLock,
+        private val processLock: Semaphore,
         private val channel: FileChannel,
         private val osLock: FileLock
     ) : MigrationLockLease {
@@ -163,8 +163,8 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
 }
 
 private object ProcessLocks {
-    private val locks = java.util.concurrent.ConcurrentHashMap<String, ReentrantLock>()
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Semaphore>()
 
-    fun forPath(path: String): ReentrantLock =
-        locks.computeIfAbsent(path) { ReentrantLock() }
+    fun forPath(path: String): Semaphore =
+        locks.computeIfAbsent(path) { Semaphore(1, true) }
 }
