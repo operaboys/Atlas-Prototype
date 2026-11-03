@@ -57,7 +57,7 @@ class MigrationRecoveryPolicyTest {
 
     @Test fun unknownArtifactsBlockEveryState() {
         assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(unknown = true)).blocked)
-        assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(artifacts = mapOf(ArtifactKind.UNKNOWN to Presence.PRESENT)).blocked)
+        assertTrue(policy.decide(journal(MigrationState.PREPARING), inventory(artifacts = mapOf(ArtifactKind.UNKNOWN to Presence.PRESENT))).blocked)
     }
 
     @Test fun preparingOnlyDiscardsIncompleteSnapshotWhenSourceStillMatches() {
