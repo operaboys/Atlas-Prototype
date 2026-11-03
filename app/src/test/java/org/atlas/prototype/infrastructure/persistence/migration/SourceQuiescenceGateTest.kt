@@ -17,12 +17,30 @@ class SourceQuiescenceGateTest {
     @Test fun exclusiveLeaseBlocksReadersUntilClosed() {
         val gate = FairSourceQuiescenceGate()
         val exclusive = gate.acquire(100)
+        val readerStarted = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
         try {
-            failure(SourceQuiescenceFailureCode.TIMEOUT) { gate.acquireAccess(20) }
+            val blockedReader = executor.submit<SourceQuiescenceFailureCode> {
+                readerStarted.countDown()
+                try {
+                    gate.acquireAccess(20).close()
+                    error("Expected reader acquisition to time out while the writer is active")
+                } catch (failure: SourceQuiescenceException) {
+                    failure.code
+                }
+            }
+            assertTrue(readerStarted.await(1, TimeUnit.SECONDS))
+            assertEquals(
+                SourceQuiescenceFailureCode.TIMEOUT,
+                blockedReader.get(1, TimeUnit.SECONDS)
+            )
+
+            exclusive.close()
+            executor.submit { gate.acquireAccess(100).close() }.get(1, TimeUnit.SECONDS)
         } finally {
             exclusive.close()
+            executor.shutdownNow()
         }
-        gate.acquireAccess(100).close()
     }
 
     @Test fun exclusiveWaitsForExistingReaderAndThenAcquires() {
