@@ -94,7 +94,7 @@ class MigrationRecoveryPolicy {
             kind !in setOf(ArtifactKind.SOURCE_MAIN, ArtifactKind.SOURCE_WAL, ArtifactKind.SOURCE_JOURNAL, ArtifactKind.UNKNOWN) && presence != Presence.ABSENT
         }
         if (leftovers) return block(RecoveryDiagnostic.UNKNOWN_ARTIFACTS)
-        if (i.sourceKind != SourceKind.SUPPORTED_PLAINTEXT || i.keyMetadata != KeyMetadataStatus.CONSISTENT)
+        if (i.sourceKind != SourceKind.SUPPORTED_PLAINTEXT || i.keyMetadata != KeyMetadataStatus.CONSISTENT || !i.has(ArtifactKind.SOURCE_MAIN))
             return block(RecoveryDiagnostic.SOURCE_OR_KEY_UNSUPPORTED)
         return RecoveryDecision(RecoveryAction.CLEAN_IDLE, setOf(RecoveryEvidence.SOURCE_SUPPORTED_AND_UNCHANGED, RecoveryEvidence.KEY_METADATA_CONSISTENT))
     }
