@@ -137,7 +137,7 @@ class FileSystemMigrationLock(private val lockFile: File) : MigrationLock {
             }
             try {
                 channel.close()
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 if (failure == null) failure = error else failure?.addSuppressed(error)
             } finally {
                 processLock.release()
