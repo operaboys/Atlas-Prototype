@@ -24,12 +24,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run migration recovery policy, journal store, and lock unit tests
+      - name: Run migration policy, journal, lock, and quiescence unit tests
         run: |
           gradle --no-daemon :app:testDebugUnitTest \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationRecoveryPolicyTest" \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationJournalStoreTest" \
-            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationLockTest"
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationLockTest" \
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.SourceQuiescenceGateTest"
 
       - name: Upload migration engine unit test reports
         if: always()
