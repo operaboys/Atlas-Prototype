@@ -53,7 +53,7 @@ class MigrationRecoveryPolicyTest {
         assertEquals(RecoveryAction.CLEAN_IDLE, result.action)
         assertFalse(result.blocked)
         assertTrue(result.requiredEvidence.contains(RecoveryEvidence.KEY_METADATA_CONSISTENT))
-        assertTrue(result.requiredEvidence.contains(RecoveryEvidence.SOURCE_SUPPORTED_AND_UNCHANGED))
+        assertTrue(result.requiredEvidence.contains(RecoveryEvidence.SUPPORTED_PLAINTEXT_SOURCE))
     }
 
     @Test
@@ -106,6 +106,27 @@ class MigrationRecoveryPolicyTest {
         )
         assertTrue(result.blocked)
         assertTrue(result.mutableArtifacts.isEmpty())
+    }
+
+    @Test
+    fun sourceKindMustAgreeWithSourceMainPresence() {
+        assertTrue(policy.decide(
+            journal(MigrationState.PREPARING),
+            inventory(source = SourceKind.MISSING, snapshotValid = false)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.PREPARING),
+            inventory(source = SourceKind.UNKNOWN, snapshotValid = false)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.PROMOTED),
+            inventory(
+                source = SourceKind.MISSING,
+                snapshotValid = true,
+                finalValid = false,
+                artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.PRESENT)
+            )
+        ).blocked)
     }
 
     @Test
@@ -347,7 +368,8 @@ class MigrationRecoveryPolicyTest {
             inventory(
                 source = SourceKind.MISSING,
                 snapshotValid = true,
-                finalValid = false
+                finalValid = false,
+                artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT)
             )
         )
         assertEquals(RecoveryAction.WRITE_RESTORE_INTENT, restore.action)
@@ -377,7 +399,8 @@ class MigrationRecoveryPolicyTest {
             inventory(
                 source = SourceKind.MISSING,
                 snapshotValid = true,
-                restoredValid = false
+                restoredValid = false,
+                artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT)
             )
         )
         assertEquals(RecoveryAction.REBUILD_RESTORE_STAGING_AND_RESTORE, rebuild.action)
