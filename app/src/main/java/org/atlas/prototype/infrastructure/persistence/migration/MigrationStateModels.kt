@@ -60,7 +60,7 @@ enum class RecoveryAction {
 }
 
 enum class RecoveryEvidence {
-    SOURCE_SUPPORTED_AND_UNCHANGED, KEY_METADATA_CONSISTENT, SNAPSHOT_MANIFEST_VALID,
+    SOURCE_SUPPORTED_AND_UNCHANGED, SUPPORTED_PLAINTEXT_SOURCE, KEY_METADATA_CONSISTENT, SNAPSHOT_MANIFEST_VALID,
     WORKING_COPY_VALID, ENCRYPTED_TEMP_FINGERPRINT_VALID, FINAL_TARGET_VALID,
     RESTORED_SOURCE_VALID, SIDECAR_PLACEMENTS_UNAMBIGUOUS, OWNED_PLAINTEXT_ABSENT
 }
@@ -114,6 +114,12 @@ class MigrationRecoveryPolicy {
         if (inventory.keyMetadata != KeyMetadataStatus.CONSISTENT) {
             return block(RecoveryDiagnostic.SOURCE_OR_KEY_UNSUPPORTED)
         }
+        if (inventory.sourceKind == SourceKind.UNKNOWN ||
+            (inventory.sourceKind == SourceKind.MISSING && inventory.has(ArtifactKind.SOURCE_MAIN)) ||
+            (inventory.sourceKind != SourceKind.MISSING && !inventory.has(ArtifactKind.SOURCE_MAIN))
+        ) {
+            return block(RecoveryDiagnostic.EVIDENCE_MISSING_OR_MISMATCHED)
+        }
 
         return when (journalResult) {
             JournalReadResult.Corrupt -> block(RecoveryDiagnostic.JOURNAL_CORRUPT)
@@ -134,7 +140,7 @@ class MigrationRecoveryPolicy {
         }
         return decision(
             RecoveryAction.CLEAN_IDLE,
-            setOf(RecoveryEvidence.SOURCE_SUPPORTED_AND_UNCHANGED)
+            setOf(RecoveryEvidence.SUPPORTED_PLAINTEXT_SOURCE)
         )
     }
 
