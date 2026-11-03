@@ -43,10 +43,16 @@ interface DatabaseMigrationEngine {
 }
 
 interface SourceQuiescenceGate {
-    fun acquire(): SourceQuiescenceLease
+    fun acquireAccess(timeoutMillis: Long): SourceDatabaseAccessLease
+    fun acquire(timeoutMillis: Long): SourceQuiescenceLease
 }
 
+interface SourceDatabaseAccessLease : AutoCloseable
 interface SourceQuiescenceLease : AutoCloseable
+
+enum class SourceQuiescenceFailureCode {
+    TIMEOUT, INTERRUPTED, REENTRANT_ACQUISITION
+}
 
 interface MigrationPassphraseLease : AutoCloseable {
     val bytes: ByteArray // exactly 32 bytes; owned and zeroed by this lease on close
@@ -401,3 +407,16 @@ Minimum API refinements:
 - No plaintext cleanup or user-data deletion.
 - No workflow trigger changes, PR creation, merge, or rebase.
 - No claim that any contract is implemented or tested by this document.
+
+
+### SourceQuiescenceGate implementation status (2026-11-04)
+
+Implemented as a standalone, Android/Room-independent fair shared/exclusive admission barrier in `SourceQuiescenceGate.kt`.
+
+- Normal database operations must hold `SourceDatabaseAccessLease` for the entire operation/transaction lifetime.
+- Migration obtains `SourceQuiescenceLease`; once an exclusive waiter is queued, later readers are blocked, existing readers drain, and only then is exclusive ownership granted.
+- Both acquisition paths use a bounded timeout budget. Thread interruption maps to `INTERRUPTED` and the interrupt flag is restored. Timeout maps to `TIMEOUT`; nested acquisition on the same thread is rejected as `REENTRANT_ACQUISITION`.
+- Leases are idempotent and may be closed by a different thread.
+- This is a coordination primitive only. It does not close Room, inspect SQLite handles, checkpoint WAL, copy files, or prove that callers have correctly wrapped every database access.
+- The class is not wired into `AtlasPrototypeApplication`, `AtlasExecutionDatabase`, repositories, Room builders, startup recovery, or the active database. Integration remains a separate safety-gated change.
+- JVM test class: `SourceQuiescenceGateTest`. CI validation is pending; do not mark this component PASS until the manual workflow succeeds and the test report is inspected.
