@@ -90,7 +90,7 @@ class AndroidMigrationJournalFileOps : MigrationJournalFileOps {
     override fun syncDirectory(directory: File) {
         val descriptor = Os.open(
             directory.absolutePath,
-            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY,
+            OsConstants.O_RDONLY,
             0
         )
         try {
@@ -274,7 +274,20 @@ class MigrationJournalStore(
         require(current is MigrationJournalStoreReadResult.Valid &&
             current.record.state == MigrationState.CLEANED
         ) { "Only a valid CLEANED journal may be cleared" }
-        fileOps.delete(journalFile)
-        fileOps.syncDirectory(directory)
+        try {
+            fileOps.delete(journalFile)
+            fileOps.syncDirectory(directory)
+        } catch (failure: Exception) {
+            // If unlink happened but directory fsync failed, restore the CLEANED record
+            // through the full durable write protocol before propagating the failure.
+            try {
+                if (!fileOps.exists(journalFile)) {
+                    write(current.record)
+                }
+            } catch (restoreFailure: Exception) {
+                failure.addSuppressed(restoreFailure)
+            }
+            throw failure
+        }
     }
 }
