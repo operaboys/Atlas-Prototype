@@ -102,16 +102,23 @@ class AndroidSnapshotFileOps : SnapshotFileOps {
             throw SourceSnapshotException(SourceSnapshotFailureCode.DESTINATION_ALREADY_EXISTS)
         }
         try {
-            FileInputStream(source).use { input ->
-                FileOutputStream(target, false).use { output ->
-                    val buffer = ByteArray(COPY_BUFFER_SIZE)
+            FileChannel.open(
+                source.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS
+            ).use { input ->
+                FileChannel.open(
+                    target.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS
+                ).use { output ->
+                    val buffer = ByteBuffer.allocate(COPY_BUFFER_SIZE)
                     while (true) {
+                        buffer.clear()
                         val count = input.read(buffer)
                         if (count < 0) break
-                        if (count > 0) output.write(buffer, 0, count)
+                        if (count == 0) continue
+                        buffer.flip()
+                        while (buffer.hasRemaining()) output.write(buffer)
                     }
-                    output.flush()
-                    output.fd.sync()
+                    output.force(true)
                 }
             }
         } catch (failure: SourceSnapshotException) {
@@ -297,6 +304,7 @@ class FileSystemSourceSnapshotter(
             fileOps.copyAndSync(source, File(destination, artifact.fileName))
         }
         fileOps.syncDirectory(destination)
+        validateSnapshot(snapshot)
 
         val copiedManifest = snapshot.manifest.artifacts.map { artifact ->
             val fingerprint = fileOps.fingerprint(File(destination, artifact.fileName))
