@@ -10,7 +10,7 @@
 
 This document converts the architecture candidate into component-level contracts so implementation can be reviewed in small, testable units.
 
-Implementation status (2026-11-04): standalone code exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. Run #11 passed 53 JVM tests, including the interruption-during-wait regression. A read-only `MigrationFileOps` slice now records explicit artifact presence and regular-file fingerprints; its dedicated tests have not yet been CI-validated. All other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
+Implementation status (2026-11-04): standalone code exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. Run #13 passed 61 JVM tests, including the read-only MigrationFileOps slice. SourceSnapshotter implementation and focused tests are now committed on the separate migration-engine/source-snapshotter branch; its CI validation is pending. All other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
 
 The engine remains a standalone infrastructure component. It must not be referenced by `AtlasPrototypeApplication`, the active Room builder, repositories, or startup recovery in this stage.
 
@@ -170,6 +170,10 @@ The following operations remain part of the broader target contract but are **no
 ### 4.4 SourceSnapshotter
 
 **Responsibility:** create an immutable, verified recovery snapshot and a separate disposable working copy from a quiescent plaintext source.
+
+**Implementation status (2026-11-04):** an isolated FileSystemSourceSnapshotter slice is committed in SourceSnapshotter.kt; focused JVM tests are committed in SourceSnapshotterTest.kt. CI validation is pending. It accepts an explicit source file set and explicit snapshot/working-copy parent directories. It copies the main database plus at most one of WAL or rollback journal, deliberately excludes SHM, rejects unknown sidecars and ambiguous WAL+journal coexistence, flushes copied files, verifies SHA-256/length manifests, and rechecks the live source set after capture. It creates a separate working copy from a revalidated snapshot. The API requires a SourceQuiescenceLease; the caller retains and must hold that lease for the full operation.
+
+The first implementation intentionally exposes no delete, rename, promotion, checkpoint, SQLite open, or live-application integration. Failed/partial output is preserved for later inventory rather than automatically cleaned. Android directory-fsync behavior and device filesystem acceptance remain unverified until dedicated tests.
 
 Illustrative contract:
 
