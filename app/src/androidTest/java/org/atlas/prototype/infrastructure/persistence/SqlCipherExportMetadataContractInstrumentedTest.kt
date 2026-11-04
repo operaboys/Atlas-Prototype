@@ -97,16 +97,27 @@ class SqlCipherExportMetadataContractInstrumentedTest {
     }
 
     private fun createPlaintextFixture() {
-        AndroidSQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+        val openParams = AndroidSQLiteDatabase.OpenParams.Builder()
+            .setOpenFlags(
+                AndroidSQLiteDatabase.OPEN_READWRITE or
+                    AndroidSQLiteDatabase.CREATE_IF_NECESSARY
+            )
+            .setJournalMode(AndroidSQLiteDatabase.JOURNAL_MODE_DELETE)
+            .build()
+
+        AndroidSQLiteDatabase.openDatabase(source, openParams).use { db ->
             db.execSQL("PRAGMA page_size = 4096")
             db.execSQL("PRAGMA auto_vacuum = FULL")
             db.execSQL("VACUUM")
             db.execSQL("PRAGMA application_id = $APPLICATION_ID")
             db.execSQL("PRAGMA user_version = $USER_VERSION")
-            db.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor ->
-                assertTrue("PRAGMA journal_mode must return its selected mode", cursor.moveToFirst())
-                assertEquals("delete", cursor.getString(0), "DELETE journal mode must be selected")
-            }
+            assertTrue(
+                "Fixture must open in DELETE journal mode",
+                pragmaString(db, "journal_mode").equals(
+                    AndroidSQLiteDatabase.JOURNAL_MODE_DELETE,
+                    ignoreCase = true
+                )
+            )
             db.execSQL("CREATE TABLE metadata_payload (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             val values = ContentValues().apply {
                 put("id", 1)
@@ -115,7 +126,6 @@ class SqlCipherExportMetadataContractInstrumentedTest {
             assertEquals(1L, db.insertOrThrow("metadata_payload", null, values))
         }
     }
-
     private fun readPlaintextMetadata(): MetadataInventory =
         AndroidSQLiteDatabase.openDatabase(
             source.absolutePath,
