@@ -227,7 +227,7 @@ interface SqlCipherExportAdapter {
 }
 ```
 
-The following contract is grounded in the existing Android 15 API spikes, not yet in a production adapter:
+The following contract is now implemented by the isolated `SqlCipherExportAdapter`; CI validation is pending:
 
 - The only input database is `WorkingSnapshot.mainDatabase` plus its supported working-copy sidecars. Never accept the live source path or immutable recovery snapshot. The caller must already have completed SQLite recovery, integrity/metadata inspection, and closed/sealed the working copy before export.
 - The target is an explicit, unique, app-private temporary path on the intended target filesystem. Its parent must already exist. The adapter creates the empty target with exclusive create semantics before ATTACH; the SQLCipher 4.15.0 spike observed that ATTACH against a not-yet-created target failed with ENOENT. Existing targets must never be overwritten.
@@ -256,7 +256,11 @@ The following contract is grounded in the existing Android 15 API spikes, not ye
 4. Verify that the lease remains non-zero through all handles' lifetimes, that the exact same array object is used for ATTACH and Room's `SupportOpenHelperFactory`, and that lease close zeroes it only after all handles close.
 5. Verify wrong-key rejection, output file/sidecar inventory after close, and metadata preservation against the working-copy inventory. Until the metadata matrix is measured and passes, the adapter must not claim `OUTPUT_READY`.
 
-**Open dependencies / gates:** define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. The lease owner is implemented and CI-validated. A metadata characterization instrumentation test and a dedicated manual-only instrumentation workflow have now been added on branch `migration-engine/sqlcipher-export-adapter`; their first CI run is pending. The export adapter itself remains unimplemented.
+**Implementation status (2026-11-05):** `SqlCipherExportAdapter.kt` now defines `EncryptedTempTarget`, `ExportArtifact`, the bounded failure-code model, injectable driver/cursor/filesystem boundaries, and the Android SQLCipher 4.15.0 driver. It validates the working-copy manifest and each file fingerprint before opening SQLite; requires an existing target parent; creates the target exclusively; checks source integrity and captures the six-field metadata inventory; binds the exact lease array to ATTACH; closes the export cursor before DETACH; always attempts source close; then opens the encrypted target with the same array, restores the three non-preserved metadata fields, checks integrity and exact metadata equality, closes the target, rejects residual sidecars, and fingerprints only the closed output. Partial output is intentionally retained on every failure. The adapter never closes the lease and has no promotion or active-database authority.
+
+The Android 15 metadata instrumentation now exercises the adapter itself, verifies the exported row and full metadata inventory, and confirms the lease array remains usable through reopen and is zeroed only after the test closes all handles. `SqlCipherExportAdapterTest` adds ten JVM fake-driver tests for resource order, exact array identity, no-overwrite, changed working-copy rejection, ATTACH failure, cursor-close failure, missing export result, DETACH failure, source-close failure, metadata mismatch, and target-close failure. The existing manual-only Migration Engine Unit Tests workflow now selects this suite. The Android instrumentation workflow remains `workflow_dispatch` only and is unchanged.
+
+**Remaining gates:** the caller must still guarantee the working copy is recovered, inspected, and has no external writers before export; manifest validation cannot prove the absence of an unrelated process holding an open file descriptor. The new JVM suite and Android instrumentation must be manually dispatched and inspected before this implementation is marked PASS. No end-to-end coordinator, Room/Application wiring, promotion, or active database integration is implemented.
 
 ### 4.6 DatabaseEquivalenceVerifier
 
