@@ -91,15 +91,10 @@ class FileSystemMigrationFileOps(
                     try {
                         artifactStates[kind] = Presence.PRESENT
                         fingerprints[kind] = fingerprintValidated(path)
-                    } catch (failure: MigrationFileOpsException) {
-                        if (failure.code == MigrationFileOpsFailureCode.NOT_REGULAR_FILE ||
-                            failure.code == MigrationFileOpsFailureCode.SYMLINK_NOT_ALLOWED
-                        ) {
-                            artifactStates[kind] = Presence.UNKNOWN
-                            hasUnknown = true
-                        } else {
-                            throw failure
-                        }
+                    } catch (_: MigrationFileOpsException) {
+                        // An unreadable or changing artifact is UNKNOWN, never ABSENT.
+                        artifactStates[kind] = Presence.UNKNOWN
+                        hasUnknown = true
                     }
                 }
             }
