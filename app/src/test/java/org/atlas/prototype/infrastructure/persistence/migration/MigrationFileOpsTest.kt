@@ -20,7 +20,7 @@ class MigrationFileOpsTest {
         val root = Files.createTempDirectory("atlas-file-ops-test").toFile()
         val paths = ArtifactKind.entries
             .filter { it != ArtifactKind.UNKNOWN }
-            .associateWith { kind -> File(root, "\${kind.name.lowercase()}.artifact") }
+            .associateWith { kind -> File(root, "${kind.name.lowercase()}.artifact") }
         return Fixture(
             root = root,
             layout = MigrationFileLayout(root, paths),
