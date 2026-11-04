@@ -463,3 +463,13 @@ Implemented as a standalone, Android/Room-independent fair shared/exclusive admi
 - Correction commit: `6222156247c69a1000ae7ec82ec5fcd7e99e17c9`.
 - Scope: instrumentation fixture only. No production adapter, active Room/database path, bootstrap, schema, migration behavior, workflow triggers, PR creation, or merge changed.
 - Status: fixture correction committed; manual CI rerun pending. Metadata contract remains UNKNOWN until a successful run records source and exported target values.
+
+
+### Android 15 instrumentation rerun blocked by runner KVM availability (2026-11-04)
+
+- Manual run: [run 41900727800](https://github.com/operaboys/Atlas-Prototype/actions/runs/41900727800), branch `migration-engine/sqlcipher-export-adapter`, checked out commit `4e615ddad92a2afd6bc5045a2f2f5511c154ff29`.
+- `assembleDebug assembleDebugAndroidTest` completed successfully (BUILD SUCCESSFUL). Disk cleanup also passed and reported 29,146 MB available.
+- Job failed in the existing `Enable KVM group permissions` step before emulator launch. The shell exited 1 at `test -r /dev/kvm -a -w /dev/kvm`; the emulator step was skipped and no instrumentation report artifact was produced.
+- This is a hosted-runner capability/availability failure, not a test assertion or source compilation failure. It provides no new evidence about the corrected PRAGMA fixture or SQLCipher metadata preservation.
+- The same KVM setup and Android 15 AOSP ATD emulator profile have succeeded in prior Atlas CI run [41353468207](https://github.com/operaboys/Atlas-Prototype/actions/runs/41353468207). Therefore the narrow next action is a manual rerun on a fresh hosted runner; do not change emulator profile or source code based on this infrastructure-only failure.
+- Status: fixture correction is compiled but instrumentation remains NOT RUN after correction; metadata preservation remains UNKNOWN. No workflow trigger change, active database change, PR creation, or merge.
