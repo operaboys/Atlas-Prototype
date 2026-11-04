@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, MigrationFileOps, and SourceSnapshotter have committed JVM CI evidence (latest run #14: 66 tests). MigrationPassphraseLease is now implemented with focused JVM tests committed; its CI validation is pending. SqlCipherExportAdapter and the remaining migration pipeline are not implemented. Android directory-fsync behavior and device filesystem acceptance remain pending.
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, MigrationFileOps, SourceSnapshotter, and MigrationPassphraseLease have committed JVM CI evidence (run #16: 71 tests, 0 failures/errors/skips). SqlCipherExportAdapter and the remaining migration pipeline are not implemented. Android directory-fsync behavior and device filesystem acceptance remain pending.
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
@@ -10,7 +10,7 @@
 
 This document converts the architecture candidate into component-level contracts so implementation can be reviewed in small, testable units.
 
-Implementation status (2026-11-04): standalone code exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. Run #13 passed 61 JVM tests, including the read-only MigrationFileOps slice. SourceSnapshotter implementation and focused tests are committed on the separate migration-engine/source-snapshotter branch; CI run #14 passed 66 JVM tests, including 5 SourceSnapshotter tests. Android directory-fsync behavior and device filesystem acceptance remain pending. All other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
+Implementation status (2026-11-04): standalone code exists for `MigrationJournalStore`, `MigrationLock`, `SourceQuiescenceGate`, `MigrationFileOps`, `SourceSnapshotter`, and `MigrationPassphraseLease`. Manual CI run #16 on `migration-engine/source-snapshotter` passed 71 JVM tests (0 failures, 0 errors, 0 skipped), including all five focused `MigrationPassphraseLeaseTest` cases. Android directory-fsync behavior and device filesystem acceptance remain pending. All other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
 
 The engine remains a standalone infrastructure component. It must not be referenced by `AtlasPrototypeApplication`, the active Room builder, repositories, or startup recovery in this stage.
 
@@ -203,7 +203,7 @@ Requirements:
 
 #### Shared prerequisite: MigrationPassphraseLease
 
-**Implementation status (2026-11-04):** `MigrationPassphraseLease.kt` is committed on `migration-engine/source-snapshotter`; its focused JVM tests are committed but have not yet been run in CI.
+**Implementation status (2026-11-04):** `MigrationPassphraseLease.kt` is committed on `migration-engine/source-snapshotter`; its five focused JVM tests passed in manual CI run #16 (71 total tests, 0 failures/errors/skips).
 
 - `MigrationPassphraseLease.acquire(provider)` takes ownership of the exact 32-byte array returned by `DatabasePassphraseProvider`. It does not copy, stringify, transform, derive, or convert the bytes.
 - The `bytes` accessor returns that same array while the lease is open. Access after close is rejected.
@@ -211,7 +211,7 @@ Requirements:
 - The migration coordinator owns the lease lifetime. It must close every SQLCipher and Room handle that may retain the array before calling `close()`. The lease cannot make an already-borrowed array safe after close; ordering remains a coordinator invariant.
 - This component is not wired into the active Room factory or application database. The existing factory's helper-level zeroization remains a separate spike implementation and must not become a competing owner when the migration coordinator is integrated.
 
-**Focused tests:** exact array identity/no copy, in-place zeroization, idempotent close, access-after-close rejection, and invalid-length buffer clearing. CI validation is pending. The existing manually triggered Migration Engine Unit Tests workflow now includes `MigrationPassphraseLeaseTest`; its trigger policy was not changed. The first dispatch after inclusion (run #15, commit `cb0a47d0436443c15092489c8d77449b5737f92a`) compiled successfully and ran the six existing suites (66 tests, 0 failures/errors), but the shell step failed afterward because the preceding `SourceSnapshotterTest` selector lacked a line-continuation backslash; therefore the lease test did not run. This workflow syntax is corrected in commit `6365f484cc710e614a127cca91aa536490b70042`. A fresh manual dispatch on the corrected head is still required; lease CI remains pending.
+**Focused tests:** exact array identity/no copy, in-place zeroization, idempotent close, access-after-close rejection, and invalid-length buffer clearing. All five passed in manual CI run [#16](https://github.com/operaboys/Atlas-Prototype/actions/runs/41897337411); the seven selected suites totalled 71 tests with 0 failures, 0 errors, and 0 skipped. Run #15's shell-continuation defect was corrected in commit `6365f484cc710e614a127cca91aa536490b70042` and the corrected selector was validated in run #16.
 
 **Responsibility:** export a validated, disposable plaintext working copy into a distinct encrypted temporary database using the pinned SQLCipher Android 4.15.0 API. This component is not the migration coordinator and has no authority over promotion or cleanup.
 
@@ -256,7 +256,7 @@ The following contract is grounded in the existing Android 15 API spikes, not ye
 4. Verify that the lease remains non-zero through all handles' lifetimes, that the exact same array object is used for ATTACH and Room's `SupportOpenHelperFactory`, and that lease close zeroes it only after all handles close.
 5. Verify wrong-key rejection, output file/sidecar inventory after close, and metadata preservation against the working-copy inventory. Until the metadata matrix is measured and passes, the adapter must not claim `OUTPUT_READY`.
 
-**Open dependencies / gates:** define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. The lease owner is committed but remains CI-pending. The export adapter itself is not implemented.
+**Open dependencies / gates:** define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. The lease owner is implemented and CI-validated. A metadata characterization instrumentation test and a dedicated manual-only instrumentation workflow have now been added on branch `migration-engine/sqlcipher-export-adapter`; their first CI run is pending. The export adapter itself remains unimplemented.
 
 ### 4.6 DatabaseEquivalenceVerifier
 
