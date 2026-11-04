@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore, MigrationLock, and SourceQuiescenceGate standalone slices committed 2026-11-04; latest CI validation pending
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, and SourceQuiescenceGate standalone slices committed 2026-11-04; SourceQuiescenceGate run #9 passed (50 JVM tests), with the additional interruption-during-wait regression test committed and awaiting CI
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
@@ -10,7 +10,7 @@
 
 This document converts the architecture candidate into component-level contracts so implementation can be reviewed in small, testable units.
 
-Implementation status (2026-11-04): standalone code now exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. The current quiescence gate is a fair shared/exclusive admission primitive; its latest CI validation is pending. Other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
+Implementation status (2026-11-04): standalone code now exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. The current quiescence gate is a fair shared/exclusive admission primitive; run #9 validated the previous test set (50 tests), and the newly added interruption-during-wait test is awaiting its own workflow validation. Other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
 
 The engine remains a standalone infrastructure component. It must not be referenced by `AtlasPrototypeApplication`, the active Room builder, repositories, or startup recovery in this stage.
 
@@ -419,4 +419,4 @@ Implemented as a standalone, Android/Room-independent fair shared/exclusive admi
 - Leases are idempotent and may be closed by a different thread.
 - This is a coordination primitive only. It does not close Room, inspect SQLite handles, checkpoint WAL, copy files, or prove that callers have correctly wrapped every database access.
 - The class is not wired into `AtlasPrototypeApplication`, `AtlasExecutionDatabase`, repositories, Room builders, startup recovery, or the active database. Integration remains a separate safety-gated change.
-- JVM test class: `SourceQuiescenceGateTest`. CI validation is pending; do not mark this component PASS until the manual workflow succeeds and the test report is inspected.
+- JVM test class: `SourceQuiescenceGateTest`. Run #9 validated eight methods in this class as part of 50 total JVM tests. A ninth method now covers interrupting a writer while it is blocked behind an active reader, checking `INTERRUPTED`, restored interrupt status, queue cleanup, and renewed reader admission. This new test is committed but not yet CI-validated.
