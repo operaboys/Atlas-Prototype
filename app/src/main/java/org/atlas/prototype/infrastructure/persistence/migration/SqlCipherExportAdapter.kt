@@ -308,18 +308,17 @@ class SqlCipherExportAdapter(
         } catch (error: Exception) {
             throw failure(SqlCipherExportFailureCode.INVALID_TARGET_LAYOUT, error)
         }
-        val canonicalTarget = try {
-            file.absoluteFile.normalizeFile()
-        } catch (error: Exception) {
-            throw failure(SqlCipherExportFailureCode.INVALID_TARGET_LAYOUT, error)
+        if (file.name.isBlank() || file.name == "." || file.name == "..") {
+            throw failure(SqlCipherExportFailureCode.INVALID_TARGET_LAYOUT)
         }
-        if (canonicalTarget.parentFile != canonicalParent ||
-            file.name.isBlank() || file.name == "." || file.name == ".." ||
-            fileOps.isSymbolicLink(file) || fileOps.existsNoFollow(file)
-        ) {
+        // Resolve the candidate under the canonical parent before checking it.
+        // Comparing a normalized absolute parent to canonicalParent is invalid
+        // on Android, where /data/data may alias /data/user/0.
+        val candidate = File(canonicalParent, file.name)
+        if (fileOps.isSymbolicLink(candidate) || fileOps.existsNoFollow(candidate)) {
             throw failure(SqlCipherExportFailureCode.TARGET_ALREADY_EXISTS)
         }
-        return File(canonicalParent, file.name)
+        return candidate
     }
 
     private fun validateWorkingSnapshot(snapshot: WorkingSnapshot) {
