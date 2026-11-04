@@ -507,3 +507,14 @@ Implemented as a standalone, Android/Room-independent fair shared/exclusive admi
 - Validation status: workflow file update committed and requires a fresh manual CI dispatch. No CI result for commit `08c3310...` is claimed yet. The OpenParams metadata fixture remains NOT CI-VALIDATED; metadata preservation remains UNKNOWN / NOT MEASURED until the instrumentation test runs through ATTACH/export and its JUnit/source-target metadata values are inspected.
 - Scope: workflow configuration only. No Kotlin fixture or production adapter changes, active database/user data, Room/Application/bootstrap/schema/migration wiring, SQLCipher passphrase mode, branch topology, PR state, or merge was changed. PRs #1–#5 remain open and unmerged.
 - Next gate: manually dispatch [Migration Engine SQLCipher Export Instrumentation](https://github.com/operaboys/Atlas-Prototype/actions/workflows/migration-engine-sqlcipher-export-instrumented.yml) on `migration-engine/sqlcipher-export-adapter`, then inspect the complete job log and uploaded JUnit artifact.
+
+
+
+### SQLCipher export metadata restoration component (2026-11-05)
+
+- Run [41906081418](https://github.com/operaboys/Atlas-Prototype/actions/runs/41906081418) reached Android 15 instrumentation and executed 11 tests: 10 passed, 1 failed in `exportPreservesDatabaseMetadataInventory`.
+- The observed raw `sqlcipher_export` output preserved `page_size=4096`, `encoding=UTF-8`, and `journal_mode=delete`, but reset `auto_vacuum` from 1 to 0, `user_version` from 17 to 0, and `application_id` from 1096043603 to 0. This confirms the raw export call alone does not satisfy the metadata-preservation contract.
+- Added standalone `SqlCipherExportMetadataRestorer`: after export is detached and the encrypted target is opened with the existing 32-byte passphrase, it applies the source `auto_vacuum` mode, runs `VACUUM` so the mode takes effect on the populated target, restores `application_id` and `user_version`, then reads all three values back and fails closed if any differ.
+- Updated the instrumentation test to invoke this component against the disposable encrypted target before comparing the full source/target metadata inventory.
+- Changes are limited to the isolated migration component and cache-backed instrumentation fixture. No active DB, Room/Application wiring, bootstrap, schema, user data, migration integration, passphrase format, workflow trigger, PR, or merge was changed.
+- Validation status: implementation and test changes are committed; Android instrumentation validation is PENDING. The existing workflow remains manual-only. Do not mark metadata preservation PASS until a fresh run on this commit passes and its JUnit artifact is inspected.
