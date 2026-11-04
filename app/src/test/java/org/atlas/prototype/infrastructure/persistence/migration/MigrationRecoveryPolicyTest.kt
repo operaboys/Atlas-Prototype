@@ -400,16 +400,53 @@ class MigrationRecoveryPolicyTest {
                 source = SourceKind.MISSING,
                 snapshotValid = true,
                 restoredValid = false,
+                placementsClear = true,
                 artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT)
             )
         )
         assertEquals(RecoveryAction.REBUILD_RESTORE_STAGING_AND_RESTORE, rebuild.action)
         assertTrue(rebuild.mutableArtifacts.contains(ArtifactKind.SOURCE_MAIN))
+        assertTrue(rebuild.requiredEvidence.contains(RecoveryEvidence.SIDECAR_PLACEMENTS_UNAMBIGUOUS))
 
         assertTrue(policy.decide(
             journal(MigrationState.RESTORE_INTENT),
             inventory(snapshotValid = true, restoredValid = null)
         ).blocked)
+    }
+
+    @Test
+    fun restoreIntentBlocksRebuildWhenSidecarPlacementIsAmbiguous() {
+        listOf(false, null).forEach { placementIsClear ->
+            val result = policy.decide(
+                journal(MigrationState.RESTORE_INTENT),
+                inventory(
+                    source = SourceKind.MISSING,
+                    snapshotValid = true,
+                    restoredValid = false,
+                    placementsClear = placementIsClear,
+                    artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT)
+                )
+            )
+            assertEquals(RecoveryAction.BLOCK, result.action)
+            assertTrue(result.mutableArtifacts.isEmpty())
+        }
+    }
+
+    @Test
+    fun restoreIntentAllowsRebuildOnlyWithUnambiguousSidecarPlacement() {
+        val result = policy.decide(
+            journal(MigrationState.RESTORE_INTENT),
+            inventory(
+                source = SourceKind.MISSING,
+                snapshotValid = true,
+                restoredValid = false,
+                placementsClear = true,
+                artifacts = mapOf(ArtifactKind.SOURCE_MAIN to Presence.ABSENT)
+            )
+        )
+        assertEquals(RecoveryAction.REBUILD_RESTORE_STAGING_AND_RESTORE, result.action)
+        assertTrue(result.requiredEvidence.contains(RecoveryEvidence.SIDECAR_PLACEMENTS_UNAMBIGUOUS))
+        assertTrue(result.mutableArtifacts.contains(ArtifactKind.SOURCE_MAIN))
     }
 
     @Test
