@@ -211,7 +211,7 @@ Requirements:
 - The migration coordinator owns the lease lifetime. It must close every SQLCipher and Room handle that may retain the array before calling `close()`. The lease cannot make an already-borrowed array safe after close; ordering remains a coordinator invariant.
 - This component is not wired into the active Room factory or application database. The existing factory's helper-level zeroization remains a separate spike implementation and must not become a competing owner when the migration coordinator is integrated.
 
-**Focused tests:** exact array identity/no copy, in-place zeroization, idempotent close, access-after-close rejection, and invalid-length buffer clearing. CI validation is pending.
+**Focused tests:** exact array identity/no copy, in-place zeroization, idempotent close, access-after-close rejection, and invalid-length buffer clearing. CI validation is pending. The existing manually triggered Migration Engine Unit Tests workflow now includes `MigrationPassphraseLeaseTest`; its trigger policy was not changed.
 
 **Responsibility:** export a validated, disposable plaintext working copy into a distinct encrypted temporary database using the pinned SQLCipher Android 4.15.0 API. This component is not the migration coordinator and has no authority over promotion or cleanup.
 
