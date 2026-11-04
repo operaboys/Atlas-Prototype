@@ -32,7 +32,7 @@ jobs:
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationLockTest" \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.SourceQuiescenceGateTest" \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationFileOpsTest" \
-            --tests "org.atlas.prototype.infrastructure.persistence.migration.SourceSnapshotterTest"
+            --tests "org.atlas.prototype.infrastructure.persistence.migration.SourceSnapshotterTest" \
             --tests "org.atlas.prototype.infrastructure.persistence.migration.MigrationPassphraseLeaseTest"
 
       - name: Upload migration engine unit test reports
