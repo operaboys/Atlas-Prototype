@@ -21,6 +21,7 @@ import org.atlas.prototype.infrastructure.persistence.migration.SnapshotManifest
 import org.atlas.prototype.infrastructure.persistence.migration.SqlCipherExportAdapter
 import org.atlas.prototype.infrastructure.persistence.migration.WorkingSnapshot
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Characterizes which SQLite database-level PRAGMA values survive the pinned
