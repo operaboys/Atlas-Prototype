@@ -518,3 +518,14 @@ Implemented as a standalone, Android/Room-independent fair shared/exclusive admi
 - Updated the instrumentation test to invoke this component against the disposable encrypted target before comparing the full source/target metadata inventory.
 - Changes are limited to the isolated migration component and cache-backed instrumentation fixture. No active DB, Room/Application wiring, bootstrap, schema, user data, migration integration, passphrase format, workflow trigger, PR, or merge was changed.
 - Validation status: implementation and test changes are committed; Android instrumentation validation is PENDING. The existing workflow remains manual-only. Do not mark metadata preservation PASS until a fresh run on this commit passes and its JUnit artifact is inspected.
+
+
+### SQLCipher export metadata restoration — instrumentation PASS (2026-11-05)
+
+- Manual workflow run [41908667007](https://github.com/operaboys/Atlas-Prototype/actions/runs/41908667007) completed successfully on branch `migration-engine/sqlcipher-export-adapter`, commit `71c36e4b3c2459ee451c309187b77d66836fa289`.
+- Android 15 AOSP ATD emulator booted; `connectedDebugAndroidTest` completed all 11 tests. JUnit artifact [13362396295](https://github.com/operaboys/Atlas-Prototype/actions/runs/41908667007/artifacts/13362396295) reports `tests=11`, `failures=0`, `errors=0`, `skipped=0`.
+- Specifically, `SqlCipherExportMetadataContractInstrumentedTest.exportPreservesDatabaseMetadataInventory` passed after invoking `SqlCipherExportMetadataRestorer`; the complete source/target metadata inventory equality assertion passed, covering page size, encoding, auto_vacuum, journal mode, user_version, and application_id.
+- The other passing coverage includes SQLCipher 32-byte ByteArray ATTACH/export/reopen, encrypted DB persistence and incorrect-passphrase rejection, Keystore protector persistence/tamper/missing-metadata failure paths, Room staging V1→V2 fixture migration, passphrase buffer lifecycle, concurrent provider instances, and G2 callback off-main-thread processing.
+- Build and instrumentation logs both report success. No failure, error, or skipped tests in JUnit.
+- This validates the standalone restorer and disposable instrumentation fixture only. It does NOT authorize or demonstrate integration into Atlas's active database, Room/Application wiring, bootstrap, schema, user data, or migration execution path.
+- Workflow remains manual-only (`workflow_dispatch`). No workflow trigger or emulator configuration changed for this run. No PR was merged.
