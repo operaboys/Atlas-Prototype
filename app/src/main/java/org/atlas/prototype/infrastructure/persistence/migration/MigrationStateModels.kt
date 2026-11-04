@@ -330,9 +330,14 @@ class MigrationRecoveryPolicy {
                     next = MigrationState.RESTORED_FROM_BACKUP
                 )
 
-                i.restoredSourceValid == false && i.sourceKind != SourceKind.UNKNOWN -> decision(
+                i.restoredSourceValid == false &&
+                    i.sourceKind != SourceKind.UNKNOWN &&
+                    i.sidecarPlacementUnambiguous == true -> decision(
                     RecoveryAction.REBUILD_RESTORE_STAGING_AND_RESTORE,
-                    setOf(RecoveryEvidence.SNAPSHOT_MANIFEST_VALID),
+                    setOf(
+                        RecoveryEvidence.SNAPSHOT_MANIFEST_VALID,
+                        RecoveryEvidence.SIDECAR_PLACEMENTS_UNAMBIGUOUS
+                    ),
                     setOf(ArtifactKind.SOURCE_MAIN, ArtifactKind.SOURCE_WAL, ArtifactKind.SOURCE_JOURNAL)
                 )
 
