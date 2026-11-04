@@ -164,4 +164,46 @@ class SourceQuiescenceGateTest {
         assertTrue(runCatching { gate.acquireAccess(-1) }.isFailure)
         assertTrue(runCatching { gate.acquire(-1) }.isFailure)
     }
+    @Test fun interruptedWriterWaitingForReadersReleasesQueueAndRestoresInterruptFlag() {
+        val gate = FairSourceQuiescenceGate()
+        val existingReader = gate.acquireAccess(100)
+        val writerStarted = CountDownLatch(1)
+        val writerThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val writer = executor.submit<Pair<SourceQuiescenceFailureCode, Boolean>> {
+                writerThread.set(Thread.currentThread())
+                writerStarted.countDown()
+                try {
+                    gate.acquire(5_000).close()
+                    error("Expected writer acquisition to be interrupted")
+                } catch (failure: SourceQuiescenceException) {
+                    failure.code to Thread.currentThread().isInterrupted
+                }
+            }
+            assertTrue(writerStarted.await(1, TimeUnit.SECONDS))
+            val admissionClosed = executor.submit<Boolean> {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+                while (System.nanoTime() < deadline) {
+                    try {
+                        gate.acquireAccess(20).close()
+                    } catch (failure: SourceQuiescenceException) {
+                        if (failure.code == SourceQuiescenceFailureCode.TIMEOUT) return@submit true
+                    }
+                }
+                false
+            }
+            assertTrue("Writer did not close reader admission", admissionClosed.get(2, TimeUnit.SECONDS))
+            writerThread.get()?.interrupt()
+            val outcome = writer.get(2, TimeUnit.SECONDS)
+            assertEquals(SourceQuiescenceFailureCode.INTERRUPTED, outcome.first)
+            assertTrue("Interrupted status was not restored", outcome.second)
+            executor.submit { gate.acquireAccess(100).close() }.get(1, TimeUnit.SECONDS)
+        } finally {
+            existingReader.close()
+            writerThread.get()?.interrupt()
+            executor.shutdownNow()
+        }
+    }
+
 }
