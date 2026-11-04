@@ -452,3 +452,14 @@ Implemented as a standalone, Android/Room-independent fair shared/exclusive admi
 - This is a coordination primitive only. It does not close Room, inspect SQLite handles, checkpoint WAL, copy files, or prove that callers have correctly wrapped every database access.
 - The class is not wired into `AtlasPrototypeApplication`, `AtlasExecutionDatabase`, repositories, Room builders, startup recovery, or the active database. Integration remains a separate safety-gated change.
 - JVM test class: `SourceQuiescenceGateTest`. Run #9 validated eight methods in this class as part of 50 total JVM tests. A ninth method now covers interrupting a writer while it is blocked behind an active reader, checking `INTERRUPTED`, restored interrupt status, queue cleanup, and renewed reader admission. This new test is committed but not yet CI-validated.
+
+
+### Metadata characterization CI failure and fixture correction (2026-11-04)
+
+- First manual instrumentation run: [run 41898994922](https://github.com/operaboys/Atlas-Prototype/actions/runs/41898994922), branch `migration-engine/sqlcipher-export-adapter`, tested commit `9fabe31a7fc2d4183fad98e1cabe240a5360110a`.
+- Build and Android 15 AOSP ATD emulator startup succeeded. Instrumentation executed 11 tests: 10 passed, 1 failed.
+- JUnit and logcat pinpointed the failure to `createPlaintextFixture()`, line 106: Android SQLite `execSQL("PRAGMA journal_mode = DELETE")` rejects result-producing PRAGMAs because they must be executed through a query API. The failure occurred before SQLCipher ATTACH/export; therefore this run provides no metadata-preservation measurement.
+- Corrected the fixture to run the journal-mode PRAGMA with `rawQuery()`, assert a result row, and assert the selected mode is `delete`.
+- Correction commit: `6222156247c69a1000ae7ec82ec5fcd7e99e17c9`.
+- Scope: instrumentation fixture only. No production adapter, active Room/database path, bootstrap, schema, migration behavior, workflow triggers, PR creation, or merge changed.
+- Status: fixture correction committed; manual CI rerun pending. Metadata contract remains UNKNOWN until a successful run records source and exported target values.
