@@ -292,6 +292,9 @@ class SqlCipherExportAdapter(
         val fingerprint = stage(SqlCipherExportFailureCode.OUTPUT_FINGERPRINT_FAILED) {
             fileOps.fingerprint(target)
         }
+        if (fingerprint.length <= 0L) {
+            throw failure(SqlCipherExportFailureCode.OUTPUT_FINGERPRINT_FAILED)
+        }
         return ExportArtifact(target.canonicalFile, fingerprint, targetMetadata!!)
     }
 
@@ -338,7 +341,8 @@ class SqlCipherExportAdapter(
             if (main.parentFile != directory ||
                 names.firstOrNull() != snapshot.mainDatabase.name ||
                 snapshot.sidecarFiles.map { it.name }.toSet() != names.drop(1).toSet() ||
-                snapshot.sidecarFiles.size != names.size - 1
+                snapshot.sidecarFiles.size != names.size - 1 ||
+                snapshot.sidecarFiles.any { it.canonicalFile.parentFile != directory }
             ) throw failure(SqlCipherExportFailureCode.INVALID_WORKING_SNAPSHOT)
 
             val actualArtifacts = snapshot.manifest.artifacts.map { artifact ->
