@@ -353,7 +353,7 @@ class SqlCipherExportAdapter(
                 artifact
             }
             val canonical = actualArtifacts.sortedBy { it.fileName }.joinToString("\n") {
-                "\${it.fileName}\u0000\${it.length}\u0000\${it.sha256}"
+                "${it.fileName}\u0000${it.length}\u0000${it.sha256}"
             }.toByteArray(Charsets.UTF_8)
             val digest = MessageDigest.getInstance("SHA-256").digest(canonical).toLowerHex()
             if (digest != snapshot.manifest.fingerprint) {
