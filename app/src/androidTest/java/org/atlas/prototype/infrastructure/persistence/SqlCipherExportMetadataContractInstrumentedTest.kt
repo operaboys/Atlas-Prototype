@@ -220,6 +220,7 @@ class SqlCipherExportMetadataContractInstrumentedTest {
     )
 
     private companion object {
+        const val WORKING_DIRECTORY_NAME = "atlas-export-working-fixture"
         const val SOURCE_NAME = "atlas-export-metadata-source.db"
         const val TARGET_NAME = "atlas-export-metadata-target.db"
         const val APPLICATION_ID = 1096043603
