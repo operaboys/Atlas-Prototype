@@ -201,7 +201,7 @@ Requirements:
 
 ### 4.5 SqlCipherExportAdapter
 
-**Responsibility:** export the working plaintext snapshot into a distinct encrypted temporary database using the pinned SQLCipher Android 4.15.0 API.
+**Responsibility:** export a validated, disposable plaintext working copy into a distinct encrypted temporary database using the pinned SQLCipher Android 4.15.0 API. This component is not the migration coordinator and has no authority over promotion or cleanup.
 
 Illustrative contract:
 
@@ -215,17 +215,36 @@ interface SqlCipherExportAdapter {
 }
 ```
 
-Requirements:
-- Input is a disposable working snapshot; never the live source path.
-- Passphrase is the existing provider-owned 32-byte array. The same bytes are passed directly to `SupportOpenHelperFactory` and bound as `byte[]` for ATTACH. Do not stringify, transform, hex-encode, derive, or otherwise convert them.
-- The passphrase owner retains the array until all lazily opened SQLCipher/Room helpers and database handles are closed. Only then may that owner zero the mutable buffer in `finally`.
-- Bind ATTACH path and passphrase as parameters; never interpolate them into SQL.
-- Execute `sqlcipher_export` through a result-capable query API, close its cursor, DETACH, then close all database handles even on failure.
-- Preserve the source metadata explicitly where `sqlcipher_export` does not copy it, including `user_version`, `application_id`, and non-default `auto_vacuum` as established by the source inventory.
-- Adapter returns only a target artifact identity/fingerprint and bounded status; no passphrase or SQL values.
-- Adapter does not promote, rename over the live source, or delete any source/snapshot file.
+The following contract is grounded in the existing Android 15 API spikes, not yet in a production adapter:
 
-**Tests:** existing passphrase ATTACH/export/reopen compatibility remains the baseline. Add failures at ATTACH, export query, cursor close, DETACH, helper open, and helper close; assert all handles close and owned buffers are zeroed only after close.
+- The only input database is `WorkingSnapshot.mainDatabase` plus its supported working-copy sidecars. Never accept the live source path or immutable recovery snapshot. The caller must already have completed SQLite recovery, integrity/metadata inspection, and closed/sealed the working copy before export.
+- The target is an explicit, unique, app-private temporary path on the intended target filesystem. Its parent must already exist. The adapter creates the empty target with exclusive create semantics before ATTACH; the SQLCipher 4.15.0 spike observed that ATTACH against a not-yet-created target failed with ENOENT. Existing targets must never be overwritten.
+- Open the plaintext working copy through SQLCipher 4.15.0 with the plaintext/null-key overload. Bind both ATTACH values using `ATTACH DATABASE ? AS encrypted KEY ?`; the path is a bound string and the exact `passphrase.bytes` array is bound as `byte[]`. Do not stringify, transform, copy, hex-encode, derive, or otherwise convert the 32-byte array. The existing passphrase-mode decision is fixed; Raw Key syntax is out of scope.
+- Execute `SELECT sqlcipher_export('encrypted')` through a result-capable query API. Require the result cursor to produce its result row, but do not require its value to be non-null. Close the cursor before DETACH.
+- Resource order is strict: open source handle → ATTACH → execute export → close export cursor → DETACH → close source handle → inspect/fingerprint the closed output. If ATTACH succeeded, every later failure path must still attempt DETACH; source close must be attempted regardless. Do not fingerprint or report OUTPUT_READY if DETACH or source close failed.
+- The adapter does not close or zero `MigrationPassphraseLease`. The coordinator owns the lease across export, encrypted verification, and Room staging; it closes/zeros the exact array only after every SQLCipher and Room handle that may retain it has closed. The same array object must reach ATTACH and the later `SupportOpenHelperFactory` used by Room staging. The existing helper-wrapper lifecycle work in PRs #4/#5 is evidence for close-time wiping, not permission to introduce a second key owner or wipe early.
+- Preserve the source metadata explicitly where export does not copy it, including `user_version`, `application_id`, and non-default `auto_vacuum`, based on a measured metadata inventory. Exact preservation order and behavior for `page_size`, `encoding`, `auto_vacuum`, `journal_mode`, and Room identity remain acceptance tests; do not assume `sqlcipher_export` preserves these values without evidence.
+- Return only a bounded result and a target identity/fingerprint after all handles close. Never return passphrase bytes, SQL values, row data, raw exception messages, or private diagnostic paths.
+- On any failure, preserve the partial target and return/throw a stable bounded failure code. The adapter must not delete partial output; the coordinator/recovery policy may later remove only a positively identified engine-owned partial target after fresh inventory.
+- No source promotion, rename, checkpoint, live database access, Room/Application wiring, or plaintext cleanup is in scope.
+
+**Verified upstream evidence (Android 15 AOSP ATD, SQLCipher 4.15.0):**
+
+- PR #2 / run [41507246209](https://github.com/operaboys/Atlas-Prototype/actions/runs/41507246209): 8 instrumentation tests passed, including bound 32-byte `byte[]` ATTACH, export, reopen with the same bytes, and rejection of a different key. Artifact 13170979767, SHA-256 `37fa488394319696fa8e2f6817a0d9df786ea4a4da38563f8d67530032ff76fd`.
+- PR #3 / run [41510342606](https://github.com/operaboys/Atlas-Prototype/actions/runs/41510342606): 9 instrumentation tests passed, including plaintext Room v1 fixture export to a separate encrypted staging file and Room 1→2 migration. Artifact 13173078042, SHA-256 `92ab5e10f3d041eb7cb28d5c2608139903a8849b3909e164937b85641d3d3285`.
+- PR #4 / run [41514609769](https://github.com/operaboys/Atlas-Prototype/actions/runs/41514609769): 10 instrumentation tests passed, including passphrase buffer zeroization after Room close. Artifact 13174737666, SHA-256 `9be3e1ca6849aa02d37f90733e28196d82670d0cfb695c8cce52dc7577476335`.
+- PR #5 / run [41540399184](https://github.com/operaboys/Atlas-Prototype/actions/runs/41540399184): 10 instrumentation tests passed, including malformed unwrapped-key buffer clearing and lazy helper-factory failure cleanup. Artifact 13187475132, SHA-256 `13e1362184fbde6c2b886c1993efdebbf65d78fcd9e73dc6f733bcdde22014b3`.
+- The four runs validate API behavior and adjacent key/Room lifecycle paths. They do not validate a reusable `SqlCipherExportAdapter`, injected export failure handling, metadata preservation, or the complete migration.
+
+**Implementation acceptance tests:**
+
+1. JVM fake-driver tests prove the exact resource order, target create-new/no-overwrite behavior, bounded failure mapping, DETACH-on-post-ATTACH-failure, unconditional source close, and no fingerprint before successful close.
+2. Android instrumentation reuses the proven byte-array ATTACH/export path and verifies output reopen through the existing 32-byte passphrase mode.
+3. Failure injection covers source open, ATTACH, export query, cursor close, DETACH, source close, and output fingerprint. Every opened resource is closed/attempted in the defined order; partial output is retained.
+4. Verify that the lease remains non-zero through all handles' lifetimes, that the exact same array object is used for ATTACH and Room's `SupportOpenHelperFactory`, and that lease close zeroes it only after all handles close.
+5. Verify wrong-key rejection, output file/sidecar inventory after close, and metadata preservation against the working-copy inventory. Until the metadata matrix is measured and passes, the adapter must not claim `OUTPUT_READY`.
+
+**Open dependencies / gates:** implement the concrete `MigrationPassphraseLease` owner (the current interface is only illustrative); define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. No implementation or workflow change is authorized by this contract update alone.
 
 ### 4.6 DatabaseEquivalenceVerifier
 
