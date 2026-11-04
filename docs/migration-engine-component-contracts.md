@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, and the read-only MigrationFileOps inventory/fingerprint slice are committed and validated by CI run #13 (61 JVM tests). SourceSnapshotter implementation and focused tests are committed on migration-engine/source-snapshotter; CI run #14 passed 66 JVM tests (5 SourceSnapshotter tests). Android directory-fsync behavior and device filesystem acceptance remain pending.
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, MigrationFileOps, and SourceSnapshotter have committed JVM CI evidence (latest run #14: 66 tests). MigrationPassphraseLease is now implemented with focused JVM tests committed; its CI validation is pending. SqlCipherExportAdapter and the remaining migration pipeline are not implemented. Android directory-fsync behavior and device filesystem acceptance remain pending.
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
@@ -201,6 +201,18 @@ Requirements:
 
 ### 4.5 SqlCipherExportAdapter
 
+#### Shared prerequisite: MigrationPassphraseLease
+
+**Implementation status (2026-11-04):** `MigrationPassphraseLease.kt` is committed on `migration-engine/source-snapshotter`; its focused JVM tests are committed but have not yet been run in CI.
+
+- `MigrationPassphraseLease.acquire(provider)` takes ownership of the exact 32-byte array returned by `DatabasePassphraseProvider`. It does not copy, stringify, transform, derive, or convert the bytes.
+- The `bytes` accessor returns that same array while the lease is open. Access after close is rejected.
+- `close()` is idempotent and zeroes the original array in place. Invalid-length input is zeroed before rejection.
+- The migration coordinator owns the lease lifetime. It must close every SQLCipher and Room handle that may retain the array before calling `close()`. The lease cannot make an already-borrowed array safe after close; ordering remains a coordinator invariant.
+- This component is not wired into the active Room factory or application database. The existing factory's helper-level zeroization remains a separate spike implementation and must not become a competing owner when the migration coordinator is integrated.
+
+**Focused tests:** exact array identity/no copy, in-place zeroization, idempotent close, access-after-close rejection, and invalid-length buffer clearing. CI validation is pending.
+
 **Responsibility:** export a validated, disposable plaintext working copy into a distinct encrypted temporary database using the pinned SQLCipher Android 4.15.0 API. This component is not the migration coordinator and has no authority over promotion or cleanup.
 
 Illustrative contract:
@@ -244,7 +256,7 @@ The following contract is grounded in the existing Android 15 API spikes, not ye
 4. Verify that the lease remains non-zero through all handles' lifetimes, that the exact same array object is used for ATTACH and Room's `SupportOpenHelperFactory`, and that lease close zeroes it only after all handles close.
 5. Verify wrong-key rejection, output file/sidecar inventory after close, and metadata preservation against the working-copy inventory. Until the metadata matrix is measured and passes, the adapter must not claim `OUTPUT_READY`.
 
-**Open dependencies / gates:** implement the concrete `MigrationPassphraseLease` owner (the current interface is only illustrative); define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. No implementation or workflow change is authorized by this contract update alone.
+**Open dependencies / gates:** define `EncryptedTempTarget` and `ExportArtifact`; complete a validated/sealed working-copy preparation step; and measure metadata behavior. The lease owner is committed but remains CI-pending. The export adapter itself is not implemented.
 
 ### 4.6 DatabaseEquivalenceVerifier
 
