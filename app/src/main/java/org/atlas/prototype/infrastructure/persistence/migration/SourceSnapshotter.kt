@@ -3,8 +3,6 @@ package org.atlas.prototype.infrastructure.persistence.migration
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
