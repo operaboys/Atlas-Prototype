@@ -2,6 +2,7 @@ package org.atlas.prototype.infrastructure.persistence
 
 import android.content.ContentValues
 import android.content.Context
+import android.util.Log
 import android.database.sqlite.SQLiteDatabase as AndroidSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -61,6 +62,27 @@ class SqlCipherExportMetadataContractInstrumentedTest {
         assertEquals(APPLICATION_ID, sourceMetadata.applicationId)
         assertEquals(USER_VERSION, sourceMetadata.userVersion)
 
+        val normalizedTarget = target.absoluteFile.toPath().toAbsolutePath().normalize().toFile()
+        val normalizedParent = normalizedTarget.parentFile
+            ?: throw AssertionError("Normalized target has no parent: ${normalizedTarget.path}")
+        val canonicalParent = target.parentFile?.canonicalFile
+            ?: throw AssertionError("Target has no parent: ${target.path}")
+        val targetExistsNoFollow = Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+        val targetIsSymbolicLink = Files.isSymbolicLink(target.toPath())
+        Log.i(
+            "AtlasSqlCipherExportDiag",
+            "target=${target.absolutePath}; normalizedTarget=${normalizedTarget.path}; " +
+                "normalizedParent=${normalizedParent.path}; canonicalParent=${canonicalParent.path}; " +
+                "parentsEqual=${normalizedParent == canonicalParent}; " +
+                "targetExistsNoFollow=$targetExistsNoFollow; targetIsSymbolicLink=$targetIsSymbolicLink"
+        )
+        assertFalse("Target unexpectedly exists immediately before adapter invocation: ${target.absolutePath}", targetExistsNoFollow)
+        assertFalse("Target is a symbolic link immediately before adapter invocation: ${target.absolutePath}", targetIsSymbolicLink)
+        assertEquals(
+            "Adapter parent comparison would fail: normalizedParent=${normalizedParent.path}, canonicalParent=${canonicalParent.path}",
+            canonicalParent,
+            normalizedParent
+        )
         val lease = MigrationPassphraseLease(passphrase)
         try {
             val result = SqlCipherExportAdapter().export(
