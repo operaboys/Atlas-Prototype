@@ -24,7 +24,8 @@ data class ArtifactInventory(
     val finalTargetValid: Boolean? = null,
     val restoredSourceValid: Boolean? = null,
     val sidecarPlacementUnambiguous: Boolean? = null,
-    val ownedPlaintextAbsent: Boolean? = null
+    val ownedPlaintextAbsent: Boolean? = null,
+    val fileFingerprints: Map<ArtifactKind, FileFingerprint> = emptyMap()
 ) {
     fun has(kind: ArtifactKind) = artifacts[kind] == Presence.PRESENT
     fun absent(kind: ArtifactKind) = artifacts[kind] == Presence.ABSENT
