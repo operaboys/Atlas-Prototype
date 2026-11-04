@@ -224,6 +224,7 @@ class FileSystemSourceSnapshotter(
     private val fileOps: SnapshotFileOps
 ) : SourceSnapshotter {
 
+    @Suppress("UNUSED_PARAMETER")
     override fun capture(
         source: SourceDatabaseSet,
         runId: String,
@@ -233,8 +234,7 @@ class FileSystemSourceSnapshotter(
         validateParent(snapshotParentDirectory)
         validateSourceLayout(source)
 
-        // A non-null lease is a required API dependency; ownership remains with the caller.
-        quiescence.hashCode()
+        // The caller retains ownership of the required quiescence lease for this whole call.
 
         val sourceFiles = inventorySourceFiles(source)
         val before = fingerprintSet(sourceFiles)
@@ -379,8 +379,11 @@ class FileSystemSourceSnapshotter(
         if (fileOps.isSymbolicLink(snapshot.directory) ||
             !snapshot.directory.isDirectory ||
             snapshot.manifest.formatVersion != MANIFEST_FORMAT_VERSION ||
+            !RUN_ID_PATTERN.matches(snapshot.manifest.runId) ||
             snapshot.manifest.artifacts.isEmpty() ||
-            snapshot.manifest.artifacts.map { it.fileName }.distinct().size != snapshot.manifest.artifacts.size
+            snapshot.manifest.artifacts.map { it.fileName }.distinct().size != snapshot.manifest.artifacts.size ||
+            fileOps.listFiles(snapshot.directory).map { it.name }.toSet() !=
+                snapshot.manifest.artifacts.map { it.fileName }.toSet()
         ) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
