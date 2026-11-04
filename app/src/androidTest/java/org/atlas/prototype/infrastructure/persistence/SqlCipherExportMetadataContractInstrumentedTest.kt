@@ -103,7 +103,10 @@ class SqlCipherExportMetadataContractInstrumentedTest {
             db.execSQL("VACUUM")
             db.execSQL("PRAGMA application_id = $APPLICATION_ID")
             db.execSQL("PRAGMA user_version = $USER_VERSION")
-            db.execSQL("PRAGMA journal_mode = DELETE")
+            db.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor ->
+                assertTrue("PRAGMA journal_mode must return its selected mode", cursor.moveToFirst())
+                assertEquals("delete", cursor.getString(0), "DELETE journal mode must be selected")
+            }
             db.execSQL("CREATE TABLE metadata_payload (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             val values = ContentValues().apply {
                 put("id", 1)
