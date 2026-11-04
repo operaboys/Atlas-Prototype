@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, and the read-only MigrationFileOps inventory/fingerprint slice are committed 2026-11-04. CI run #11 passed 53 JVM tests before the MigrationFileOps slice; the new file-inspection tests are awaiting CI.
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, and the read-only MigrationFileOps inventory/fingerprint slice are committed and validated by CI run #13 (61 JVM tests). SourceSnapshotter implementation and focused tests are committed on migration-engine/source-snapshotter; CI validation is pending.
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
