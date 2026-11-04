@@ -223,9 +223,8 @@ class FileSystemMigrationFileOps(
                 StandardOpenOption.READ,
                 LinkOption.NOFOLLOW_LINKS
             )
-            val channelSize: Long
-            channel.use { input ->
-                channelSize = input.size()
+            val channelSize = channel.use { input ->
+                val size = input.size()
                 val buffer = ByteBuffer.allocate(HASH_BUFFER_SIZE)
                 while (true) {
                     buffer.clear()
@@ -233,6 +232,7 @@ class FileSystemMigrationFileOps(
                     if (count < 0) break
                     if (count > 0) digest.update(buffer.array(), 0, count)
                 }
+                size
             }
             val after = Files.readAttributes(
                 path,
