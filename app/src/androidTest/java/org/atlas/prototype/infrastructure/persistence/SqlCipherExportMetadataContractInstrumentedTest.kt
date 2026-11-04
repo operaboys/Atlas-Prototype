@@ -9,6 +9,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase as SQLCipherDatabase
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,6 +22,8 @@ import org.atlas.prototype.infrastructure.persistence.migration.SnapshotManifest
 import org.atlas.prototype.infrastructure.persistence.migration.SqlCipherExportAdapter
 import org.atlas.prototype.infrastructure.persistence.migration.WorkingSnapshot
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 
 /**
@@ -205,9 +208,11 @@ class SqlCipherExportMetadataContractInstrumentedTest {
     private fun deleteDatabaseFiles(file: File) {
         listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
             .forEach { candidate ->
-                if (candidate.exists()) {
-                    assertTrue("Unable to remove test fixture artifact: " + candidate.name, candidate.delete())
-                }
+                Files.deleteIfExists(candidate.toPath())
+                assertFalse(
+                    "Test fixture artifact must be absent without following links: " + candidate.name,
+                    Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
+                )
             }
     }
 
