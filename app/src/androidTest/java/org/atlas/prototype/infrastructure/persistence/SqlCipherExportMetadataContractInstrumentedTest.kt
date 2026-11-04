@@ -7,12 +7,19 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import net.zetetic.database.sqlcipher.SQLiteDatabase as SQLCipherDatabase
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.atlas.prototype.infrastructure.persistence.migration.SqlCipherExportMetadataRestorer
+import org.atlas.prototype.infrastructure.persistence.migration.DatabaseMetadataInventory
+import org.atlas.prototype.infrastructure.persistence.migration.EncryptedTempTarget
+import org.atlas.prototype.infrastructure.persistence.migration.MigrationPassphraseLease
+import org.atlas.prototype.infrastructure.persistence.migration.SnapshotArtifact
+import org.atlas.prototype.infrastructure.persistence.migration.SnapshotManifest
+import org.atlas.prototype.infrastructure.persistence.migration.SqlCipherExportAdapter
+import org.atlas.prototype.infrastructure.persistence.migration.WorkingSnapshot
 import java.io.File
 
 /**
@@ -23,84 +30,85 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class SqlCipherExportMetadataContractInstrumentedTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val source = File(context.cacheDir, SOURCE_NAME)
+    private val workingDirectory = File(context.cacheDir, WORKING_DIRECTORY_NAME)
+    private val source = File(workingDirectory, SOURCE_NAME)
     private val target = File(context.cacheDir, TARGET_NAME)
     private val passphrase = ByteArray(32) { index -> (index * 11 + 5).toByte() }
 
     @Before
     fun setUp() {
-        deleteDatabaseFiles(source)
+        workingDirectory.deleteRecursively()
         deleteDatabaseFiles(target)
+        assertTrue("Unable to create isolated working directory", workingDirectory.mkdir())
     }
 
     @After
     fun tearDown() {
         passphrase.fill(0)
-        deleteDatabaseFiles(source)
+        workingDirectory.deleteRecursively()
         deleteDatabaseFiles(target)
     }
 
     @Test
-    fun exportPreservesDatabaseMetadataInventory() {
-        System.loadLibrary("sqlcipher")
+    fun adapterExportsAndPreservesDatabaseMetadataInventory() {
         createPlaintextFixture()
-
         val sourceMetadata = readPlaintextMetadata()
-        assertEquals("Fixture must use the intended non-default auto_vacuum mode", 1, sourceMetadata.autoVacuum)
-        assertEquals("Fixture application_id must be non-zero", APPLICATION_ID, sourceMetadata.applicationId)
-        assertEquals("Fixture user_version must be non-zero", USER_VERSION, sourceMetadata.userVersion)
+        assertEquals(1, sourceMetadata.autoVacuum)
+        assertEquals(APPLICATION_ID, sourceMetadata.applicationId)
+        assertEquals(USER_VERSION, sourceMetadata.userVersion)
 
-        assertTrue("Encrypted target must be exclusively created", target.createNewFile())
-
-        val sourceDb = SQLCipherDatabase.openDatabase(
-            source.absolutePath,
-            null as SQLCipherDatabase.CursorFactory?,
-            SQLCipherDatabase.OPEN_READWRITE
-        )
-        var attached = false
+        val lease = MigrationPassphraseLease(passphrase)
         try {
-            sourceDb.execSQL(
-                "ATTACH DATABASE ? AS encrypted KEY ?",
-                arrayOf<Any>(target.absolutePath, passphrase)
+            val result = SqlCipherExportAdapter().export(
+                source = workingSnapshot(),
+                encryptedTarget = EncryptedTempTarget(target),
+                passphrase = lease
             )
-            attached = true
-            sourceDb.rawQuery("SELECT sqlcipher_export('encrypted')", emptyArray<String>()).use {
-                assertTrue("sqlcipher_export must return a result row", it.moveToFirst())
-            }
-            sourceDb.execSQL("DETACH DATABASE encrypted")
-            attached = false
-        } finally {
+
+            assertTrue("Encrypted target must exist after export", result.file.isFile)
+            assertTrue("Encrypted target must be non-empty", result.fingerprint.length > 0L)
+            assertEquals(sourceMetadata, result.metadata.toTestInventory())
+
+            val reopened = SQLCipherDatabase.openDatabase(
+                target.absolutePath,
+                passphrase,
+                null,
+                SQLCipherDatabase.OPEN_READWRITE,
+                null
+            )
             try {
-                if (attached) sourceDb.execSQL("DETACH DATABASE encrypted")
+                assertEquals(sourceMetadata, readCipherMetadata(reopened))
+                reopened.rawQuery(
+                    "SELECT id, value FROM metadata_payload WHERE id = 1",
+                    emptyArray<String>()
+                ).use { cursor ->
+                    assertTrue("Exported fixture row must exist", cursor.moveToFirst())
+                    assertEquals(1, cursor.getInt(0))
+                    assertEquals("metadata-contract-fixture", cursor.getString(1))
+                }
             } finally {
-                sourceDb.close()
+                reopened.close()
             }
-        }
-
-        val encryptedDb = SQLCipherDatabase.openDatabase(
-            target.absolutePath,
-            passphrase,
-            null,
-            SQLCipherDatabase.OPEN_READWRITE,
-            null
-        )
-        val targetMetadata = try {
-            SqlCipherExportMetadataRestorer.restore(
-                database = encryptedDb,
-                autoVacuum = sourceMetadata.autoVacuum,
-                userVersion = sourceMetadata.userVersion,
-                applicationId = sourceMetadata.applicationId
-            )
-            readCipherMetadata(encryptedDb)
         } finally {
-            encryptedDb.close()
+            lease.close()
         }
+        assertArrayEquals(ByteArray(32), passphrase)
+    }
 
-        assertEquals(
-            "SQLite metadata changed during sqlcipher_export. Source=$sourceMetadata; target=$targetMetadata",
-            sourceMetadata,
-            targetMetadata
+    private fun workingSnapshot(): WorkingSnapshot {
+        val artifact = SnapshotArtifact(
+            fileName = source.name,
+            length = source.length(),
+            sha256 = sha256(source.readBytes())
         )
+        val canonical = artifact.fileName + "\u0000" + artifact.length + "\u0000" + artifact.sha256
+        val manifest = SnapshotManifest(
+            formatVersion = 1,
+            runId = "metadata-fixture",
+            artifacts = listOf(artifact),
+            fingerprint = sha256(canonical.toByteArray(Charsets.UTF_8))
+        )
+        return WorkingSnapshot(workingDirectory, source, emptyList(), manifest)
     }
 
     private fun createPlaintextFixture() {
@@ -133,6 +141,7 @@ class SqlCipherExportMetadataContractInstrumentedTest {
             assertEquals(1L, db.insertOrThrow("metadata_payload", null, values))
         }
     }
+
     private fun readPlaintextMetadata(): MetadataInventory =
         AndroidSQLiteDatabase.openDatabase(
             source.absolutePath,
@@ -159,6 +168,10 @@ class SqlCipherExportMetadataContractInstrumentedTest {
             applicationId = pragmaInt(db, "application_id")
         )
 
+    private fun DatabaseMetadataInventory.toTestInventory() = MetadataInventory(
+        pageSize, encoding, autoVacuum, journalMode, userVersion, applicationId
+    )
+
     private fun pragmaInt(db: AndroidSQLiteDatabase, name: String): Int =
         db.rawQuery("PRAGMA $name", null).use { cursor ->
             check(cursor.moveToFirst()) { "PRAGMA $name returned no row" }
@@ -183,17 +196,18 @@ class SqlCipherExportMetadataContractInstrumentedTest {
             cursor.getString(0)
         }
 
-    private fun deleteDatabaseFiles(file: File) {
-        listOf(
-            file,
-            File(file.path + "-wal"),
-            File(file.path + "-shm"),
-            File(file.path + "-journal")
-        ).forEach { candidate ->
-            if (candidate.exists()) {
-                assertTrue("Unable to remove test fixture artifact: ${candidate.name}", candidate.delete())
-            }
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+            "%02x".format(it.toInt() and 0xff)
         }
+
+    private fun deleteDatabaseFiles(file: File) {
+        listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
+            .forEach { candidate ->
+                if (candidate.exists()) {
+                    assertTrue("Unable to remove test fixture artifact: " + candidate.name, candidate.delete())
+                }
+            }
     }
 
     private data class MetadataInventory(
