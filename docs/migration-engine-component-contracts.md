@@ -1,6 +1,6 @@
 # Standalone Migration Engine — Component Contracts (Draft)
 
-**Status:** Partially implemented — MigrationJournalStore, MigrationLock, and SourceQuiescenceGate standalone slices committed 2026-11-04; SourceQuiescenceGate run #9 passed (50 JVM tests), with the additional interruption-during-wait regression test committed and awaiting CI
+**Status:** Partially implemented — MigrationJournalStore, MigrationLock, SourceQuiescenceGate, and the read-only MigrationFileOps inventory/fingerprint slice are committed 2026-11-04. CI run #11 passed 53 JVM tests before the MigrationFileOps slice; the new file-inspection tests are awaiting CI.
 **Date:** 2026-11-03
 **Target package:** `org.atlas.prototype.infrastructure.persistence.migration`
 **Parent design:** [Migration Engine Architecture & Recovery Protocol](migration-engine-architecture-recovery-protocol.md)
@@ -10,7 +10,7 @@
 
 This document converts the architecture candidate into component-level contracts so implementation can be reviewed in small, testable units.
 
-Implementation status (2026-11-04): standalone code now exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. The current quiescence gate is a fair shared/exclusive admission primitive; run #9 validated the previous test set (50 tests), and the newly added interruption-during-wait test is awaiting its own workflow validation. Other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
+Implementation status (2026-11-04): standalone code exists for `MigrationJournalStore`, `MigrationLock`, and `SourceQuiescenceGate`, with focused JVM tests and a manually triggered CI workflow. Run #11 passed 53 JVM tests, including the interruption-during-wait regression. A read-only `MigrationFileOps` slice now records explicit artifact presence and regular-file fingerprints; its dedicated tests have not yet been CI-validated. All other components remain contracts/proposals unless explicitly marked otherwise. This does not authorize application wiring, active database access, bootstrap changes, schema changes, migration execution, or deletion of any database artifact.
 
 The engine remains a standalone infrastructure component. It must not be referenced by `AtlasPrototypeApplication`, the active Room builder, repositories, or startup recovery in this stage.
 
@@ -144,32 +144,29 @@ Durability requirements:
 
 **Responsibility:** provide the narrow filesystem primitives used by other components. It must not decide migration policy.
 
-Illustrative contract:
+The implemented first slice is deliberately read-only:
 
 ```kotlin
 interface MigrationFileOps {
     fun inventory(layout: MigrationFileLayout): ArtifactInventory
-    fun copyAndSync(source: File, destination: File): FileFingerprint
     fun fingerprint(file: File): FileFingerprint
-    fun syncFile(file: File)
-    fun syncDirectory(directory: File)
-    fun atomicReplaceSameDirectory(source: File, target: File)
-    fun moveToQuarantine(source: File, quarantine: File)
-    fun deleteOwned(file: File)
 }
 ```
 
-Requirements:
-- Only operate inside the explicitly supplied app-private migration layout; reject path traversal, unexpected canonical paths, and symlink surprises.
-- Fingerprints include regular-file type, byte length, and SHA-256. A missing file is represented explicitly, not as an empty-file hash.
-- Copy operations verify source and destination lengths/hashes and flush file contents before returning.
-- Same-directory atomic replacement is a capability that must fail explicitly if the platform cannot guarantee the required behavior. No copy-overwrite fallback.
-- Directory sync is explicit after critical create, rename, quarantine, and delete operations.
-- Unknown files are reported in inventory and preserved. They are never deleted as cleanup.
-- Quarantine operations preserve enough identity to map each original sidecar to exactly one live or quarantined location.
+`MigrationFileLayout` supplies an explicit root and a path for every known artifact kind except `UNKNOWN`. The current implementation accepts direct-child artifact paths only; it does not guess filenames or create directories/files.
 
-**Tests:** disk-full, permission denied, short copy, hash mismatch, symlink/path escape, atomic replace unsupported, directory fsync failure, and crash after each individual operation.
+Current behavior:
+- Reject a missing/non-directory/symlink root, incomplete artifact maps, duplicate artifact names, and paths that escape the supplied root.
+- Inspect the source main file, WAL, rollback journal, and every other explicitly mapped artifact without following symlinks.
+- Record each known artifact as `PRESENT`, `ABSENT`, or `UNKNOWN`. Unreadable, changing, symlinked, or non-regular artifacts are `UNKNOWN`, never silently treated as absent.
+- Any unexpected root entry sets `unknownArtifacts` and the `UNKNOWN` artifact marker; the entry is preserved.
+- For regular files, record file type, byte length, and SHA-256. Source classification uses the SQLite header only: a matching header is `SUPPORTED_PLAINTEXT`; a non-matching header is `ENCRYPTED_OR_UNRECOGNIZED`. This is not a full SQLite integrity check.
+- `keyMetadata` remains `UNKNOWN` in this low-level component. Key metadata must be supplied by its separate owner; this inspector does not read or create keys and does not make recovery-policy decisions.
+- The configured root is an explicit inspection boundary. These checks are read-only observations, not a substitute for the source-quiescence lease or an atomic snapshot; callers must re-inventory under the required ownership gate before later work.
 
+The following operations remain part of the broader target contract but are **not implemented in this first slice**: `copyAndSync`, `syncFile`, `syncDirectory`, `atomicReplaceSameDirectory`, `moveToQuarantine`, and `deleteOwned`. When added, they must remain confined to the explicit layout. Copy operations must verify source and destination lengths/hashes and flush file contents before returning. Same-directory atomic replacement must fail explicitly if unsupported; no copy-overwrite fallback. Directory sync is explicit after every critical rename/unlink. Unknown files are preserved. Quarantine operations preserve enough identity to map each original sidecar to exactly one live or quarantined location.
+
+**Current tests:** source/main/WAL/journal presence, explicit absence, SHA-256/length/type, unknown root entries, symlink rejection, path traversal, incomplete layouts, and non-SQLite source classification. **Future fault-injection tests:** disk-full, permission denied, short copy, hash mismatch, atomic replace unsupported, directory fsync failure, and crash after each individual mutation.
 ### 4.4 SourceSnapshotter
 
 **Responsibility:** create an immutable, verified recovery snapshot and a separate disposable working copy from a quiescent plaintext source.
