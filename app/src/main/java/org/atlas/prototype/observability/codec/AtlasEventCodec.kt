@@ -96,7 +96,8 @@ object AtlasEventCodec {
         return fields.entries.joinToString("\n") { "${it.key}=${it.value}" }
     }
 
-    fun decode(encoded: String): DecodeResult {\n        return try {
+    fun decode(encoded: String): DecodeResult {
+        return try {
         if (encoded.isEmpty() || encoded.length > 32_768) return DecodeResult.Invalid
         val fields = LinkedHashMap<String, String>()
         encoded.split('\n').forEach { line ->
@@ -124,6 +125,10 @@ object AtlasEventCodec {
             PayloadKind.PERFORMANCE -> setOf("metricCode", "durationMs", "countBucket")
         }
         if (fields.keys != common + payloadKeys) return DecodeResult.Invalid
+        if (fields["phase"]!!.isNotEmpty() && enumValue<EventPhase>(fields["phase"]) == null) return DecodeResult.Invalid
+        if (fields["outcome"]!!.isNotEmpty() && enumValue<EventOutcome>(fields["outcome"]) == null) return DecodeResult.Invalid
+        if (fields["diagnosticCode"]!!.isNotEmpty() && enumValue<DiagnosticCode>(fields["diagnosticCode"]) == null) return DecodeResult.Invalid
+        if (fields["rejectionCode"]?.isNotEmpty() == true && enumValue<DiagnosticCode>(fields["rejectionCode"]) == null) return DecodeResult.Invalid
 
         val payload: EventPayload = when (payloadKind) {
             PayloadKind.LIFECYCLE -> LifecycleAttributes(
