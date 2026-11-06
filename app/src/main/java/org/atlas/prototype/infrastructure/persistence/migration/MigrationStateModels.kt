@@ -25,7 +25,9 @@ data class ArtifactInventory(
     val restoredSourceValid: Boolean? = null,
     val sidecarPlacementUnambiguous: Boolean? = null,
     val ownedPlaintextAbsent: Boolean? = null,
-    val fileFingerprints: Map<ArtifactKind, FileFingerprint> = emptyMap()
+    val fileFingerprints: Map<ArtifactKind, FileFingerprint> = emptyMap(),
+    val snapshotManifestRunId: String? = null,
+    val snapshotManifestFingerprint: String? = null)
 ) {
     fun has(kind: ArtifactKind) = artifacts[kind] == Presence.PRESENT
     fun absent(kind: ArtifactKind) = artifacts[kind] == Presence.ABSENT
@@ -36,6 +38,7 @@ data class MigrationJournal(
     val runId: String,
     val state: MigrationState,
     val sourceFingerprint: String?,
+    val recoveryManifestFingerprint: String?,
     val encryptedTempFingerprint: String?
 )
 
@@ -90,6 +93,22 @@ class MigrationRecoveryPolicy {
         MigrationState.ROOM_VALIDATED,
         MigrationState.BACKUP_VERIFIED
     )
+
+    private val statesRequiringRecoverySnapshot = setOf(
+        MigrationState.SNAPSHOT_VERIFIED,
+        MigrationState.WORKING_COPY_READY,
+        MigrationState.EXPORT_IN_PROGRESS,
+        MigrationState.OUTPUT_READY,
+        MigrationState.OUTPUT_VALIDATED,
+        MigrationState.ROOM_VALIDATED,
+        MigrationState.BACKUP_VERIFIED,
+        MigrationState.PROMOTION_INTENT,
+        MigrationState.PROMOTED,
+        MigrationState.RESTORE_INTENT,
+        MigrationState.FINAL_VERIFIED
+    )
+
+    private val fingerprintPattern = Regex("^[0-9a-f]{64}$")
 
     private val statesRequiringTempFingerprint = setOf(
         MigrationState.OUTPUT_READY,
@@ -148,6 +167,16 @@ class MigrationRecoveryPolicy {
     private fun recorded(j: MigrationJournal, i: ArtifactInventory): RecoveryDecision {
         if (j.formatVersion != FORMAT_VERSION || j.runId.isBlank() || j.sourceFingerprint.isNullOrBlank()) {
             return block(RecoveryDiagnostic.VERSION_UNSUPPORTED)
+        }
+        if (j.state in statesRequiringRecoverySnapshot) {
+            val expectedFingerprint = j.recoveryManifestFingerprint
+            if (expectedFingerprint == null || !fingerprintPattern.matches(expectedFingerprint) ||
+                j.runId != i.snapshotManifestRunId ||
+                expectedFingerprint != i.snapshotManifestFingerprint ||
+                i.snapshotValid != true
+            ) {
+                return block(RecoveryDiagnostic.EVIDENCE_MISSING_OR_MISMATCHED)
+            }
         }
         if (j.state in statesRequiringTempFingerprint && j.encryptedTempFingerprint.isNullOrBlank()) {
             return block(RecoveryDiagnostic.EVIDENCE_MISSING_OR_MISMATCHED)
