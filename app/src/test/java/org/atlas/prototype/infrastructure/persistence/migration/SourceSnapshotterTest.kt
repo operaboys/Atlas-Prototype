@@ -104,6 +104,33 @@ class SourceSnapshotterTest {
         } finally { f.root.deleteRecursively() }
     }
 
+    @Test fun rejectsManifestRunIdThatDiffersFromJournalEvenWhenDirectoryIsOwned() {
+        val f = Fixture()
+        try {
+            f.main.writeText("main")
+            val snapshotter = f.snapshotter()
+            val captured = snapshotter.capture(f.sourceSet(), "run-identity", lease())
+            val copied = File(f.snapshots, "snapshot-journal-identity")
+            assertTrue(captured.directory.copyRecursively(copied, overwrite = false))
+
+            val manifestFile = File(copied, DurableSnapshotManifestStore.FILE_NAME)
+            val oldEncoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("run-identity".toByteArray())
+            val newEncoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("journal-identity".toByteArray())
+            manifestFile.writeText(manifestFile.readText().replace("runId=$oldEncoded", "runId=$newEncoded"))
+
+            val error = failure {
+                snapshotter.loadVerifiedSnapshot(
+                    copied,
+                    "journal-identity",
+                    captured.manifest.fingerprint
+                )
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, error.code)
+        } finally { f.root.deleteRecursively() }
+    }
+
     @Test fun interruptedManifestDurabilityNeverReturnsOrReloadsVerifiedSnapshot() {
         val f = Fixture()
         try {
