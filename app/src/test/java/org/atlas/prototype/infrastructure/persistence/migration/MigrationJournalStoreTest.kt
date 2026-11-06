@@ -137,6 +137,56 @@ class MigrationJournalStoreTest {
     }
 
     @Test
+    fun recoveryManifestFingerprintIsRequiredOnlyWhileRecoverySnapshotIsNeeded() {
+        val required = listOf(
+            MigrationState.SNAPSHOT_VERIFIED,
+            MigrationState.WORKING_COPY_READY,
+            MigrationState.EXPORT_IN_PROGRESS,
+            MigrationState.OUTPUT_READY,
+            MigrationState.OUTPUT_VALIDATED,
+            MigrationState.ROOM_VALIDATED,
+            MigrationState.BACKUP_VERIFIED,
+            MigrationState.PROMOTION_INTENT,
+            MigrationState.PROMOTED,
+            MigrationState.RESTORE_INTENT,
+            MigrationState.FINAL_VERIFIED
+        )
+        required.forEach { state ->
+            try {
+                MigrationJournalCodec.encode(
+                    record(state).copy(recoveryManifestFingerprint = null)
+                )
+                fail("$state must require a recovery manifest fingerprint")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val optional = listOf(
+            MigrationState.PREPARING,
+            MigrationState.RESTORED_FROM_BACKUP,
+            MigrationState.COMMITTED,
+            MigrationState.CLEANUP_PENDING,
+            MigrationState.CLEANED
+        )
+        optional.forEach { state ->
+            MigrationJournalCodec.encode(
+                record(state).copy(recoveryManifestFingerprint = null)
+            )
+        }
+        try {
+            MigrationJournalCodec.encode(
+                record(MigrationState.SNAPSHOT_VERIFIED).copy(
+                    recoveryManifestFingerprint = "not-a-fingerprint"
+                )
+            )
+            fail("Malformed recovery manifest fingerprint must be rejected")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    @Test
     fun writeUsesExactDurabilityOrder() {
         val ops = FaultOps()
         val (directory, store) = fixture(ops)
