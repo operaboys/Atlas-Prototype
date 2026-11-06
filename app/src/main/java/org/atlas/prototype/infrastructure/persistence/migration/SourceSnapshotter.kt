@@ -284,13 +284,25 @@ class FileSystemSourceSnapshotter(
         return VerifiedSnapshot(destination.canonicalFile, manifest)
     }
 
-    /** Reloads a snapshot after process restart and binds it to the journal's durable fingerprint. */
-    fun loadVerifiedSnapshot(directory: File, expectedManifestFingerprint: String): VerifiedSnapshot {
+    /** Reloads a snapshot and binds its directory and manifest to the durable journal identity. */
+    fun loadVerifiedSnapshot(
+        directory: File,
+        expectedRunId: String,
+        expectedManifestFingerprint: String
+    ): VerifiedSnapshot {
         validateParent(snapshotParentDirectory)
-        val manifest = manifestStore.load(directory, expectedManifestFingerprint)
-        if (directory.name != "snapshot-${manifest.runId}" ||
+        if (!RUN_ID_PATTERN.matches(expectedRunId) ||
+            fileOps.isSymbolicLink(directory) ||
+            !directory.isDirectory ||
+            directory.name != "snapshot-$expectedRunId" ||
             directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile
         ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+
+        // Reject paths outside the owned snapshot root before opening or hashing manifest data.
+        val manifest = manifestStore.load(directory, expectedManifestFingerprint)
+        if (manifest.runId != expectedRunId) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
         val snapshot = VerifiedSnapshot(directory.canonicalFile, manifest)
