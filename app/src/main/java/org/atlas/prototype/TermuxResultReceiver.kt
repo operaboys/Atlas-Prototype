@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Bundle
 import org.atlas.prototype.domain.files.ExecutionJournalPhase
 import org.atlas.prototype.domain.files.ExecutionJournalOutcome
+import org.atlas.prototype.observability.SafeExecutionEventEmitter
+import org.atlas.prototype.observability.model.*
 
 class TermuxResultReceiver : BroadcastReceiver() {
 
@@ -59,6 +61,12 @@ class TermuxResultReceiver : BroadcastReceiver() {
                         ExecutionJournalPhase.valueOf(phase.name),
                         ExecutionJournalOutcome.CALLBACK_RECEIVED
                     )
+                    val eventEmitter = SafeExecutionEventEmitter(app.executionEventObserver)
+                    eventEmitter.emit(
+                        id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.RESULT_RECEIVER,
+                        EventPhase.CALLBACK_RECEIVED, executionPhase = ExecutionPhase.WAITING_CALLBACK,
+                        dispatchState = DispatchState.ACKNOWLEDGED
+                    )
 
                     // Prefer callback data, but require stdout for phases whose evidence is the command output.
                     val callbackResult = parseG2CallbackResult(intent)
@@ -81,13 +89,19 @@ class TermuxResultReceiver : BroadcastReceiver() {
                         )
                         org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
                             app.executionRepository, id,
-                            "Termux callback arrived without a complete, parseable result record."
+                            "Termux callback arrived without a complete, parseable result record.",
+                            app.executionEventObserver
                         )
                     } else {
                         app.executionRepository.recordPhaseEvent(
                             id,
                             ExecutionJournalPhase.valueOf(phase.name),
                             ExecutionJournalOutcome.RESULT_ACCEPTED
+                        )
+                        eventEmitter.emit(
+                            id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.RESULT_RECEIVER,
+                            EventPhase.EXECUTING, executionPhase = ExecutionPhase.RUNNING,
+                            dispatchState = DispatchState.ACKNOWLEDGED, exitCode = parsed.exitCode
                         )
                         org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
                             context, id, phase, parsed
@@ -97,7 +111,8 @@ class TermuxResultReceiver : BroadcastReceiver() {
                     runCatching {
                         org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
                             app.executionRepository, id,
-                            "Termux result processing failed: ${error.javaClass.simpleName}"
+                            "Termux result processing failed: ${error.javaClass.simpleName}",
+                            app.executionEventObserver
                         )
                     }
                     AtlasLogger.log(

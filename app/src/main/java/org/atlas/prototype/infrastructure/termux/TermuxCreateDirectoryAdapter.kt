@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import org.atlas.prototype.TermuxResultFiles
 import org.atlas.prototype.TermuxResultReceiver
+import org.atlas.prototype.observability.SafeExecutionEventEmitter
+import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.domain.files.*
 import java.util.UUID
 
@@ -111,6 +113,11 @@ class TermuxCreateDirectoryAdapter(
             val journalApp = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
                 ?: throw IllegalStateException("Atlas application runtime is unavailable.")
             journalApp.executionRepository.recordPhaseEvent(executionId, ExecutionJournalPhase.valueOf(phase.name), ExecutionJournalOutcome.DISPATCH_ATTEMPTED)
+            SafeExecutionEventEmitter(journalApp.executionEventObserver).emit(
+                executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.TERMUX_ADAPTER,
+                EventPhase.DISPATCHING, executionPhase = ExecutionPhase.DISPATCHING,
+                dispatchState = DispatchState.NOT_STARTED
+            )
             val resultDirectoryId = UUID.randomUUID().toString()
             val resultDirectory = TermuxResultFiles.createExecutionDirectory(context, resultDirectoryId)
             val callbackIntent = Intent(context, TermuxResultReceiver::class.java)
@@ -150,6 +157,11 @@ class TermuxCreateDirectoryAdapter(
             if (started == null) throw IllegalStateException("Android did not start the Termux RUN_COMMAND service.")
             val app = context.applicationContext as? org.atlas.prototype.AtlasPrototypeApplication
                 ?: throw IllegalStateException("Atlas application runtime is unavailable.")
+            SafeExecutionEventEmitter(app.executionEventObserver).emit(
+                executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.TERMUX_ADAPTER,
+                EventPhase.ACCEPTED, executionPhase = ExecutionPhase.WAITING_CALLBACK,
+                dispatchState = DispatchState.DISPATCHED
+            )
             app.armTermuxStageTimeout(executionId)
         }
 
@@ -167,7 +179,7 @@ class TermuxCreateDirectoryAdapter(
             val current = repository.get(executionId) ?: return
             if (current.status == DirectoryExecutionStatus.SUCCEEDED || current.status == DirectoryExecutionStatus.FAILED) return
             if (current.request == null) {
-                markUnknown(repository, executionId, "The durable execution request snapshot is missing.")
+                markUnknown(repository, executionId, "The durable execution request snapshot is missing.", app.executionEventObserver)
                 return
             }
 
@@ -180,22 +192,22 @@ class TermuxCreateDirectoryAdapter(
                 try {
                     dispatchPhase(context, executionId, next)
                 } catch (error: Exception) {
-                    markUnknown(repository, executionId, "Could not continue ${next.name}: ${error.javaClass.simpleName}")
+                    markUnknown(repository, executionId, "Could not continue ${next.name}: ${error.javaClass.simpleName}", app.executionEventObserver)
                 }
             }
 
             when (phase) {
                 TermuxCreateDirectoryPhase.PARENT_CANONICAL -> {
                     if (result.exitCode == 0 && result.stdout.trim() == FIXTURE_PARENT_PATH) dispatchNext(TermuxCreateDirectoryPhase.PARENT_DIRECTORY)
-                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent could not be canonicalized safely.")
+                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent could not be canonicalized safely.", app.executionEventObserver)
                 }
                 TermuxCreateDirectoryPhase.PARENT_DIRECTORY -> {
                     if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.PARENT_WRITABLE)
-                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent is not a directory.")
+                    else fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The selected fixture parent is not a directory.", app.executionEventObserver)
                 }
                 TermuxCreateDirectoryPhase.PARENT_WRITABLE -> {
                     if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.CREATE)
-                    else fail(repository, executionId, ActionErrorCategory.PERMISSION_DENIED, "The selected fixture parent is not writable by Termux.")
+                    else fail(repository, executionId, ActionErrorCategory.PERMISSION_DENIED, "The selected fixture parent is not writable by Termux.", app.executionEventObserver)
                 }
                 TermuxCreateDirectoryPhase.CREATE -> {
                     if (result.exitCode == 0) dispatchNext(TermuxCreateDirectoryPhase.VERIFY)
@@ -209,33 +221,57 @@ class TermuxCreateDirectoryAdapter(
                             LocationKind.TERMUX_PATH
                         )
                         val next = DirectoryExecutionReducer.apply(latest, DirectoryExecutionEvent.CompletionVerified(executionId, location))
-                        if (next != latest) repository.update(next)
+                        if (next != latest && repository.update(next)) {
+                            SafeExecutionEventEmitter(app.executionEventObserver).emit(
+                                executionId.value, EventType.EXECUTION_COMPLETED, ComponentCode.TERMUX_ADAPTER,
+                                EventPhase.COMPLETED, EventOutcome.SUCCESS, ExecutionPhase.TERMINAL,
+                                DispatchState.ACKNOWLEDGED
+                            )
+                        }
                     } else {
-                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The exact target did not verify as a directory after creation.")
+                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "The exact target did not verify as a directory after creation.", app.executionEventObserver)
                     }
                 }
                 TermuxCreateDirectoryPhase.CLASSIFY_CREATE_FAILURE -> {
                     val type = result.stdout.trim()
                     if (result.exitCode == 0 && type.isNotBlank()) {
-                        fail(repository, executionId, ActionErrorCategory.CONFLICT, "A filesystem object already exists at the requested target.")
+                        fail(repository, executionId, ActionErrorCategory.CONFLICT, "A filesystem object already exists at the requested target.", app.executionEventObserver)
                     } else {
-                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "Termux could not create the requested directory.")
+                        fail(repository, executionId, ActionErrorCategory.FILESYSTEM_FAILURE, "Termux could not create the requested directory.", app.executionEventObserver)
                     }
                 }
             }
         }
 
-        internal fun markUnknown(repository: DirectoryExecutionRepository, id: ExecutionId, reason: String) {
+        internal fun markUnknown(
+            repository: DirectoryExecutionRepository,
+            id: ExecutionId,
+            reason: String,
+            eventObserver: org.atlas.prototype.observability.ExecutionEventObserver = org.atlas.prototype.observability.NoOpExecutionEventObserver,
+            dispatchState: DispatchState = DispatchState.ACKNOWLEDGED
+        ) {
             val current = repository.get(id) ?: return
             val next = DirectoryExecutionReducer.apply(current, DirectoryExecutionEvent.OutcomeUncertain(id, reason))
-            if (next != current) repository.update(next)
+            if (next != current && repository.update(next)) {
+                SafeExecutionEventEmitter(eventObserver).emit(
+                    id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.TERMUX_ADAPTER,
+                    EventPhase.UNKNOWN, EventOutcome.UNKNOWN, ExecutionPhase.TERMINAL,
+                    dispatchState, EventSeverity.WARNING
+                )
+            }
         }
 
         private fun isSingleDirectoryName(name: String): Boolean =
             name.isNotBlank() && name != "." && name != ".." &&
                 name.none { it == '/' || it == '\\' || it.isISOControl() }
 
-        private fun fail(repository: DirectoryExecutionRepository, id: ExecutionId, category: ActionErrorCategory, message: String) {
+        private fun fail(
+            repository: DirectoryExecutionRepository,
+            id: ExecutionId,
+            category: ActionErrorCategory,
+            message: String,
+            eventObserver: org.atlas.prototype.observability.ExecutionEventObserver = org.atlas.prototype.observability.NoOpExecutionEventObserver
+        ) {
             val current = repository.get(id) ?: return
             val next = DirectoryExecutionReducer.apply(
                 current,
@@ -244,7 +280,13 @@ class TermuxCreateDirectoryAdapter(
                     ActionError(category, ActionErrorSource.RUNTIME, message)
                 )
             )
-            if (next != current) repository.update(next)
+            if (next != current && repository.update(next)) {
+                SafeExecutionEventEmitter(eventObserver).emit(
+                    id.value, EventType.EXECUTION_FAILED, ComponentCode.TERMUX_ADAPTER,
+                    EventPhase.FAILED, EventOutcome.FAILURE, ExecutionPhase.TERMINAL,
+                    DispatchState.ACKNOWLEDGED, EventSeverity.ERROR
+                )
+            }
         }
 
         @Suppress("DEPRECATION")

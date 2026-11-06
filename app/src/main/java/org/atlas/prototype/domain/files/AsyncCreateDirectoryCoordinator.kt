@@ -1,5 +1,10 @@
 package org.atlas.prototype.domain.files
 
+import org.atlas.prototype.observability.ExecutionEventObserver
+import org.atlas.prototype.observability.NoOpExecutionEventObserver
+import org.atlas.prototype.observability.SafeExecutionEventEmitter
+import org.atlas.prototype.observability.model.*
+
 /**
  * Coordinates asynchronous CreateDirectory submissions.
  *
@@ -10,8 +15,10 @@ class AsyncCreateDirectoryCoordinator(
     private val validator: CreateDirectoryValidator,
     private val port: AsyncDirectoryCreationPort,
     private val repository: DirectoryExecutionRepository,
-    private val idGenerator: ExecutionIdGenerator = UuidExecutionIdGenerator
+    private val idGenerator: ExecutionIdGenerator = UuidExecutionIdGenerator,
+    eventObserver: ExecutionEventObserver = NoOpExecutionEventObserver
 ) {
+    private val eventEmitter = SafeExecutionEventEmitter(eventObserver)
     data class Submission(
         val executionId: ExecutionId,
         val execution: DirectoryExecution?
@@ -50,6 +57,12 @@ class AsyncCreateDirectoryCoordinator(
             earlyEvents[id] = mutableListOf()
         }
 
+        eventEmitter.emit(
+            id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+            EventPhase.DISPATCHING, executionPhase = ExecutionPhase.DISPATCHING,
+            dispatchState = DispatchState.NOT_STARTED
+        )
+
         // Do not hold the coordinator lock across adapter code. The adapter may call the
         // event sink synchronously or from another thread before returning its receipt.
         val receipt = try {
@@ -67,15 +80,30 @@ class AsyncCreateDirectoryCoordinator(
             when (receipt) {
                 DirectoryDispatchReceipt.Accepted -> {
                     applyEventLocked(DirectoryExecutionEvent.DispatchAccepted(id))
+                    eventEmitter.emit(
+                        id.value, EventType.EXECUTION_DISPATCHED, ComponentCode.ACTION_ENGINE,
+                        EventPhase.ACCEPTED, executionPhase = ExecutionPhase.WAITING_CALLBACK,
+                        dispatchState = DispatchState.ACKNOWLEDGED
+                    )
                     buffered.forEach(::applyEventLocked)
                 }
                 is DirectoryDispatchReceipt.Rejected -> {
                     if (buffered.isEmpty()) {
                         applyEventLocked(DirectoryExecutionEvent.DispatchRejected(id, receipt.reason, receipt.error))
+                        eventEmitter.emit(
+                            id.value, EventType.EXECUTION_FAILED, ComponentCode.ACTION_ENGINE,
+                            EventPhase.FAILED, EventOutcome.FAILURE,
+                            ExecutionPhase.TERMINAL, DispatchState.REJECTED, EventSeverity.WARNING
+                        )
                     } else {
                         applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(
                             id, "Dispatch receipt contradicted an early callback."
                         ))
+                        eventEmitter.emit(
+                            id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+                            EventPhase.UNKNOWN, EventOutcome.UNKNOWN,
+                            ExecutionPhase.TERMINAL, DispatchState.REJECTED, EventSeverity.WARNING
+                        )
                         // Contradictory evidence is not silently promoted to success.
                     }
                 }
@@ -83,6 +111,11 @@ class AsyncCreateDirectoryCoordinator(
                     applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(
                         id, "Dispatch threw or returned no reliable receipt."
                     ))
+                    eventEmitter.emit(
+                        id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+                        EventPhase.UNKNOWN, EventOutcome.UNKNOWN,
+                        ExecutionPhase.TERMINAL, DispatchState.NOT_STARTED, EventSeverity.WARNING
+                    )
                     // A correlated authoritative completion may still reconcile UNKNOWN.
                     buffered.forEach(::applyEventLocked)
                 }
@@ -92,6 +125,15 @@ class AsyncCreateDirectoryCoordinator(
     }
 
     fun accept(event: DirectoryExecutionEvent): DirectoryExecution? = synchronized(lock) {
+        if (event !is DirectoryExecutionEvent.DispatchAccepted &&
+            event !is DirectoryExecutionEvent.DispatchRejected
+        ) {
+            eventEmitter.emit(
+                event.executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+                EventPhase.CALLBACK_RECEIVED, executionPhase = ExecutionPhase.WAITING_CALLBACK,
+                dispatchState = DispatchState.ACKNOWLEDGED
+            )
+        }
         if (event.executionId in dispatching) {
             earlyEvents.getValue(event.executionId).add(event)
             repository.get(event.executionId)
@@ -102,6 +144,11 @@ class AsyncCreateDirectoryCoordinator(
     }
 
     private fun receiveDuringOrAfterDispatch(event: DirectoryExecutionEvent) {
+        eventEmitter.emit(
+            event.executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+            EventPhase.CALLBACK_RECEIVED, executionPhase = ExecutionPhase.WAITING_CALLBACK,
+            dispatchState = DispatchState.ACKNOWLEDGED
+        )
         synchronized(lock) {
             if (event.executionId in dispatching) {
                 earlyEvents.getValue(event.executionId).add(event)
@@ -114,10 +161,30 @@ class AsyncCreateDirectoryCoordinator(
     private fun applyEventLocked(event: DirectoryExecutionEvent) {
         val current = repository.get(event.executionId) ?: return
         val next = DirectoryExecutionReducer.apply(current, event)
-        if (next != current && !repository.update(next)) {
-            throw IllegalStateException(
-                "Execution state update was not persisted for ${event.executionId.value}."
-            )
+        if (next != current) {
+            if (!repository.update(next)) {
+                throw IllegalStateException(
+                    "Execution state update was not persisted for ${event.executionId.value}."
+                )
+            }
+            when (event) {
+                is DirectoryExecutionEvent.CompletionVerified -> eventEmitter.emit(
+                    event.executionId.value, EventType.EXECUTION_COMPLETED, ComponentCode.ACTION_ENGINE,
+                    EventPhase.COMPLETED, EventOutcome.SUCCESS, ExecutionPhase.TERMINAL,
+                    DispatchState.ACKNOWLEDGED
+                )
+                is DirectoryExecutionEvent.CompletionFailed -> eventEmitter.emit(
+                    event.executionId.value, EventType.EXECUTION_FAILED, ComponentCode.ACTION_ENGINE,
+                    EventPhase.FAILED, EventOutcome.FAILURE, ExecutionPhase.TERMINAL,
+                    DispatchState.ACKNOWLEDGED, EventSeverity.ERROR
+                )
+                is DirectoryExecutionEvent.OutcomeUncertain -> eventEmitter.emit(
+                    event.executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
+                    EventPhase.UNKNOWN, EventOutcome.UNKNOWN, ExecutionPhase.TERMINAL,
+                    DispatchState.TIMED_OUT, EventSeverity.WARNING
+                )
+                else -> Unit
+            }
         }
     }
 }

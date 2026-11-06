@@ -1,5 +1,8 @@
 package org.atlas.prototype
 
+import org.atlas.prototype.observability.ExecutionEventObserver
+import org.atlas.prototype.observability.NoOpExecutionEventObserver
+
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +18,9 @@ import org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter
 import org.atlas.prototype.presentation.createdirectory.AsyncCreateDirectoryPresenter
 
 class AtlasPrototypeApplication : Application() {
+    /** Runtime remains no-op until a separate sink rollout is approved. */
+    val executionEventObserver: ExecutionEventObserver = NoOpExecutionEventObserver
+
     private val databaseExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val termuxStageTimeouts = ConcurrentHashMap<String, Runnable>()
@@ -31,7 +37,9 @@ class AtlasPrototypeApplication : Application() {
                 org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
                     executionRepository,
                     executionId,
-                    "No correlated Termux result arrived within 30 seconds."
+                    "No correlated Termux result arrived within 30 seconds.",
+                    executionEventObserver,
+                    org.atlas.prototype.observability.model.DispatchState.TIMED_OUT
                 )
             }
         }
@@ -61,7 +69,8 @@ class AtlasPrototypeApplication : Application() {
             AsyncCreateDirectoryCoordinator(
                 CreateDirectoryValidator(),
                 TermuxCreateDirectoryAdapter(applicationContext),
-                executionRepository
+                executionRepository,
+                eventObserver = executionEventObserver
             ),
             executionRepository
         )
