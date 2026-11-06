@@ -7,6 +7,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 class SourceSnapshotterTest {
@@ -60,6 +61,34 @@ class SourceSnapshotterTest {
         } finally { f.root.deleteRecursively() }
     }
 
+    @Test fun persistsAndReloadsManifestAgainstJournalFingerprint() {
+        val f = Fixture()
+        try {
+            f.main.writeText("main")
+            f.wal.writeText("wal")
+            val snapshotter = f.snapshotter()
+            val captured = snapshotter.capture(f.sourceSet(), "run-07", lease())
+
+            val reloaded = snapshotter.loadVerifiedSnapshot(
+                captured.directory,
+                captured.manifest.fingerprint
+            )
+            assertEquals(captured.manifest, reloaded.manifest)
+            assertEquals(captured.directory.canonicalPath, reloaded.directory.canonicalPath)
+
+            val mismatch = failure {
+                snapshotter.loadVerifiedSnapshot(captured.directory, "0".repeat(64))
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, mismatch.code)
+
+            File(captured.directory, f.main.name).writeText("tampered")
+            val tampered = failure {
+                snapshotter.loadVerifiedSnapshot(captured.directory, captured.manifest.fingerprint)
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, tampered.code)
+        } finally { f.root.deleteRecursively() }
+    }
+
     @Test fun detectsSourceMutationDuringCaptureAndRetainsPartialSnapshot() {
         val f = Fixture()
         try {
@@ -88,7 +117,38 @@ class SourceSnapshotterTest {
         val shm = File(source, "atlas.db-shm")
         fun sourceSet() = SourceDatabaseSet(source, main, wal, journal, shm)
         fun snapshotter(ops: TestOps = TestOps()) =
-            FileSystemSourceSnapshotter(snapshots, working, ops)
+            FileSystemSourceSnapshotter(
+                snapshots,
+                working,
+                ops,
+                DurableSnapshotManifestStore(TestManifestOps(), ops)
+            )
+    }
+
+    private class TestManifestOps : SnapshotManifestFileOps {
+        override fun existsNoFollow(file: File) =
+            Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+        override fun isSymbolicLink(file: File) = Files.isSymbolicLink(file.toPath())
+        override fun isRegularFileNoFollow(file: File) =
+            Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+        override fun listFiles(directory: File) =
+            directory.listFiles()?.toList() ?: error("list failed")
+        override fun createTempFile(directory: File, prefix: String) =
+            File.createTempFile(prefix, ".tmp", directory)
+        override fun write(file: File, bytes: ByteArray) {
+            FileOutputStream(file, false).use { output ->
+                output.write(bytes)
+                output.flush()
+            }
+        }
+        override fun syncFile(file: File) {
+            FileOutputStream(file, true).use { it.fd.sync() }
+        }
+        override fun rename(source: File, target: File) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        }
+        override fun syncDirectory(directory: File) = Unit
+        override fun read(file: File) = file.readBytes()
     }
 
     private class TestOps(private val afterCopy: (() -> Unit)? = null) : SnapshotFileOps {
