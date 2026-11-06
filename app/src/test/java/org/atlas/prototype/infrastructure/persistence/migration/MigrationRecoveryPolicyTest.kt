@@ -201,6 +201,34 @@ class MigrationRecoveryPolicyTest {
     }
 
     @Test
+    fun recoverySnapshotEvidenceMustMatchJournalRunIdAndFingerprint() {
+        assertEquals(
+            RecoveryAction.CREATE_OR_REBUILD_WORKING_COPY,
+            policy.decide(journal(MigrationState.SNAPSHOT_VERIFIED), inventory(snapshotValid = true)).action
+        )
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = null),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = "bad"),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, runId = "other-run"),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = "e".repeat(64)),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED),
+            inventory(snapshotValid = false)
+        ).blocked)
+    }
+
+    @Test
     fun verifiedSnapshotRequiresItsManifestBeforeWorkingCopy() {
         val safe = policy.decide(
             journal(MigrationState.SNAPSHOT_VERIFIED),
