@@ -113,13 +113,10 @@ class SourceSnapshotterTest {
             val copied = File(f.snapshots, "snapshot-journal-identity")
             assertTrue(captured.directory.copyRecursively(copied, overwrite = false))
 
-            val manifestFile = File(copied, DurableSnapshotManifestStore.FILE_NAME)
-            val oldEncoded = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("run-identity".toByteArray())
-            val newEncoded = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("journal-identity".toByteArray())
-            manifestFile.writeText(manifestFile.readText().replace("runId=$oldEncoded", "runId=$newEncoded"))
-
+            // Keep the manifest's original runId (run-identity) while the owned
+            // directory and expected journal runId both identify journal-identity.
+            // This makes the manifest/journal mismatch real rather than rewriting
+            // all three identities to the same value.
             val error = failure {
                 snapshotter.loadVerifiedSnapshot(
                     copied,
