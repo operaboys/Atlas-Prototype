@@ -172,8 +172,7 @@ class MigrationRecoveryPolicy {
             val expectedFingerprint = j.recoveryManifestFingerprint
             if (expectedFingerprint == null || !fingerprintPattern.matches(expectedFingerprint) ||
                 j.runId != i.snapshotManifestRunId ||
-                expectedFingerprint != i.snapshotManifestFingerprint ||
-                i.snapshotValid != true
+                expectedFingerprint != i.snapshotManifestFingerprint
             ) {
                 return block(RecoveryDiagnostic.EVIDENCE_MISSING_OR_MISMATCHED)
             }
