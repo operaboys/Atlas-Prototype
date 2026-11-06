@@ -322,9 +322,9 @@ class FileSystemSourceSnapshotter(
         if (fileOps.isSymbolicLink(source.sourceDirectory) ||
             !source.sourceDirectory.isDirectory ||
             source.mainDatabase.canonicalFile.parentFile != directory ||
-            source.walFile.absoluteFile.normalizeFile().parentFile != directory ||
-            source.rollbackJournalFile.absoluteFile.normalizeFile().parentFile != directory ||
-            source.sharedMemoryFile.absoluteFile.normalizeFile().parentFile != directory ||
+            source.walFile.canonicalFile.parentFile != directory ||
+            source.rollbackJournalFile.canonicalFile.parentFile != directory ||
+            source.sharedMemoryFile.canonicalFile.parentFile != directory ||
             source.walFile.name != source.mainDatabase.name + "-wal" ||
             source.rollbackJournalFile.name != source.mainDatabase.name + "-journal" ||
             source.sharedMemoryFile.name != source.mainDatabase.name + "-shm"
@@ -429,8 +429,6 @@ class FileSystemSourceSnapshotter(
             throw SourceSnapshotException(SourceSnapshotFailureCode.INVALID_SOURCE_LAYOUT)
         }
     }
-
-    private fun File.normalizeFile(): File = toPath().toAbsolutePath().normalize().toFile()
 
     private companion object {
         const val MANIFEST_FORMAT_VERSION = 1
