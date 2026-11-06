@@ -413,6 +413,8 @@ class FileSystemSourceSnapshotter(
     private fun validateSnapshot(snapshot: VerifiedSnapshot) {
         val persistedManifest = manifestStore.load(snapshot.directory, snapshot.manifest.fingerprint)
         if (persistedManifest != snapshot.manifest ||
+            snapshot.directory.name != "snapshot-" + snapshot.manifest.runId ||
+            snapshot.directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile ||
             fileOps.isSymbolicLink(snapshot.directory) ||
             !snapshot.directory.isDirectory ||
             snapshot.manifest.formatVersion != MANIFEST_FORMAT_VERSION ||
