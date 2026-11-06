@@ -174,7 +174,10 @@ class SourceSnapshotterTest {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }
         override fun syncDirectory(directory: File) = Unit
-        override fun read(file: File) = file.readBytes()
+        override fun read(file: File): ByteArray {
+            readCalls++
+            return file.readBytes()
+        }
     }
 
     private class TestOps(private val afterCopy: (() -> Unit)? = null) : SnapshotFileOps {
