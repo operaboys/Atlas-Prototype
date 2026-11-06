@@ -71,19 +71,20 @@ class SourceSnapshotterTest {
 
             val reloaded = snapshotter.loadVerifiedSnapshot(
                 captured.directory,
+                "run-07",
                 captured.manifest.fingerprint
             )
             assertEquals(captured.manifest, reloaded.manifest)
             assertEquals(captured.directory.canonicalPath, reloaded.directory.canonicalPath)
 
             val mismatch = failure {
-                snapshotter.loadVerifiedSnapshot(captured.directory, "0".repeat(64))
+                snapshotter.loadVerifiedSnapshot(captured.directory, "run-07", "0".repeat(64))
             }
             assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, mismatch.code)
 
             File(captured.directory, f.main.name).writeText("tampered")
             val tampered = failure {
-                snapshotter.loadVerifiedSnapshot(captured.directory, captured.manifest.fingerprint)
+                snapshotter.loadVerifiedSnapshot(captured.directory, "run-07", captured.manifest.fingerprint)
             }
             assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, tampered.code)
         } finally { f.root.deleteRecursively() }
