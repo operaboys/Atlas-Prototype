@@ -105,7 +105,41 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: gradle --no-daemon connectedDebugAndroidTest
+          script: |
+            set +e
+            gradle --no-daemon connectedDebugAndroidTest
+            test_exit=$?
+
+            diagnostic_dir="$RUNNER_TEMP/atlas-instrumentation-diagnostics"
+            mkdir -p "$diagnostic_dir"
+
+            echo "=== Emulator build properties ==="
+            adb shell getprop ro.build.date.utc > "$diagnostic_dir/emulator-build-date-utc.txt" 2>&1
+            adb shell getprop ro.build.fingerprint > "$diagnostic_dir/emulator-build-fingerprint.txt" 2>&1
+            adb shell getprop ro.build.version.release > "$diagnostic_dir/android-version.txt" 2>&1
+            adb shell getprop ro.build.version.sdk > "$diagnostic_dir/android-api-level.txt" 2>&1
+
+            echo "=== Instrumentation reports ==="
+            if [ -d app/build/outputs/androidTest-results ]; then
+              cp -R app/build/outputs/androidTest-results "$diagnostic_dir/"
+            fi
+            if [ -d app/build/reports/androidTests ]; then
+              cp -R app/build/reports/androidTests "$diagnostic_dir/"
+            fi
+
+            echo "=== Bounded emulator logcat ==="
+            adb logcat -d -t 30000 > "$diagnostic_dir/emulator-logcat.txt" 2>&1
+
+            exit "$test_exit"
+
+      - name: Upload instrumentation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-instrumentation-diagnostics
+          path: ${{ runner.temp }}/atlas-instrumentation-diagnostics/
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Verify committed Room schema matches generated output
         run: |
