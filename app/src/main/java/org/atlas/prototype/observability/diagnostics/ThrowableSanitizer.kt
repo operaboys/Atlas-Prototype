@@ -52,14 +52,13 @@ object ThrowableSanitizer {
             }
 
             val allFrames = throwable.stackTrace
-            val frames = ArrayList<SanitizedStackFrame>()
-            for (frame in allFrames) {
-                val component = componentFor(frame.className) ?: continue
-                if (!methodTokenPattern.matches(frame.methodName)) continue
-                frames.add(SanitizedStackFrame(component, frame.methodName, frame.lineNumber.coerceAtLeast(0)))
-                if (frames.size >= limits.maxFrames) break
+            val eligibleFrames = allFrames.mapNotNull { frame ->
+                val component = componentFor(frame.className) ?: return@mapNotNull null
+                if (!methodTokenPattern.matches(frame.methodName)) return@mapNotNull null
+                SanitizedStackFrame(component, frame.methodName, frame.lineNumber.coerceAtLeast(0))
             }
-            val framesTruncated = allFrames.any { componentFor(it.className) != null } && frames.size >= limits.maxFrames
+            val frames = eligibleFrames.take(limits.maxFrames)
+            val framesTruncated = eligibleFrames.size > limits.maxFrames
             DiagnosticErrorAttributes(
                 exceptionKind = rootKind,
                 causeKinds = causes.toList(),

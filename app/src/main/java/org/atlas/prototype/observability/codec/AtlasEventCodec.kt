@@ -96,7 +96,7 @@ object AtlasEventCodec {
         return fields.entries.joinToString("\n") { "${it.key}=${it.value}" }
     }
 
-    fun decode(encoded: String): DecodeResult = try {
+    fun decode(encoded: String): DecodeResult {\n        return try {
         if (encoded.isEmpty() || encoded.length > 32_768) return DecodeResult.Invalid
         val fields = LinkedHashMap<String, String>()
         encoded.split('\n').forEach { line ->
@@ -209,8 +209,9 @@ object AtlasEventCodec {
         if (AtlasEventValidator.validate(event) !is EventValidationResult.Valid) return DecodeResult.Invalid
         val captured = SafeEventSnapshot.capture(event)
         if (captured is SnapshotResult.Accepted) DecodeResult.Accepted(captured.snapshot) else DecodeResult.Invalid
-    } catch (_: Throwable) {
-        DecodeResult.Invalid
+        } catch (_: Throwable) {
+            DecodeResult.Invalid
+        }
     }
 
     private inline fun <reified T : Enum<T>> enumValue(value: String?): T? =
