@@ -3,7 +3,6 @@ package org.atlas.prototype.infrastructure.persistence.migration
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -183,6 +182,9 @@ class DurableSnapshotManifestStore(
                     it.fileName == FILE_NAME || it.length < 0 ||
                     !FINGERPRINT_PATTERN.matches(it.sha256)
             } ||
+            (manifest.artifacts.size == 2 &&
+                manifest.artifacts[1].fileName != manifest.artifacts[0].fileName + "-wal" &&
+                manifest.artifacts[1].fileName != manifest.artifacts[0].fileName + "-journal") ||
             !FINGERPRINT_PATTERN.matches(manifest.fingerprint) ||
             fingerprint(manifest.artifacts) != manifest.fingerprint
         ) {
