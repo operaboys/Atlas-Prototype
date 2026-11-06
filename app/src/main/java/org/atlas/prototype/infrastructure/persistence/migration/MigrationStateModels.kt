@@ -27,7 +27,7 @@ data class ArtifactInventory(
     val ownedPlaintextAbsent: Boolean? = null,
     val fileFingerprints: Map<ArtifactKind, FileFingerprint> = emptyMap(),
     val snapshotManifestRunId: String? = null,
-    val snapshotManifestFingerprint: String? = null)
+    val snapshotManifestFingerprint: String? = null
 ) {
     fun has(kind: ArtifactKind) = artifacts[kind] == Presence.PRESENT
     fun absent(kind: ArtifactKind) = artifacts[kind] == Presence.ABSENT
