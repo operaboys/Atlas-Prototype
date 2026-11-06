@@ -38,6 +38,41 @@ class TermuxResultReceiverInstrumentedTest {
         failure?.let { throw AssertionError("Database executor task failed.", it) }
     }
 
+    private fun awaitCallbackReceived(id: ExecutionId, timeoutMs: Long = 10_000L) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var diagnostic = "No database state captured."
+
+        while (true) {
+            var received = false
+            onDatabaseExecutor {
+                val executionPresent = app.executionRepository.get(id) != null
+                val rawEvents = app.executionDatabase.directoryExecutionDao().getEvents(id.value)
+                received = rawEvents.any {
+                    it.phase == ExecutionJournalPhase.VERIFY.name &&
+                        it.outcome == ExecutionJournalOutcome.CALLBACK_RECEIVED.name
+                }
+                diagnostic = "executionPresent=$executionPresent; rawJournal=" +
+                    rawEvents.joinToString(prefix = "[", postfix = "]") {
+                        "seq=${it.sequence},type=${it.eventType},source=${it.source}," +
+                            "phase=${it.phase},outcome=${it.outcome}"
+                    }
+            }
+
+            if (received) return
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0L) {
+                throw AssertionError(
+                    "Timed out after ${timeoutMs}ms waiting for VERIFY/CALLBACK_RECEIVED. $diagnostic"
+                )
+            }
+            val sleepMillis = minOf(
+                50L,
+                TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+            )
+            Thread.sleep(sleepMillis)
+        }
+    }
+
     @Test
     fun g2CallbackRecordsJournalAndProcessesResultOffMainThread() {
         val id = ExecutionId("receiver-${UUID.randomUUID()}")
@@ -73,7 +108,12 @@ class TermuxResultReceiverInstrumentedTest {
         // Deliver through Android's broadcast machinery so goAsync() has a real PendingResult.
         context.sendBroadcast(intent)
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        onDatabaseExecutor { /* FIFO barrier after the receiver's queued work. */ }
+
+        // A main-looper idle barrier does not prove that the asynchronous receiver
+        // has enqueued and completed its database work. Poll through the same
+        // serialized executor with a bounded deadline instead.
+        awaitCallbackReceived(id)
+        onDatabaseExecutor { /* FIFO barrier after callback processing. */ }
 
         val journal = app.executionRepository.getJournal(id)
         assertNotNull(app.executionRepository.get(id))
