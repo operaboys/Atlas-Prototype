@@ -30,7 +30,20 @@ class ThrowableSanitizerTest {
             limits = SanitizerLimits(maxCauseDepth = 0, maxFrames = 1)
         )
         assertTrue(safe.causeKinds.isEmpty())
-        assertTrue(safe.framesTruncated || safe.sanitizedFrames.size <= 1)
+        assertTrue(safe.sanitizedFrames.size <= 1)
+    }
+
+    @Test fun excludesFrameworkAndThirdPartyFrames() {
+        val error = IllegalStateException("private")
+        error.stackTrace = arrayOf(
+            StackTraceElement("com.vendor.private.Secret", "leakToken", "Secret.kt", 99),
+            StackTraceElement("org.atlas.prototype.domain.ActionRunner", "dispatch", "ActionRunner.kt", 12)
+        )
+        val safe = ThrowableSanitizer.sanitize(error, DiagnosticCode.EXECUTION_FAILED, false)
+        assertEquals(1, safe.sanitizedFrames.size)
+        assertEquals("dispatch", safe.sanitizedFrames.single().methodToken)
+        assertFalse(safe.toString().contains("com.vendor"))
+        assertFalse(safe.toString().contains("Secret.kt"))
     }
 
     @Test fun unknownExceptionTypeMapsToFixedCode() {

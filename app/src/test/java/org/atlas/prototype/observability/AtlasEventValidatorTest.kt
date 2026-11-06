@@ -60,6 +60,19 @@ class AtlasEventValidatorTest {
         assertEquals(DiagnosticCode.NONE, DiagnosticCode.NONE)
     }
 
+    @Test fun rejectsContradictoryTerminalSemantics() {
+        val rejected = event(
+            scope = EventScope.ACTION,
+            actionId = UUID.randomUUID(),
+            executionId = null,
+            payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
+        ).copy(eventType = EventType.ACTION_REJECTED)
+        assertEquals(EventValidationError.INVALID_EVENT_SEMANTICS, (AtlasEventValidator.validate(rejected) as EventValidationResult.Invalid).reason)
+
+        val falseSuccess = event().copy(eventType = EventType.EXECUTION_COMPLETED, outcome = EventOutcome.FAILURE)
+        assertEquals(EventValidationError.INVALID_EVENT_SEMANTICS, (AtlasEventValidator.validate(falseSuccess) as EventValidationResult.Invalid).reason)
+    }
+
     @Test fun rejectsInvalidNumericMetadata() {
         val invalid = event(payload = ExecutionAttributes(AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, -1))
         assertEquals(EventValidationError.INVALID_NUMERIC_VALUE, (AtlasEventValidator.validate(invalid) as EventValidationResult.Invalid).reason)

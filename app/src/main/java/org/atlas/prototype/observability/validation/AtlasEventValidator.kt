@@ -6,7 +6,7 @@ import java.util.UUID
 enum class EventValidationError {
     UNSUPPORTED_VERSION, INVALID_TIMESTAMP, SELF_PARENT, APPLICATION_SCOPE_IDS,
     ACTION_SCOPE_IDS, EXECUTION_SCOPE_ID_MISSING, PAYLOAD_TYPE_MISMATCH,
-    INVALID_NUMERIC_VALUE, INVALID_DIAGNOSTIC_METADATA, INVALID_METHOD_TOKEN
+    INVALID_NUMERIC_VALUE, INVALID_DIAGNOSTIC_METADATA, INVALID_METHOD_TOKEN, INVALID_EVENT_SEMANTICS, DIAGNOSTIC_CODE_MISMATCH
 }
 
 sealed interface EventValidationResult {
@@ -35,6 +35,21 @@ object AtlasEventValidator {
         }
 
         if (event.eventType.payloadKind != event.payload.kind) return invalid(EventValidationError.PAYLOAD_TYPE_MISMATCH)
+        when (event.eventType) {
+            EventType.ACTION_REJECTED -> {
+                val action = event.payload as? ActionAttributes ?: return invalid(EventValidationError.INVALID_EVENT_SEMANTICS)
+                if (action.validationResult != ValidationResult.REJECTED || action.rejectionCode == null) {
+                    return invalid(EventValidationError.INVALID_EVENT_SEMANTICS)
+                }
+            }
+            EventType.EXECUTION_COMPLETED -> if (event.outcome != EventOutcome.SUCCESS) {
+                return invalid(EventValidationError.INVALID_EVENT_SEMANTICS)
+            }
+            EventType.EXECUTION_FAILED -> if (event.outcome != EventOutcome.FAILURE) {
+                return invalid(EventValidationError.INVALID_EVENT_SEMANTICS)
+            }
+            else -> Unit
+        }
 
         when (val payload = event.payload) {
             is ExecutionAttributes -> if (payload.attempt < 0 || (payload.timeoutMs != null && payload.timeoutMs < 0L)) {
@@ -45,6 +60,7 @@ object AtlasEventValidator {
                 return invalid(EventValidationError.INVALID_NUMERIC_VALUE)
             }
             is DiagnosticErrorAttributes -> {
+                if (event.diagnosticCode != payload.diagnosticCode) return invalid(EventValidationError.DIAGNOSTIC_CODE_MISMATCH)
                 if (payload.causeKinds.size > 16 || payload.sanitizedFrames.size > 32) {
                     return invalid(EventValidationError.INVALID_DIAGNOSTIC_METADATA)
                 }
