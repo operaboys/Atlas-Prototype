@@ -429,7 +429,7 @@ class FileSystemSourceSnapshotter(
         }
         val current = snapshot.manifest.artifacts.map { artifact ->
             val file = File(snapshot.directory, artifact.fileName)
-            if (file.parentFile.canonicalFile != snapshot.directory.canonicalFile ||
+            if (file.parentFile?.canonicalFile != snapshot.directory.canonicalFile ||
                 fileOps.isSymbolicLink(file)
             ) throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
             val fingerprint = fileOps.fingerprint(file)
