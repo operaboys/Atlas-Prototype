@@ -90,6 +90,20 @@ class SourceSnapshotterTest {
         } finally { f.root.deleteRecursively() }
     }
 
+    @Test fun rejectsSnapshotOutsideOwnedRootBeforeReadingManifest() {
+        val f = Fixture()
+        val manifestOps = TestManifestOps()
+        try {
+            val outside = File(f.root, "snapshot-run-outside").apply { mkdir() }
+            val snapshotter = f.snapshotter(manifestOps = manifestOps)
+            val error = failure {
+                snapshotter.loadVerifiedSnapshot(outside, "run-outside", "0".repeat(64))
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, error.code)
+            assertEquals(0, manifestOps.readCalls)
+        } finally { f.root.deleteRecursively() }
+    }
+
     @Test fun interruptedManifestDurabilityNeverReturnsOrReloadsVerifiedSnapshot() {
         val f = Fixture()
         try {
