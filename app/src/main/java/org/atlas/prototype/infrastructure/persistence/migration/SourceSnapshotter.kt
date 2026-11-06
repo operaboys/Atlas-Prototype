@@ -226,7 +226,9 @@ interface SourceSnapshotter {
 class FileSystemSourceSnapshotter(
     private val snapshotParentDirectory: File,
     private val workingCopyParentDirectory: File,
-    private val fileOps: SnapshotFileOps
+    private val fileOps: SnapshotFileOps,
+    private val manifestStore: DurableSnapshotManifestStore =
+        DurableSnapshotManifestStore(AndroidSnapshotManifestFileOps(), fileOps)
 ) : SourceSnapshotter {
 
     @Suppress("UNUSED_PARAMETER")
@@ -278,7 +280,21 @@ class FileSystemSourceSnapshotter(
         if (reread != manifest.artifacts) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
+        manifestStore.persist(destination, manifest)
         return VerifiedSnapshot(destination.canonicalFile, manifest)
+    }
+
+    /** Reloads a snapshot after process restart and binds it to the journal's durable fingerprint. */
+    fun loadVerifiedSnapshot(directory: File, expectedManifestFingerprint: String): VerifiedSnapshot {
+        val manifest = manifestStore.load(directory, expectedManifestFingerprint)
+        if (directory.name != "snapshot-${manifest.runId}" ||
+            directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+        val snapshot = VerifiedSnapshot(directory.canonicalFile, manifest)
+        validateSnapshot(snapshot)
+        return snapshot
     }
 
     override fun createWorkingCopy(snapshot: VerifiedSnapshot, runId: String): WorkingSnapshot {
@@ -401,7 +417,8 @@ class FileSystemSourceSnapshotter(
             snapshot.manifest.artifacts.isEmpty() ||
             snapshot.manifest.artifacts.map { it.fileName }.distinct().size != snapshot.manifest.artifacts.size ||
             fileOps.listFiles(snapshot.directory).map { it.name }.toSet() !=
-                snapshot.manifest.artifacts.map { it.fileName }.toSet()
+                snapshot.manifest.artifacts.map { it.fileName }.toSet() +
+                DurableSnapshotManifestStore.FILE_NAME
         ) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
