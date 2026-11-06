@@ -5,7 +5,11 @@ import android.system.OsConstants
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.nio.file.StandardOpenOption
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
@@ -71,7 +75,21 @@ class AndroidSnapshotManifestFileOps : SnapshotManifestFileOps {
         }
     }
 
-    override fun read(file: File): ByteArray = FileInputStream(file).use { it.readBytes() }
+    override fun read(file: File): ByteArray {
+        FileChannel.open(
+            file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS
+        ).use { channel ->
+            val size = channel.size()
+            if (size !in 1..DurableSnapshotManifestStore.MAX_MANIFEST_BYTES.toLong()) {
+                throw IllegalStateException("Snapshot manifest size invalid")
+            }
+            val buffer = ByteBuffer.allocate(size.toInt())
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) throw IllegalStateException("Snapshot manifest truncated")
+            }
+            return buffer.array()
+        }
+    }
 }
 
 /**
@@ -111,8 +129,7 @@ class DurableSnapshotManifestStore(
         }
         val manifestFile = File(directory, FILE_NAME)
         if (fileOps.isSymbolicLink(manifestFile) ||
-            !fileOps.isRegularFileNoFollow(manifestFile) ||
-            manifestFile.length() !in 1..MAX_MANIFEST_BYTES.toLong()
+            !fileOps.isRegularFileNoFollow(manifestFile)
         ) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
@@ -198,7 +215,11 @@ class DurableSnapshotManifestStore(
         if (bytes.isEmpty() || bytes.size > MAX_MANIFEST_BYTES) {
             throw IllegalArgumentException("Manifest size invalid")
         }
-        val text = String(bytes, StandardCharsets.UTF_8)
+        val text = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
         if (!text.endsWith('\n')) throw IllegalArgumentException("Manifest terminator missing")
         val lines = text.dropLast(1).split('\n')
         if (lines.size < 5 || lines.first() != HEADER) throw IllegalArgumentException("Manifest header invalid")
