@@ -230,7 +230,7 @@ object AtlasEventCodec {
         enumValue<T>(fields[key])
 
     private inline fun <reified T : Enum<T>> optionalEnum(fields: Map<String, String>, key: String): T? =
-        if (fields[key].isNullOrEmpty()) null else enumValue(fields[key])
+        if (fields[key].isNullOrEmpty()) null else enumValue<T>(fields[key])
 
     private fun requiredBoolean(fields: Map<String, String>, key: String): Boolean? =
         when (fields[key]) { "true" -> true; "false" -> false; else -> null }
@@ -244,7 +244,7 @@ object AtlasEventCodec {
     private fun parseUuid(value: String?): UUID? = value?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     private fun parseOptionalUuid(value: String?): UUID? = if (value.isNullOrEmpty()) null else parseUuid(value)
 
-        private fun parseFrames(value: String): List<SanitizedStackFrame>? {
+    private fun parseFrames(value: String): List<SanitizedStackFrame>? {
         if (value.isEmpty()) return emptyList()
         return value.split(';').map { item ->
             val parts = item.split('~')
