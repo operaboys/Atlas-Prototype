@@ -318,10 +318,22 @@ class FileSystemSourceSnapshotter(
     }
 
     private fun validateSourceLayout(source: SourceDatabaseSet) {
-        val directory = source.sourceDirectory.canonicalFile
         if (fileOps.isSymbolicLink(source.sourceDirectory) ||
-            !source.sourceDirectory.isDirectory ||
-            source.mainDatabase.canonicalFile.parentFile != directory ||
+            !source.sourceDirectory.isDirectory
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.INVALID_SOURCE_LAYOUT)
+        }
+
+        // Reject explicit sidecar symlinks before canonical paths resolve their targets.
+        if (fileOps.isSymbolicLink(source.walFile) ||
+            fileOps.isSymbolicLink(source.rollbackJournalFile) ||
+            fileOps.isSymbolicLink(source.sharedMemoryFile)
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SOURCE_NOT_REGULAR)
+        }
+
+        val directory = source.sourceDirectory.canonicalFile
+        if (source.mainDatabase.canonicalFile.parentFile != directory ||
             source.walFile.canonicalFile.parentFile != directory ||
             source.rollbackJournalFile.canonicalFile.parentFile != directory ||
             source.sharedMemoryFile.canonicalFile.parentFile != directory ||
