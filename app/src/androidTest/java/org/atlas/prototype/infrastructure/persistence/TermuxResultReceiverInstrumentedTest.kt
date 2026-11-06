@@ -42,8 +42,9 @@ class TermuxResultReceiverInstrumentedTest {
     fun g2CallbackRecordsJournalAndProcessesResultOffMainThread() {
         val id = ExecutionId("receiver-${UUID.randomUUID()}")
         onDatabaseExecutor {
-            assertEquals(false, android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            assertEquals("Database executor must not run on the main thread.", false, android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
             assertEquals(
+                "Execution row must be inserted before callback delivery.",
                 true,
                 app.executionRepository.insertIfAbsent(
                     DirectoryExecution(
@@ -76,11 +77,11 @@ class TermuxResultReceiverInstrumentedTest {
 
         val journal = app.executionRepository.getJournal(id)
         assertNotNull(app.executionRepository.get(id))
-        assertEquals(true, journal.any {
+        assertEquals("VERIFY/CALLBACK_RECEIVED journal event must be persisted.", true, journal.any {
             it.phase == ExecutionJournalPhase.VERIFY &&
                 it.outcome == ExecutionJournalOutcome.CALLBACK_RECEIVED
         })
-        assertEquals(true, journal.any {
+        assertEquals("VERIFY/RESULT_ACCEPTED journal event must be persisted.", true, journal.any {
             it.phase == ExecutionJournalPhase.VERIFY &&
                 it.outcome == ExecutionJournalOutcome.RESULT_ACCEPTED
         })
