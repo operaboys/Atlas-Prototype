@@ -150,6 +150,7 @@ class SourceSnapshotterTest {
     }
 
     private class TestManifestOps(private val failSync: Boolean = false) : SnapshotManifestFileOps {
+        var readCalls = 0
         override fun existsNoFollow(file: File) =
             Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
         override fun isSymbolicLink(file: File) = Files.isSymbolicLink(file.toPath())
