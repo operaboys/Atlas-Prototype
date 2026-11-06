@@ -286,6 +286,7 @@ class FileSystemSourceSnapshotter(
 
     /** Reloads a snapshot after process restart and binds it to the journal's durable fingerprint. */
     fun loadVerifiedSnapshot(directory: File, expectedManifestFingerprint: String): VerifiedSnapshot {
+        validateParent(snapshotParentDirectory)
         val manifest = manifestStore.load(directory, expectedManifestFingerprint)
         if (directory.name != "snapshot-${manifest.runId}" ||
             directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile
