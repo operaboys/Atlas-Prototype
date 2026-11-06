@@ -84,7 +84,9 @@ class AndroidSnapshotManifestFileOps : SnapshotManifestFileOps {
             }
             val buffer = ByteBuffer.allocate(size.toInt())
             while (buffer.hasRemaining()) {
-                if (channel.read(buffer) < 0) throw IllegalStateException("Snapshot manifest truncated")
+                if (channel.read(buffer) <= 0) {
+                    throw IllegalStateException("Snapshot manifest truncated")
+                }
             }
             return buffer.array()
         }
@@ -117,6 +119,10 @@ class DurableSnapshotManifestStore(
         }
         fileOps.write(temporary, payload)
         fileOps.syncFile(temporary)
+        // Snapshot directories are exclusively created and owned by this capture run.
+        if (fileOps.existsNoFollow(target)) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.DESTINATION_ALREADY_EXISTS)
+        }
         fileOps.rename(temporary, target)
         fileOps.syncDirectory(directory)
     }
