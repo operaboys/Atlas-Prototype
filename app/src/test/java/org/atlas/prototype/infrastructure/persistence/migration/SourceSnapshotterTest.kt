@@ -146,7 +146,7 @@ class SourceSnapshotterTest {
             assertTrue(partial.isDirectory)
             assertTrue(partial.listFiles().orEmpty().any { it.name.startsWith(".atlas-manifest-") })
             val reloadError = failure {
-                f.snapshotter().loadVerifiedSnapshot(partial, "0".repeat(64))
+                f.snapshotter().loadVerifiedSnapshot(partial, "run-08", "0".repeat(64))
             }
             assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, reloadError.code)
         } finally { f.root.deleteRecursively() }
