@@ -89,6 +89,27 @@ class SourceSnapshotterTest {
         } finally { f.root.deleteRecursively() }
     }
 
+    @Test fun interruptedManifestDurabilityNeverReturnsOrReloadsVerifiedSnapshot() {
+        val f = Fixture()
+        try {
+            f.main.writeText("main")
+            val snapshotter = f.snapshotter(manifestOps = TestManifestOps(failSync = true))
+            try {
+                snapshotter.capture(f.sourceSet(), "run-08", lease())
+                fail("Expected manifest fsync failure")
+            } catch (_: IllegalStateException) {
+                // The incomplete temp artifact is deliberately retained for fail-closed recovery.
+            }
+            val partial = File(f.snapshots, "snapshot-run-08")
+            assertTrue(partial.isDirectory)
+            assertTrue(partial.listFiles().orEmpty().any { it.name.startsWith(".atlas-manifest-") })
+            val reloadError = failure {
+                f.snapshotter().loadVerifiedSnapshot(partial, "0".repeat(64))
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, reloadError.code)
+        } finally { f.root.deleteRecursively() }
+    }
+
     @Test fun detectsSourceMutationDuringCaptureAndRetainsPartialSnapshot() {
         val f = Fixture()
         try {
@@ -116,16 +137,18 @@ class SourceSnapshotterTest {
         val journal = File(source, "atlas.db-journal")
         val shm = File(source, "atlas.db-shm")
         fun sourceSet() = SourceDatabaseSet(source, main, wal, journal, shm)
-        fun snapshotter(ops: TestOps = TestOps()) =
-            FileSystemSourceSnapshotter(
-                snapshots,
-                working,
-                ops,
-                DurableSnapshotManifestStore(TestManifestOps(), ops)
-            )
+        fun snapshotter(
+            ops: TestOps = TestOps(),
+            manifestOps: TestManifestOps = TestManifestOps()
+        ) = FileSystemSourceSnapshotter(
+            snapshots,
+            working,
+            ops,
+            DurableSnapshotManifestStore(manifestOps, ops)
+        )
     }
 
-    private class TestManifestOps : SnapshotManifestFileOps {
+    private class TestManifestOps(private val failSync: Boolean = false) : SnapshotManifestFileOps {
         override fun existsNoFollow(file: File) =
             Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
         override fun isSymbolicLink(file: File) = Files.isSymbolicLink(file.toPath())
@@ -142,6 +165,7 @@ class SourceSnapshotterTest {
             }
         }
         override fun syncFile(file: File) {
+            if (failSync) throw IllegalStateException("injected manifest fsync failure")
             FileOutputStream(file, true).use { it.fd.sync() }
         }
         override fun rename(source: File, target: File) {
