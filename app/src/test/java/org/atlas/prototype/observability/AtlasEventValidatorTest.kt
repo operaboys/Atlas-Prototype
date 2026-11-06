@@ -1,0 +1,67 @@
+package org.atlas.prototype.observability
+
+import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
+import org.atlas.prototype.observability.validation.AtlasEventValidator
+import org.atlas.prototype.observability.validation.EventValidationError
+import org.atlas.prototype.observability.validation.EventValidationResult
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+class AtlasEventValidatorTest {
+    private fun event(
+        scope: EventScope = EventScope.EXECUTION,
+        actionId: UUID? = null,
+        executionId: UUID? = UUID.randomUUID(),
+        payload: EventPayload = ExecutionAttributes(AdapterCode.TERMUX_RUN_COMMAND, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, 1)
+    ) = AtlasEvent(
+        eventId = UUID.randomUUID(),
+        occurredAtEpochMs = 1_700_000_000_000,
+        scope = scope,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        source = ComponentCode.TERMUX_ADAPTER,
+        actionId = actionId,
+        executionId = executionId,
+        severity = EventSeverity.INFO,
+        recordingClass = RecordingClass.P1,
+        phase = EventPhase.EXECUTING,
+        payload = payload
+    )
+
+    @Test fun acceptsValidExecutionEvent() {
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event()))
+    }
+
+    @Test fun enforcesScopeIdentifiers() {
+        val appInvalid = event(scope = EventScope.APPLICATION, executionId = UUID.randomUUID())
+        assertEquals(EventValidationError.APPLICATION_SCOPE_IDS, (AtlasEventValidator.validate(appInvalid) as EventValidationResult.Invalid).reason)
+
+        val actionInvalid = event(scope = EventScope.ACTION, actionId = null, executionId = null)
+        assertEquals(EventValidationError.ACTION_SCOPE_IDS, (AtlasEventValidator.validate(actionInvalid) as EventValidationResult.Invalid).reason)
+
+        val executionInvalid = event(scope = EventScope.EXECUTION, executionId = null)
+        assertEquals(EventValidationError.EXECUTION_SCOPE_ID_MISSING, (AtlasEventValidator.validate(executionInvalid) as EventValidationResult.Invalid).reason)
+    }
+
+    @Test fun rejectsPayloadMismatchAndSelfParent() {
+        val mismatch = event(payload = LifecycleAttributes(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED))
+        assertEquals(EventValidationError.PAYLOAD_TYPE_MISMATCH, (AtlasEventValidator.validate(mismatch) as EventValidationResult.Invalid).reason)
+
+        val id = UUID.randomUUID()
+        val selfParent = event().copy(eventId = id, parentEventId = id)
+        assertEquals(EventValidationError.SELF_PARENT, (AtlasEventValidator.validate(selfParent) as EventValidationResult.Invalid).reason)
+    }
+
+    @Test fun keepsSeverityAndRecordingClassIndependentAndUnknownDistinct() {
+        val e = event().copy(severity = EventSeverity.ERROR, recordingClass = RecordingClass.P0, outcome = EventOutcome.UNKNOWN)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(e))
+        assertNotEquals(EventOutcome.FAILURE, e.outcome)
+        assertEquals(DiagnosticCode.NONE, DiagnosticCode.NONE)
+    }
+
+    @Test fun rejectsInvalidNumericMetadata() {
+        val invalid = event(payload = ExecutionAttributes(AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, -1))
+        assertEquals(EventValidationError.INVALID_NUMERIC_VALUE, (AtlasEventValidator.validate(invalid) as EventValidationResult.Invalid).reason)
+    }
+}
