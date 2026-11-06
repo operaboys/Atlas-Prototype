@@ -132,43 +132,47 @@ object AtlasEventCodec {
 
         val payload: EventPayload = when (payloadKind) {
             PayloadKind.LIFECYCLE -> LifecycleAttributes(
-                requiredEnum(fields, "lifecycleKind") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "processState") ?: return DecodeResult.Invalid
+                requiredEnum<LifecycleKind>(fields, "lifecycleKind") ?: return DecodeResult.Invalid,
+                requiredEnum<ProcessState>(fields, "processState") ?: return DecodeResult.Invalid
             )
             PayloadKind.ACTION -> ActionAttributes(
-                requiredEnum(fields, "actionKind") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "validationResult") ?: return DecodeResult.Invalid,
-                optionalEnum(fields, "rejectionCode")
+                requiredEnum<ActionKind>(fields, "actionKind") ?: return DecodeResult.Invalid,
+                requiredEnum<ValidationResult>(fields, "validationResult") ?: return DecodeResult.Invalid,
+                optionalEnum<DiagnosticCode>(fields, "rejectionCode")
             )
             PayloadKind.EXECUTION -> ExecutionAttributes(
-                requiredEnum(fields, "adapterCode") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "executionPhase") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "dispatchState") ?: return DecodeResult.Invalid,
+                requiredEnum<AdapterCode>(fields, "adapterCode") ?: return DecodeResult.Invalid,
+                requiredEnum<ExecutionPhase>(fields, "executionPhase") ?: return DecodeResult.Invalid,
+                requiredEnum<DispatchState>(fields, "dispatchState") ?: return DecodeResult.Invalid,
                 fields["attempt"]?.toIntOrNull() ?: return DecodeResult.Invalid,
                 optionalLong(fields, "timeoutMs"),
                 optionalInt(fields, "exitCode")
             )
             PayloadKind.INTEGRATION_CHECK -> IntegrationCheckAttributes(
-                requiredEnum(fields, "checkCode") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "checkOutcome") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "capabilityCode") ?: return DecodeResult.Invalid
+                requiredEnum<IntegrationCheckCode>(fields, "checkCode") ?: return DecodeResult.Invalid,
+                requiredEnum<CheckOutcome>(fields, "checkOutcome") ?: return DecodeResult.Invalid,
+                requiredEnum<CapabilityCode>(fields, "capabilityCode") ?: return DecodeResult.Invalid
             )
             PayloadKind.RECOVERY -> RecoveryAttributes(
-                requiredEnum(fields, "recoveryStage") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "recoveryDecision") ?: return DecodeResult.Invalid,
+                requiredEnum<RecoveryStage>(fields, "recoveryStage") ?: return DecodeResult.Invalid,
+                requiredEnum<RecoveryDecision>(fields, "recoveryDecision") ?: return DecodeResult.Invalid,
                 fields["inspectedCount"]?.toIntOrNull() ?: return DecodeResult.Invalid,
                 fields["reconciledCount"]?.toIntOrNull() ?: return DecodeResult.Invalid
             )
             PayloadKind.DIAGNOSTIC_ERROR -> {
-                val causes = parseEnumList<ExceptionKind>(fields["causeKinds"] ?: return DecodeResult.Invalid)
-                    ?: return DecodeResult.Invalid
+                val causes = (fields["causeKinds"] ?: return DecodeResult.Invalid).let { encodedCauses ->
+                    if (encodedCauses.isEmpty()) emptyList()
+                    else encodedCauses.split(',').map { token ->
+                        enumValue<ExceptionKind>(token) ?: return DecodeResult.Invalid
+                    }
+                }
                 val frames = parseFrames(fields["sanitizedFrames"] ?: return DecodeResult.Invalid)
                     ?: return DecodeResult.Invalid
                 DiagnosticErrorAttributes(
-                    requiredEnum(fields, "exceptionKind") ?: return DecodeResult.Invalid,
+                    requiredEnum<ExceptionKind>(fields, "exceptionKind") ?: return DecodeResult.Invalid,
                     causes,
                     frames,
-                    requiredEnum(fields, "errorDiagnosticCode") ?: return DecodeResult.Invalid,
+                    requiredEnum<DiagnosticCode>(fields, "errorDiagnosticCode") ?: return DecodeResult.Invalid,
                     requiredBoolean(fields, "retryable") ?: return DecodeResult.Invalid,
                     requiredBoolean(fields, "causeChainTruncated") ?: return DecodeResult.Invalid,
                     requiredBoolean(fields, "framesTruncated") ?: return DecodeResult.Invalid,
@@ -176,21 +180,21 @@ object AtlasEventCodec {
                 )
             }
             PayloadKind.STORAGE_OPERATION -> StorageOperationAttributes(
-                requiredEnum(fields, "storeKind") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "operationCode") ?: return DecodeResult.Invalid,
+                requiredEnum<StoreKind>(fields, "storeKind") ?: return DecodeResult.Invalid,
+                requiredEnum<StorageOperationCode>(fields, "operationCode") ?: return DecodeResult.Invalid,
                 fields["durationMs"]?.toLongOrNull() ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "resultCode") ?: return DecodeResult.Invalid
+                requiredEnum<OperationResultCode>(fields, "resultCode") ?: return DecodeResult.Invalid
             )
             PayloadKind.QUEUE_HEALTH -> QueueHealthAttributes(
-                requiredEnum(fields, "queueCode") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "queueState") ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "depthBucket") ?: return DecodeResult.Invalid,
+                requiredEnum<QueueCode>(fields, "queueCode") ?: return DecodeResult.Invalid,
+                requiredEnum<QueueState>(fields, "queueState") ?: return DecodeResult.Invalid,
+                requiredEnum<QueueDepthBucket>(fields, "depthBucket") ?: return DecodeResult.Invalid,
                 fields["droppedCount"]?.toLongOrNull() ?: return DecodeResult.Invalid
             )
             PayloadKind.PERFORMANCE -> PerformanceAttributes(
-                requiredEnum(fields, "metricCode") ?: return DecodeResult.Invalid,
+                requiredEnum<MetricCode>(fields, "metricCode") ?: return DecodeResult.Invalid,
                 fields["durationMs"]?.toLongOrNull() ?: return DecodeResult.Invalid,
-                requiredEnum(fields, "countBucket") ?: return DecodeResult.Invalid
+                requiredEnum<CountBucket>(fields, "countBucket") ?: return DecodeResult.Invalid
             )
         }
 
@@ -198,17 +202,17 @@ object AtlasEventCodec {
             contractVersion = fields["contractVersion"]?.toIntOrNull() ?: return DecodeResult.Invalid,
             eventId = parseUuid(fields["eventId"]) ?: return DecodeResult.Invalid,
             occurredAtEpochMs = fields["occurredAtEpochMs"]?.toLongOrNull() ?: return DecodeResult.Invalid,
-            scope = requiredEnum(fields, "scope") ?: return DecodeResult.Invalid,
-            eventType = requiredEnum(fields, "eventType") ?: return DecodeResult.Invalid,
-            source = requiredEnum(fields, "source") ?: return DecodeResult.Invalid,
+            scope = requiredEnum<EventScope>(fields, "scope") ?: return DecodeResult.Invalid,
+            eventType = requiredEnum<EventType>(fields, "eventType") ?: return DecodeResult.Invalid,
+            source = requiredEnum<ComponentCode>(fields, "source") ?: return DecodeResult.Invalid,
             parentEventId = parseOptionalUuid(fields["parentEventId"]) ?: if (fields["parentEventId"] != "") return DecodeResult.Invalid else null,
             actionId = parseOptionalUuid(fields["actionId"]) ?: if (fields["actionId"] != "") return DecodeResult.Invalid else null,
             executionId = parseOptionalUuid(fields["executionId"]) ?: if (fields["executionId"] != "") return DecodeResult.Invalid else null,
-            severity = requiredEnum(fields, "severity") ?: return DecodeResult.Invalid,
-            recordingClass = requiredEnum(fields, "recordingClass") ?: return DecodeResult.Invalid,
-            phase = optionalEnum(fields, "phase"),
-            outcome = optionalEnum(fields, "outcome"),
-            diagnosticCode = optionalEnum(fields, "diagnosticCode"),
+            severity = requiredEnum<EventSeverity>(fields, "severity") ?: return DecodeResult.Invalid,
+            recordingClass = requiredEnum<RecordingClass>(fields, "recordingClass") ?: return DecodeResult.Invalid,
+            phase = optionalEnum<EventPhase>(fields, "phase"),
+            outcome = optionalEnum<EventOutcome>(fields, "outcome"),
+            diagnosticCode = optionalEnum<DiagnosticCode>(fields, "diagnosticCode"),
             payload = payload
         )
         if (AtlasEventValidator.validate(event) !is EventValidationResult.Valid) return DecodeResult.Invalid
@@ -223,7 +227,7 @@ object AtlasEventCodec {
         if (value.isNullOrEmpty()) null else runCatching { enumValueOf<T>(value) }.getOrNull()
 
     private inline fun <reified T : Enum<T>> requiredEnum(fields: Map<String, String>, key: String): T? =
-        enumValue(fields[key])
+        enumValue<T>(fields[key])
 
     private inline fun <reified T : Enum<T>> optionalEnum(fields: Map<String, String>, key: String): T? =
         if (fields[key].isNullOrEmpty()) null else enumValue(fields[key])
@@ -240,13 +244,7 @@ object AtlasEventCodec {
     private fun parseUuid(value: String?): UUID? = value?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     private fun parseOptionalUuid(value: String?): UUID? = if (value.isNullOrEmpty()) null else parseUuid(value)
 
-    private inline fun <reified T : Enum<T>> parseEnumList(value: String): List<T>? {
-        if (value.isEmpty()) return emptyList()
-        val result = value.split(',').map { enumValue<T>(it) ?: return null }
-        return result
-    }
-
-    private fun parseFrames(value: String): List<SanitizedStackFrame>? {
+        private fun parseFrames(value: String): List<SanitizedStackFrame>? {
         if (value.isEmpty()) return emptyList()
         return value.split(';').map { item ->
             val parts = item.split('~')
