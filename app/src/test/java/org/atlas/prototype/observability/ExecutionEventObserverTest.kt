@@ -65,10 +65,14 @@ class ExecutionEventObserverTest {
             throw IllegalStateException("P3_SECRET_EXCEPTION_MESSAGE")
         }).submit(input())
         assertEquals(DirectoryExecutionStatus.UNKNOWN, unknown.execution?.status)
-        assertTrue(unknownEvents.any {
+        val dispatchUnknown = unknownEvents.single {
             it.eventType == EventType.EXECUTION_PHASE_CHANGED &&
                 it.phase == EventPhase.UNKNOWN && it.outcome == EventOutcome.UNKNOWN
-        })
+        }
+        assertEquals(
+            DispatchState.NOT_STARTED,
+            (dispatchUnknown.payload as ExecutionAttributes).dispatchState
+        )
         assertFalse(unknownEvents.any { it.eventType == EventType.EXECUTION_FAILED })
     }
 
@@ -81,14 +85,21 @@ class ExecutionEventObserverTest {
 
         assertEquals(DirectoryExecutionStatus.UNKNOWN, result.execution?.status)
         assertFalse(events.any { it.eventType == EventType.EXECUTION_COMPLETED })
-        assertTrue(events.any { it.phase == EventPhase.UNKNOWN && it.outcome == EventOutcome.UNKNOWN })
+        val contradictoryUnknown = events.single {
+            it.eventType == EventType.EXECUTION_PHASE_CHANGED &&
+                it.phase == EventPhase.UNKNOWN && it.outcome == EventOutcome.UNKNOWN
+        }
+        assertEquals(
+            DispatchState.REJECTED,
+            (contradictoryUnknown.payload as ExecutionAttributes).dispatchState
+        )
 
         val reconciled = coordinatorAcceptAfterUnknown(result.executionId, events)
         assertEquals(DirectoryExecutionStatus.SUCCEEDED, reconciled.status)
         assertTrue(events.any { it.eventType == EventType.EXECUTION_COMPLETED && it.outcome == EventOutcome.SUCCESS })
     }
 
-    private fun coordinatorAcceptAfterUnknown(id: ExecutionId, events: MutableList<AtlasEvent>): DirectoryExecution? {
+    private fun coordinatorAcceptAfterUnknown(id: ExecutionId, events: MutableList<AtlasEvent>): DirectoryExecution {
         val repo = InMemoryDirectoryExecutionRepository()
         repo.insertIfAbsent(DirectoryExecution(id, status = DirectoryExecutionStatus.UNKNOWN))
         val subject = AsyncCreateDirectoryCoordinator(
@@ -98,7 +109,7 @@ class ExecutionEventObserverTest {
             Ids(),
             ExecutionEventObserver { events += it }
         )
-        return subject.accept(DirectoryExecutionEvent.CompletionVerified(id, location))
+        return checkNotNull(subject.accept(DirectoryExecutionEvent.CompletionVerified(id, location)))
     }
 
     @Test fun timeoutUnknownTransitionIsObservableWithoutPersistence() {
@@ -112,10 +123,14 @@ class ExecutionEventObserverTest {
         )
 
         assertEquals(DirectoryExecutionStatus.UNKNOWN, repository.get(id)?.status)
-        assertTrue(events.any {
+        val timeoutUnknown = events.single {
             it.phase == EventPhase.UNKNOWN && it.outcome == EventOutcome.UNKNOWN &&
                 it.source == ComponentCode.TERMUX_ADAPTER
-        })
+        }
+        assertEquals(
+            DispatchState.TIMED_OUT,
+            (timeoutUnknown.payload as ExecutionAttributes).dispatchState
+        )
         assertFalse(events.joinToString().contains("P2_SECRET_TIMEOUT_REASON"))
     }
 

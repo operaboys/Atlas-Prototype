@@ -96,25 +96,21 @@ class AsyncCreateDirectoryCoordinator(
                             ExecutionPhase.TERMINAL, DispatchState.REJECTED, EventSeverity.WARNING
                         )
                     } else {
-                        applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(
-                            id, "Dispatch receipt contradicted an early callback."
-                        ))
-                        eventEmitter.emit(
-                            id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
-                            EventPhase.UNKNOWN, EventOutcome.UNKNOWN,
-                            ExecutionPhase.TERMINAL, DispatchState.REJECTED, EventSeverity.WARNING
+                        applyEventLocked(
+                            DirectoryExecutionEvent.OutcomeUncertain(
+                                id, "Dispatch receipt contradicted an early callback."
+                            ),
+                            DispatchState.REJECTED
                         )
                         // Contradictory evidence is not silently promoted to success.
                     }
                 }
                 null -> {
-                    applyEventLocked(DirectoryExecutionEvent.OutcomeUncertain(
-                        id, "Dispatch threw or returned no reliable receipt."
-                    ))
-                    eventEmitter.emit(
-                        id.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
-                        EventPhase.UNKNOWN, EventOutcome.UNKNOWN,
-                        ExecutionPhase.TERMINAL, DispatchState.NOT_STARTED, EventSeverity.WARNING
+                    applyEventLocked(
+                        DirectoryExecutionEvent.OutcomeUncertain(
+                            id, "Dispatch threw or returned no reliable receipt."
+                        ),
+                        DispatchState.NOT_STARTED
                     )
                     // A correlated authoritative completion may still reconcile UNKNOWN.
                     buffered.forEach(::applyEventLocked)
@@ -158,7 +154,13 @@ class AsyncCreateDirectoryCoordinator(
         }
     }
 
-    private fun applyEventLocked(event: DirectoryExecutionEvent) {
+    private fun applyEventLocked(event: DirectoryExecutionEvent) =
+        applyEventLocked(event, DispatchState.ACKNOWLEDGED)
+
+    private fun applyEventLocked(
+        event: DirectoryExecutionEvent,
+        uncertainDispatchState: DispatchState
+    ) {
         val current = repository.get(event.executionId) ?: return
         val next = DirectoryExecutionReducer.apply(current, event)
         if (next != current) {
@@ -181,7 +183,7 @@ class AsyncCreateDirectoryCoordinator(
                 is DirectoryExecutionEvent.OutcomeUncertain -> eventEmitter.emit(
                     event.executionId.value, EventType.EXECUTION_PHASE_CHANGED, ComponentCode.ACTION_ENGINE,
                     EventPhase.UNKNOWN, EventOutcome.UNKNOWN, ExecutionPhase.TERMINAL,
-                    DispatchState.TIMED_OUT, EventSeverity.WARNING
+                    uncertainDispatchState, EventSeverity.WARNING
                 )
                 else -> Unit
             }
