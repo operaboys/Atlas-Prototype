@@ -119,7 +119,8 @@ class ExecutionEventObserverTest {
         val events = mutableListOf<AtlasEvent>()
 
         TermuxCreateDirectoryAdapter.markUnknown(
-            repository, id, "P2_SECRET_TIMEOUT_REASON", ExecutionEventObserver { events += it }
+            repository, id, "P2_SECRET_TIMEOUT_REASON",
+            ExecutionEventObserver { events += it }, DispatchState.TIMED_OUT
         )
 
         assertEquals(DirectoryExecutionStatus.UNKNOWN, repository.get(id)?.status)
