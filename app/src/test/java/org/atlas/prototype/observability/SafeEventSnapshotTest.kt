@@ -29,22 +29,30 @@ class SafeEventSnapshotTest {
         )
     )
 
-    @Test fun excludesP2AndP3() {
-        assertEquals(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS, (SafeEventSnapshot.capture(event(RecordingClass.P2)) as SnapshotResult.Rejected).reason)
-        assertEquals(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS, (SafeEventSnapshot.capture(event(RecordingClass.P3)) as SnapshotResult.Rejected).reason)
+    @Test fun recordingChannelsAreIndependentFromPrivacyClassification() {
+        RecordingClass.values().forEach { channel ->
+            assertTrue("Safe P0/P1 event rejected for $channel", SafeEventSnapshot.capture(event(channel)) is SnapshotResult.Accepted)
+        }
     }
 
-    @Test fun acceptsP0AndP1WithUsefulMetadata() {
-        assertTrue(SafeEventSnapshot.capture(event(RecordingClass.P0)) is SnapshotResult.Accepted)
-        assertTrue(SafeEventSnapshot.capture(event(RecordingClass.P1)) is SnapshotResult.Accepted)
+    @Test fun rejectsUnapprovedStructuredFrameMetadata() {
+        val invalidFrameEvent = event(RecordingClass.DIAGNOSTIC).copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE,
+                emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.UNKNOWN, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED,
+                retryable = false
+            )
+        )
+        val result = SafeEventSnapshot.capture(invalidFrameEvent)
+        assertEquals(SnapshotRejection.PRIVACY_POLICY_REJECTED, (result as SnapshotResult.Rejected).reason)
     }
 
     @Test fun snapshotDefensivelyCopiesDiagnosticLists() {
         val causes = mutableListOf(ExceptionKind.IO)
-        val original = event(RecordingClass.P1).copy(
-            payload = DiagnosticErrorAttributes(
-                ExceptionKind.ILLEGAL_STATE, causes, emptyList(), DiagnosticCode.EXECUTION_FAILED, false
-            )
+        val original = event(RecordingClass.DIAGNOSTIC).copy(
+            payload = DiagnosticErrorAttributes(ExceptionKind.ILLEGAL_STATE, causes, emptyList(), DiagnosticCode.EXECUTION_FAILED, false)
         )
         val snapshot = (SafeEventSnapshot.capture(original) as SnapshotResult.Accepted).snapshot
         causes.add(ExceptionKind.SECURITY)

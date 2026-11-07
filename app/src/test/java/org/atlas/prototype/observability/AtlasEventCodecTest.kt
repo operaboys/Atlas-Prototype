@@ -17,7 +17,7 @@ class AtlasEventCodecTest {
             source = ComponentCode.LOGGER,
             executionId = UUID.fromString("00000000-0000-0000-0000-000000000002"),
             severity = EventSeverity.ERROR,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = EventPhase.FAILED,
             outcome = EventOutcome.FAILURE,
             diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
@@ -83,10 +83,30 @@ class AtlasEventCodecTest {
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
     }
 
-    @Test fun rejectsMalformedFrameAndP2Payload() {
+    @Test fun rejectsUnknownCanonicalEnumValues() {
+        val encoded = AtlasEventCodec.encode(snapshot())
+        assertTrue(AtlasEventCodec.decode(encoded.replace("severity=ERROR", "severity=TRACE")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=P1")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("outcome=FAILURE", "outcome=NOT_A_RESULT")) is DecodeResult.Invalid)
+    }
+
+    @Test fun roundTripsEveryCanonicalOutcomeAndRecordingClass() {
+        EventOutcome.values().forEach { outcome ->
+            val event = snapshot().event.copy(outcome = outcome)
+            val safe = SafeEventSnapshot.capture(event) as SnapshotResult.Accepted
+            val decoded = AtlasEventCodec.decode(AtlasEventCodec.encode(safe.snapshot)) as DecodeResult.Accepted
+            assertEquals(outcome, decoded.snapshot.event.outcome)
+        }
+        RecordingClass.values().forEach { channel ->
+            val event = snapshot().event.copy(recordingClass = channel)
+            val safe = SafeEventSnapshot.capture(event) as SnapshotResult.Accepted
+            val decoded = AtlasEventCodec.decode(AtlasEventCodec.encode(safe.snapshot)) as DecodeResult.Accepted
+            assertEquals(channel, decoded.snapshot.event.recordingClass)
+        }
+    }
+
+    @Test fun rejectsMalformedStructuredFrame() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~bad-token!~42")) is DecodeResult.Invalid)
-        val p2 = snapshot().event.copy(recordingClass = RecordingClass.P2)
-        assertTrue(SafeEventSnapshot.capture(p2) is SnapshotResult.Rejected)
     }
 }
