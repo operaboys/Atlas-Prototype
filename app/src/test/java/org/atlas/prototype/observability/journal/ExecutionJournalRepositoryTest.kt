@@ -134,6 +134,16 @@ class ExecutionJournalRepositoryTest {
         assertEquals(0, repository.countForExecution(executionId))
     }
 
+    @Test fun changedEnvelopeWithSameEventIdConflictsWithinOneStream() = runBlocking {
+        val executionId = UUID.randomUUID()
+        val eventId = UUID.randomUUID()
+        val original = execution(executionId, eventId)
+        val changed = snapshot(original.event.copy(occurredAtEpochMs = 1_700_000_000_123L))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(original))
+        assertEquals(JournalAppendResult.Conflict, repository.append(changed))
+        assertEquals(1, repository.countForExecution(executionId))
+    }
+
     @Test fun applicationScopeIsRejectedAndDoesNotPersist() = runBlocking {
         val app = snapshot(AtlasEvent(
             eventId = UUID.randomUUID(),
