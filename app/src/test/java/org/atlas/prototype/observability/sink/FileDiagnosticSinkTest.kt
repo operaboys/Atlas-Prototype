@@ -1,12 +1,12 @@
 package org.atlas.prototype.observability.sink
 
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotRejection
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.Base64
@@ -15,7 +15,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class FileDiagnosticSinkTest {
-    private fun snapshot(recordingClass: RecordingClass = RecordingClass.P1): SafeEventSnapshot {
+    private fun snapshot(): SafeEventSnapshot {
         val event = AtlasEvent(
             eventId = UUID.randomUUID(),
             occurredAtEpochMs = 1_700_000_000_000,
@@ -24,7 +24,7 @@ class FileDiagnosticSinkTest {
             source = ComponentCode.TERMUX_ADAPTER,
             executionId = UUID.randomUUID(),
             severity = EventSeverity.INFO,
-            recordingClass = recordingClass,
+            recordingClass = RecordingClass.P1,
             phase = EventPhase.EXECUTING,
             diagnosticCode = DiagnosticCode.NONE,
             payload = ExecutionAttributes(
@@ -37,10 +37,8 @@ class FileDiagnosticSinkTest {
         return (SafeEventSnapshot.capture(event) as SnapshotResult.Accepted).snapshot
     }
 
-    private fun eventWithClass(recordingClass: RecordingClass): AtlasEvent {
-        val safe = snapshot()
-        return safe.event.copy(recordingClass = recordingClass)
-    }
+    private fun eventWithClass(recordingClass: RecordingClass): AtlasEvent =
+        snapshot().event.copy(recordingClass = recordingClass)
 
     @Test
     fun offerIsNonBlockingAndWritesOneEncodedSafeRecord() {
@@ -67,17 +65,15 @@ class FileDiagnosticSinkTest {
     }
 
     @Test
-    fun rejectsP2AndP3BeforeQueueing() {
-        val directory = Files.createTempDirectory("atlas-file-sink-privacy").toFile()
-        val sink = FileDiagnosticSink(directory, onDiskWrite = { _, _ -> fail("must not write") })
-        try {
-            assertTrue(SafeEventSnapshot.capture(eventWithClass(RecordingClass.P2)) is SnapshotResult.Rejected)
-            assertTrue(SafeEventSnapshot.capture(eventWithClass(RecordingClass.P3)) is SnapshotResult.Rejected)
-            assertEquals(0L, sink.dropCounts().rejected)
-        } finally {
-            sink.close()
-            directory.deleteRecursively()
-        }
+    fun snapshotCaptureRejectsP2AndP3BeforeSink() {
+        assertEquals(
+            SnapshotResult.Rejected(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS),
+            SafeEventSnapshot.capture(eventWithClass(RecordingClass.P2))
+        )
+        assertEquals(
+            SnapshotResult.Rejected(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS),
+            SafeEventSnapshot.capture(eventWithClass(RecordingClass.P3))
+        )
     }
 
     @Test
