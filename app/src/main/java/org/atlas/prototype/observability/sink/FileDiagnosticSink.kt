@@ -10,11 +10,12 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.util.ArrayDeque
 import java.util.Base64
+import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Best-effort, non-blocking diagnostic file sink.
@@ -52,10 +53,10 @@ class FileDiagnosticSink(
 
     data class DropCounts(val overflow: Long, val rejected: Long, val writeFailures: Long)
 
-    private data class Entry(val snapshot: SafeEventSnapshot, val encoded: ByteArray, val priority: Int)
+    private data class Entry(val encoded: ByteArray, val priority: Int)
 
-    private val lock = Any()
-    private val queue = ArrayDeque<Entry>()
+    private val offerLock = ReentrantLock()
+    private val queue = LinkedBlockingDeque<Entry>(config.queueCapacity)
     private val closed = AtomicBoolean(false)
     private val overflowDrops = AtomicLong()
     private val rejectedDrops = AtomicLong()
@@ -83,38 +84,39 @@ class FileDiagnosticSink(
                 rejectedDrops.incrementAndGet()
                 return false
             }
-            Base64.getEncoder().encode(bytes).let { encodedBytes ->
-                (String(encodedBytes, StandardCharsets.US_ASCII) + "\n")
-                    .toByteArray(StandardCharsets.US_ASCII)
-                    .also {
-                        if (it.size.toLong() > config.maxFileBytes) {
-                            rejectedDrops.incrementAndGet()
-                            return false
-                        }
-                    }
+            val line = Base64.getEncoder().encodeToString(bytes) + "\n"
+            line.toByteArray(StandardCharsets.US_ASCII).also {
+                if (it.size.toLong() > config.maxFileBytes) {
+                    rejectedDrops.incrementAndGet()
+                    return false
+                }
             }
         } catch (_: Exception) {
             rejectedDrops.incrementAndGet()
             return false
         }
-        val entry = Entry(snapshot, encoded, priority(snapshot))
-        synchronized(lock) {
+
+        val entry = Entry(encoded, priority(snapshot))
+        offerLock.lock()
+        try {
             if (closed.get()) {
                 rejectedDrops.incrementAndGet()
                 return false
             }
-            if (queue.size >= config.queueCapacity) {
-                val lowerPriority = queue.indexOfFirst { it.priority < entry.priority }
-                if (lowerPriority >= 0) {
-                    removeAt(lowerPriority)
-                    overflowDrops.incrementAndGet()
-                } else {
+            if (queue.remainingCapacity() == 0) {
+                val lowerPriority = queue.firstOrNull { it.priority < entry.priority }
+                if (lowerPriority == null || !queue.remove(lowerPriority)) {
                     overflowDrops.incrementAndGet()
                     return false
                 }
+                overflowDrops.incrementAndGet()
             }
-            queue.addLast(entry)
-            lock.notifyAll()
+            if (!queue.offerLast(entry)) {
+                overflowDrops.incrementAndGet()
+                return false
+            }
+        } finally {
+            offerLock.unlock()
         }
         return true
     }
@@ -127,10 +129,15 @@ class FileDiagnosticSink(
 
     private fun drain() {
         while (true) {
-            val entry = synchronized(lock) {
-                while (queue.isEmpty() && !closed.get()) lock.wait()
-                if (queue.isEmpty() && closed.get()) return
-                queue.removeFirst()
+            val entry = try {
+                queue.poll(100, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                if (closed.get()) return
+                continue
+            }
+            if (entry == null) {
+                if (closed.get()) return
+                continue
             }
             try {
                 writeRecord(entry.encoded)
@@ -190,21 +197,13 @@ class FileDiagnosticSink(
         return 1
     }
 
-    private fun removeAt(index: Int) {
-        val iterator = queue.iterator()
-        var current = 0
-        while (iterator.hasNext()) {
-            iterator.next()
-            if (current++ == index) {
-                iterator.remove()
-                return
-            }
-        }
-    }
-
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        synchronized(lock) { lock.notifyAll() }
+        offerLock.lock()
+        try {
+            if (!closed.compareAndSet(false, true)) return
+        } finally {
+            offerLock.unlock()
+        }
         worker.join(1_000L)
     }
 
