@@ -10,14 +10,19 @@ import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import java.util.UUID
 
-enum class FileAdmissionResult { ACCEPTED, REJECTED, FAILED }
+enum class FileAdmissionResult {
+    ACCEPTED, ACCEPTED_AFTER_COALESCING, DROPPED_CONTENTION, DROPPED_OVERFLOW,
+    REJECTED_POLICY, REJECTED_INVALID, REJECTED_OVERSIZE, REJECTED_CLOSED,
+    REJECTED_DEGRADED, ADMISSION_FAILED
+}
 
 sealed interface ObservabilityDispatchResult {
     data class Rejected(val reason: SnapshotRejection) : ObservabilityDispatchResult
 
-    data class Dispatched(
+    data class Attempted(
         val eventId: UUID,
         val file: FileAdmissionResult,
         val journal: JournalAppendResult
@@ -32,7 +37,7 @@ sealed interface ObservabilityDispatchResult {
  * producer integration here. Cancellation propagates and may leave partial delivery.
  */
 class ObservabilitySinkDispatcher(
-    private val fileOffer: (SafeEventSnapshot) -> Boolean,
+    private val fileOffer: (SafeEventSnapshot) -> FileAdmissionOutcome,
     private val journalAppend: suspend (SafeEventSnapshot) -> JournalAppendResult,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
@@ -50,11 +55,21 @@ class ObservabilitySinkDispatcher(
             }
 
             val fileResult = try {
-                if (fileOffer(snapshot)) FileAdmissionResult.ACCEPTED else FileAdmissionResult.REJECTED
+                when (fileOffer(snapshot)) {
+                    FileAdmissionOutcome.ACCEPTED -> FileAdmissionResult.ACCEPTED
+                    FileAdmissionOutcome.ACCEPTED_AFTER_COALESCING -> FileAdmissionResult.ACCEPTED_AFTER_COALESCING
+                    FileAdmissionOutcome.DROPPED_CONTENTION -> FileAdmissionResult.DROPPED_CONTENTION
+                    FileAdmissionOutcome.DROPPED_OVERFLOW -> FileAdmissionResult.DROPPED_OVERFLOW
+                    FileAdmissionOutcome.REJECTED_POLICY -> FileAdmissionResult.REJECTED_POLICY
+                    FileAdmissionOutcome.REJECTED_INVALID -> FileAdmissionResult.REJECTED_INVALID
+                    FileAdmissionOutcome.REJECTED_OVERSIZE -> FileAdmissionResult.REJECTED_OVERSIZE
+                    FileAdmissionOutcome.REJECTED_CLOSED -> FileAdmissionResult.REJECTED_CLOSED
+                    FileAdmissionOutcome.REJECTED_DEGRADED -> FileAdmissionResult.REJECTED_DEGRADED
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                FileAdmissionResult.FAILED
+                FileAdmissionResult.ADMISSION_FAILED
             }
 
             val journalResult = try {
@@ -65,7 +80,7 @@ class ObservabilitySinkDispatcher(
                 JournalAppendResult.Failed
             }
 
-            ObservabilityDispatchResult.Dispatched(
+            ObservabilityDispatchResult.Attempted(
                 eventId = snapshot.event.eventId,
                 file = fileResult,
                 journal = journalResult

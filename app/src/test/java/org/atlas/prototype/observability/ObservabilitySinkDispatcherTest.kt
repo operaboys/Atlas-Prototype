@@ -14,6 +14,7 @@ import org.atlas.prototype.observability.journal.JournalAppendResult
 import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.*
@@ -129,7 +130,7 @@ class ObservabilitySinkDispatcherTest {
             }
         )
         val result = dispatcher.dispatch(event()) as ObservabilityDispatchResult.Dispatched
-        assertEquals(FileAdmissionResult.FAILED, result.file)
+        assertEquals(FileAdmissionResult.ADMISSION_FAILED, result.file)
         assertEquals(JournalAppendResult.Appended(1L), result.journal)
         assertEquals(1, calls.get())
         assertFalse(database.executionJournalDao().findByEventId(result.eventId.toString())!!.encodedEvent
@@ -175,7 +176,7 @@ class ObservabilitySinkDispatcherTest {
         val fileCalls = AtomicInteger()
         val journalCalls = AtomicInteger()
         val dispatcher = ObservabilitySinkDispatcher(
-            fileOffer = { fileCalls.incrementAndGet(); true },
+            fileOffer = { fileCalls.incrementAndGet(); FileAdmissionOutcome.ACCEPTED },
             journalAppend = { journalCalls.incrementAndGet(); JournalAppendResult.Appended(1L) }
         )
         val rejected = dispatcher.dispatch(event(recordingClass = RecordingClass.P2))
@@ -210,7 +211,7 @@ class ObservabilitySinkDispatcherTest {
         val fileSnapshot = java.util.concurrent.atomic.AtomicReference<SafeEventSnapshot?>()
         val journalSnapshot = java.util.concurrent.atomic.AtomicReference<SafeEventSnapshot?>()
         val dispatcher = ObservabilitySinkDispatcher(
-            fileOffer = { snapshot -> fileSnapshot.set(snapshot); true },
+            fileOffer = { snapshot -> fileSnapshot.set(snapshot); FileAdmissionOutcome.ACCEPTED },
             journalAppend = { snapshot ->
                 journalSnapshot.set(snapshot)
                 JournalAppendResult.Appended(1L)

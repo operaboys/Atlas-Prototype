@@ -1,5 +1,12 @@
 package org.atlas.prototype.observability.sink
 
+enum class FileAdmissionOutcome {
+    ACCEPTED, ACCEPTED_AFTER_COALESCING, DROPPED_CONTENTION, DROPPED_OVERFLOW,
+    REJECTED_POLICY, REJECTED_INVALID, REJECTED_OVERSIZE, REJECTED_CLOSED, REJECTED_DEGRADED
+}
+
+enum class FileWriterHealth { HEALTHY, DEGRADED, CLOSED }
+
 import org.atlas.prototype.observability.codec.AtlasEventCodec
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.model.EventOutcome
@@ -49,7 +56,7 @@ class FileDiagnosticSink(
         val filePrefix: String = "atlas-diagnostic"
     ) {
         init {
-            require(queueCapacity > 0)
+            require(queueCapacity in 1..MAX_QUEUE_CAPACITY) { "queueCapacity must be between 1 and $MAX_QUEUE_CAPACITY" }
             require(maxFileBytes > 0)
             require(maxFiles >= 1)
             require(maxAgeMs > 0)
@@ -64,7 +71,26 @@ class FileDiagnosticSink(
         val coalesced: Long,
         val degradedDrops: Long,
         val contentionDrops: Long,
-        val degraded: Boolean
+        val degraded: Boolean,
+        val queueHighWaterMark: Long,
+        val health: FileWriterHealth
+    )
+
+    data class HealthSnapshot(
+        val state: FileWriterHealth,
+        val writeFailures: Long,
+        val overflowDrops: Long,
+        val policyRejections: Long,
+        val invalidRejections: Long,
+        val oversizeRejections: Long,
+        val closedRejections: Long,
+        val degradedRejections: Long,
+        val contentionDrops: Long,
+        val coalescedEvents: Long,
+        val degradedQueueDrops: Long,
+        val queueHighWaterMark: Long,
+        val queueSize: Int,
+        val queueCapacity: Int
     )
 
     private data class ProgressKey(
@@ -91,83 +117,94 @@ class FileDiagnosticSink(
     private val coalescedDrops = AtomicLong()
     private val degradedQueueDrops = AtomicLong()
     private val contentionDrops = AtomicLong()
+    private val policyRejections = AtomicLong()
+    private val invalidRejections = AtomicLong()
+    private val oversizeRejections = AtomicLong()
+    private val closedRejections = AtomicLong()
+    private val degradedRejections = AtomicLong()
+    private val queueHighWaterMark = AtomicLong()
     private val worker = Thread(::drain, "atlas-file-diagnostic-sink").apply {
         isDaemon = true
         start()
     }
 
-    /** Returns without waiting for disk I/O. False means rejected or dropped. */
-    fun offer(snapshot: SafeEventSnapshot): Boolean {
-        if (closed.get() || degraded.get()) {
-            rejectedDrops.incrementAndGet()
-            return false
+    /** Bounded admission only; disk I/O is performed exclusively by the sink worker. */
+    fun offer(snapshot: SafeEventSnapshot): FileAdmissionOutcome {
+        if (closed.get()) {
+            closedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+            return FileAdmissionOutcome.REJECTED_CLOSED
+        }
+        if (degraded.get()) {
+            degradedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+            return FileAdmissionOutcome.REJECTED_DEGRADED
         }
         val event = snapshot.event
         if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
-            rejectedDrops.incrementAndGet()
-            return false
+            policyRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+            return FileAdmissionOutcome.REJECTED_POLICY
         }
         val encoded = try {
-            val safeText = AtlasEventCodec.encode(snapshot)
-            val bytes = safeText.toByteArray(StandardCharsets.UTF_8)
+            val bytes = AtlasEventCodec.encode(snapshot).toByteArray(StandardCharsets.UTF_8)
             if (bytes.size > MAX_RECORD_BYTES) {
-                rejectedDrops.incrementAndGet()
-                return false
+                oversizeRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+                return FileAdmissionOutcome.REJECTED_OVERSIZE
             }
-            val line = Base64.getEncoder().encodeToString(bytes) + "\n"
-            line.toByteArray(StandardCharsets.US_ASCII).also {
+            (Base64.getEncoder().encodeToString(bytes) + "\\n").toByteArray(StandardCharsets.US_ASCII).also {
                 if (it.size.toLong() > config.maxFileBytes) {
-                    rejectedDrops.incrementAndGet()
-                    return false
+                    oversizeRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+                    return FileAdmissionOutcome.REJECTED_OVERSIZE
                 }
             }
         } catch (_: Exception) {
-            rejectedDrops.incrementAndGet()
-            return false
+            invalidRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+            return FileAdmissionOutcome.REJECTED_INVALID
         }
 
         val entry = Entry(encoded, priority(snapshot), progressKey(snapshot))
         if (!offerLock.tryLock()) {
             contentionDrops.incrementAndGet()
-            return false
+            return FileAdmissionOutcome.DROPPED_CONTENTION
         }
         try {
-            if (closed.get() || degraded.get()) {
-                rejectedDrops.incrementAndGet()
-                return false
+            if (closed.get()) {
+                closedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+                return FileAdmissionOutcome.REJECTED_CLOSED
+            }
+            if (degraded.get()) {
+                degradedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
+                return FileAdmissionOutcome.REJECTED_DEGRADED
             }
 
-            // Repeated non-terminal progress for the same execution/phase is replaceable.
-            // Terminal, UNKNOWN, warning and error events are never coalesced by this key.
-            val key = entry.progressKey
-            if (key != null) {
+            var replacedProgress = false
+            entry.progressKey?.let { key ->
                 val previous = queue.firstOrNull { it.progressKey == key }
-                if (previous != null && queue.remove(previous)) {
-                    coalescedDrops.incrementAndGet()
-                }
+                if (previous != null && queue.remove(previous)) replacedProgress = true
             }
 
             if (queue.remainingCapacity() == 0) {
-                // Evict the oldest event at the lowest priority strictly below the incoming one.
                 val lowestPriority = queue.asSequence()
                     .filter { it.priority < entry.priority }
                     .minOfOrNull { it.priority }
-                val victim = if (lowestPriority == null) null
-                    else queue.firstOrNull { it.priority == lowestPriority }
+                val victim = lowestPriority?.let { priority ->
+                    queue.firstOrNull { it.priority == priority }
+                }
                 if (victim == null || !queue.remove(victim)) {
                     overflowDrops.incrementAndGet()
-                    return false
+                    return FileAdmissionOutcome.DROPPED_OVERFLOW
                 }
                 overflowDrops.incrementAndGet()
             }
             if (!queue.offerLast(entry)) {
                 overflowDrops.incrementAndGet()
-                return false
+                return FileAdmissionOutcome.DROPPED_OVERFLOW
             }
+            if (replacedProgress) coalescedDrops.incrementAndGet()
+            updateQueueHighWaterMark(queue.size)
+            return if (replacedProgress) FileAdmissionOutcome.ACCEPTED_AFTER_COALESCING
+                else FileAdmissionOutcome.ACCEPTED
         } finally {
             offerLock.unlock()
         }
-        return true
     }
 
     fun dropCounts(): DropCounts = DropCounts(
@@ -177,8 +214,41 @@ class FileDiagnosticSink(
         coalesced = coalescedDrops.get(),
         degradedDrops = degradedQueueDrops.get(),
         contentionDrops = contentionDrops.get(),
-        degraded = degraded.get()
+        degraded = degraded.get(),
+        queueHighWaterMark = queueHighWaterMark.get(),
+        health = writerHealth()
     )
+
+    fun writerHealth(): FileWriterHealth = when {
+        closed.get() -> FileWriterHealth.CLOSED
+        degraded.get() -> FileWriterHealth.DEGRADED
+        else -> FileWriterHealth.HEALTHY
+    }
+
+    /** Safe, bounded counters only: no paths, exception text, or event payloads. */
+    fun healthSnapshot(): HealthSnapshot = HealthSnapshot(
+        state = writerHealth(),
+        writeFailures = writeFailures.get(),
+        overflowDrops = overflowDrops.get(),
+        policyRejections = policyRejections.get(),
+        invalidRejections = invalidRejections.get(),
+        oversizeRejections = oversizeRejections.get(),
+        closedRejections = closedRejections.get(),
+        degradedRejections = degradedRejections.get(),
+        contentionDrops = contentionDrops.get(),
+        coalescedEvents = coalescedDrops.get(),
+        degradedQueueDrops = degradedQueueDrops.get(),
+        queueHighWaterMark = queueHighWaterMark.get(),
+        queueSize = queue.size,
+        queueCapacity = config.queueCapacity
+    )
+
+    private fun updateQueueHighWaterMark(size: Int) {
+        while (true) {
+            val current = queueHighWaterMark.get()
+            if (size.toLong() <= current || queueHighWaterMark.compareAndSet(current, size.toLong())) return
+        }
+    }
 
     private fun drain() {
         while (true) {
@@ -323,6 +393,7 @@ class FileDiagnosticSink(
     }
 
     companion object {
+        const val MAX_QUEUE_CAPACITY = 512
         private const val MAX_RECORD_BYTES = 32 * 1024
         private const val NEWLINE_BYTE = 10
         private const val WORKER_JOIN_TIMEOUT_MS = 1_000L

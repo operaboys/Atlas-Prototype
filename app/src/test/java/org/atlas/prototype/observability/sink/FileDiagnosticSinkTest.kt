@@ -1,6 +1,8 @@
 package org.atlas.prototype.observability.sink
 
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
+import org.atlas.prototype.observability.sink.FileWriterHealth
 import org.atlas.prototype.observability.codec.SnapshotRejection
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.*
@@ -87,6 +89,14 @@ class FileDiagnosticSinkTest {
     }
 
     @Test
+    fun queueCapacityMustStayWithinHardV1Bounds() {
+        assertEquals(1, FileDiagnosticSink.Config(queueCapacity = 1).queueCapacity)
+        assertEquals(512, FileDiagnosticSink.Config(queueCapacity = 512).queueCapacity)
+        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 0) }
+        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 513) }
+    }
+
+    @Test
     fun offerIsNonBlockingAndWritesOneEncodedSafeRecord() {
         val directory = Files.createTempDirectory("atlas-file-sink-test").toFile()
         val written = CountDownLatch(1)
@@ -150,6 +160,7 @@ class FileDiagnosticSinkTest {
             assertTrue(sink.offer(superseded))
             assertTrue(sink.offer(latest))
             assertEquals(1L, sink.dropCounts().coalesced)
+            assertEquals(1L, sink.dropCounts().queueHighWaterMark)
             assertEquals(0L, sink.dropCounts().overflow)
             releaseWriter.countDown()
             sink.close()
@@ -278,10 +289,11 @@ class FileDiagnosticSinkTest {
             assertTrue(sink.offer(snapshot()))
             releaseWriter.countDown()
             awaitCondition("sink should enter degraded state") { sink.dropCounts().degraded }
-            assertFalse(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.REJECTED_CLOSED, sink.offer(snapshot()))
             sink.close()
             val counts = sink.dropCounts()
             assertEquals(1L, counts.writeFailures)
+            assertEquals(FileWriterHealth.DEGRADED, counts.health)
             assertEquals(1L, counts.degradedDrops)
             assertEquals(1, attempts.get())
             assertTrue(counts.rejected >= 1L)
@@ -320,8 +332,9 @@ class FileDiagnosticSinkTest {
             assertFalse("close should finish after the writer drains", closer.isAlive)
             sink.close()
             assertEquals(setOf(first.event.eventId, second.event.eventId), decodedEventIds(captured))
-            assertFalse(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.DROPPED_OVERFLOW, sink.offer(snapshot()))
             assertEquals(1L, sink.dropCounts().rejected)
+            assertEquals(FileWriterHealth.CLOSED, sink.writerHealth())
         } finally {
             releaseWriter.countDown()
             if (closer.isAlive) closer.join(2_000)
@@ -432,7 +445,7 @@ class FileDiagnosticSinkTest {
             assertTrue(sink.offer(blocker))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
             assertTrue(sink.offer(queuedWarning))
-            assertFalse(sink.offer(droppedWarning))
+            assertEquals(FileAdmissionOutcome.DROPPED_OVERFLOW, sink.offer(droppedWarning))
             assertEquals(1L, sink.dropCounts().overflow)
             assertEquals(0L, sink.dropCounts().coalesced)
             releaseWriter.countDown()
@@ -529,7 +542,7 @@ class FileDiagnosticSinkTest {
                 ready.countDown()
                 startGate.await()
                 repeat(50) {
-                    if (sink.offer(snapshot())) accepted.incrementAndGet()
+                    if (sink.offer(snapshot()) == FileAdmissionOutcome.ACCEPTED) accepted.incrementAndGet()
                 }
             }.apply { start() }
         }
