@@ -239,6 +239,11 @@ class ExecutionJournalRepositoryTest {
         val first = executionSnapshot(executionId = executionId)
         val second = executionSnapshot(executionId = executionId)
 
+        // The persistence assertions must use the file-backed database from the start.
+        // The in-memory database created by @Before is intentionally not part of this test.
+        database.close()
+        openFile(file)
+
         assertEquals(JournalAppendResult.Appended(1L), repository.append(first))
         assertEquals(JournalAppendResult.Appended(2L), repository.append(second))
         database.close()
