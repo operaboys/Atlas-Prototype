@@ -275,6 +275,8 @@ class ExecutionJournalRepositoryTest {
         assertFalse(JournalDatabaseNameGuard.isAllowed("atlas-executions.db"))
         assertFalse(JournalDatabaseNameGuard.isAllowed("ATLAS-EXECUTIONS.DB"))
         assertFalse(JournalDatabaseNameGuard.isAllowed("../atlas-executions.db"))
+        assertFalse(JournalDatabaseNameGuard.isAllowed("."))
+        assertFalse(JournalDatabaseNameGuard.isAllowed(".."))
         assertFalse(JournalDatabaseNameGuard.isAllowed("/data/data/app/atlas-executions.db"))
         assertTrue(JournalDatabaseNameGuard.isAllowed("isolated-journal-test.db"))
         assertTrue(JournalDatabaseNameGuard.isAllowed("observability-journal-v1"))
