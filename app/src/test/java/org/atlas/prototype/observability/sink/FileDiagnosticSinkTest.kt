@@ -98,12 +98,25 @@ class FileDiagnosticSinkTest {
         assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 513) }
     }
 
+
+
     @Test
-    fun queueCapacityMustStayWithinHardV1Bounds() {
-        assertEquals(1, FileDiagnosticSink.Config(queueCapacity = 1).queueCapacity)
-        assertEquals(512, FileDiagnosticSink.Config(queueCapacity = 512).queueCapacity)
-        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 0) }
-        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 513) }
+    fun oversizeAdmissionIsTypedAndHealthSnapshotContainsOnlyBoundedMetadata() {
+        val directory = Files.createTempDirectory("atlas-file-sink-oversize").toFile()
+        val sink = FileDiagnosticSink(directory, config = FileDiagnosticSink.Config(maxFileBytes = 1L))
+        try {
+            assertEquals(FileAdmissionOutcome.REJECTED_OVERSIZE, sink.offer(snapshot()))
+            val health = sink.healthSnapshot()
+            assertEquals(FileWriterHealth.HEALTHY, health.state)
+            assertEquals(1L, health.oversizeRejections)
+            assertEquals(0, health.queueSize)
+            assertEquals(512, health.queueCapacity)
+            assertFalse(health.toString().contains(directory.absolutePath))
+            assertFalse(health.toString().contains("exception"))
+        } finally {
+            sink.close()
+            directory.deleteRecursively()
+        }
     }
 
     @Test
@@ -516,7 +529,7 @@ class FileDiagnosticSinkTest {
             holder.start()
             assertTrue("lock holder should acquire admission lock", lockHeld.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            assertEquals(FileAdmissionOutcome.REJECTED_CLOSED, sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.DROPPED_CONTENTION, sink.offer(snapshot()))
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             assertTrue("contended admission must not wait for the lock", elapsedMs < 100L)
             assertEquals(1L, sink.dropCounts().contentionDrops)
