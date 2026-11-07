@@ -475,15 +475,29 @@ class FileDiagnosticSinkTest {
             isAccessible = true
         }
         val lock = field.get(sink) as ReentrantLock
-        try {
+        val lockHeld = CountDownLatch(1)
+        val releaseLock = CountDownLatch(1)
+        val holder = Thread {
             lock.lock()
+            try {
+                lockHeld.countDown()
+                releaseLock.await(2, TimeUnit.SECONDS)
+            } finally {
+                lock.unlock()
+            }
+        }
+        try {
+            holder.start()
+            assertTrue("lock holder should acquire admission lock", lockHeld.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
             assertFalse(sink.offer(snapshot()))
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             assertTrue("contended admission must not wait for the lock", elapsedMs < 100L)
             assertEquals(1L, sink.dropCounts().contentionDrops)
         } finally {
-            if (lock.isHeldByCurrentThread) lock.unlock()
+            releaseLock.countDown()
+            holder.join(2_000)
+            assertFalse("lock holder should terminate", holder.isAlive)
             sink.close()
             directory.deleteRecursively()
         }
