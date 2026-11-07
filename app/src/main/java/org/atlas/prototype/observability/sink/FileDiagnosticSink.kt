@@ -12,7 +12,6 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.Base64
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -200,7 +199,7 @@ class FileDiagnosticSink(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         synchronized(lock) { lock.notifyAll() }
-        worker.join(config.closeWaitMs)
+        worker.join(1_000L)
     }
 
     companion object {
