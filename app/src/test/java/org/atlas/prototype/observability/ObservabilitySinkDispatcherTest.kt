@@ -15,7 +15,6 @@ import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import org.atlas.prototype.observability.sink.FileAdmissionOutcome
-import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.*
