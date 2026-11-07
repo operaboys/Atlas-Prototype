@@ -199,12 +199,13 @@ class ExecutionJournalRepositoryTest {
 
     @Test fun corruptedStreamMetadataIsRejectedOnRead() = runBlocking {
         val event = execution()
+        val corruptedStreamId = UUID.randomUUID()
         assertEquals(JournalAppendResult.Appended(1L), repository.append(event))
         database.openHelper.writableDatabase.execSQL(
-            "UPDATE observability_journal_events SET streamId = 'mismatch' WHERE eventId = ?",
-            arrayOf(event.event.eventId.toString())
+            "UPDATE observability_journal_events SET streamId = ? WHERE eventId = ?",
+            arrayOf(corruptedStreamId.toString(), event.event.eventId.toString())
         )
-        assertEquals(JournalReadResult.Failed, repository.readExecution(event.event.executionId!!))
+        assertEquals(JournalReadResult.Failed, repository.readExecution(corruptedStreamId))
     }
 
     @Test fun restartPreservesRowsAndSequenceAndActiveDatabaseNameGuardStillRejects() = runBlocking {
