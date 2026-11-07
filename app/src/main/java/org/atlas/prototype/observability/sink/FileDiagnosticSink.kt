@@ -150,7 +150,7 @@ class FileDiagnosticSink(
                 oversizeRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
                 return FileAdmissionOutcome.REJECTED_OVERSIZE
             }
-            (Base64.getEncoder().encodeToString(bytes) + "\\n").toByteArray(StandardCharsets.US_ASCII).also {
+            (Base64.getEncoder().encodeToString(bytes) + "\n").toByteArray(StandardCharsets.US_ASCII).also {
                 if (it.size.toLong() > config.maxFileBytes) {
                     oversizeRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
                     return FileAdmissionOutcome.REJECTED_OVERSIZE

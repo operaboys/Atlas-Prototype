@@ -313,11 +313,10 @@ class FileDiagnosticSinkTest {
             assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             releaseWriter.countDown()
             awaitCondition("sink should enter degraded state") { sink.dropCounts().degraded }
-            assertEquals(FileAdmissionOutcome.REJECTED_CLOSED, sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.REJECTED_DEGRADED, sink.offer(snapshot()))
             sink.close()
             val counts = sink.dropCounts()
             assertEquals(1L, counts.writeFailures)
-            assertEquals(FileWriterHealth.DEGRADED, counts.health)
             assertEquals(FileWriterHealth.DEGRADED, counts.health)
             assertEquals(1L, counts.degradedDrops)
             assertEquals(1, attempts.get())
@@ -359,7 +358,6 @@ class FileDiagnosticSinkTest {
             assertEquals(setOf(first.event.eventId, second.event.eventId), decodedEventIds(captured))
             assertEquals(FileAdmissionOutcome.DROPPED_OVERFLOW, sink.offer(snapshot()))
             assertEquals(1L, sink.dropCounts().rejected)
-            assertEquals(FileWriterHealth.CLOSED, sink.writerHealth())
             assertEquals(FileWriterHealth.CLOSED, sink.writerHealth())
         } finally {
             releaseWriter.countDown()
