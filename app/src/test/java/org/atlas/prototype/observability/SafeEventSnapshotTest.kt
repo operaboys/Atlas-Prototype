@@ -62,7 +62,7 @@ class SafeEventSnapshotTest {
             override val size: Int get() = backing.size
             override fun get(index: Int): SanitizedStackFrame = backing[index]
 
-            override fun iterator(): Iterator<SanitizedStackFrame> = object : Iterator<SanitizedStackFrame> {
+            override fun iterator(): MutableIterator<SanitizedStackFrame> = object : MutableIterator<SanitizedStackFrame> {
                 private var index = 0
 
                 override fun hasNext(): Boolean {
@@ -79,6 +79,10 @@ class SafeEventSnapshotTest {
                 override fun next(): SanitizedStackFrame {
                     if (!hasNext()) throw NoSuchElementException()
                     return backing[index++]
+                }
+
+                override fun remove() {
+                    throw UnsupportedOperationException("remove")
                 }
             }
         }
