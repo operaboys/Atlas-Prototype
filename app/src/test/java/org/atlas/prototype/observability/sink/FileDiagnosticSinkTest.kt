@@ -381,7 +381,7 @@ class FileDiagnosticSinkTest {
     fun rotationFailureDegradesSinkAndDoesNotInvokeWriter() {
         val directory = Files.createTempDirectory("atlas-file-sink-rotation-failure").toFile()
         val active = File(directory, "atlas-diagnostic-0.log")
-        active.writeText("x\\n".repeat(2_048), StandardCharsets.US_ASCII)
+        active.writeText("x\n".repeat(2_048), StandardCharsets.US_ASCII)
         val blockedRotationTarget = File(directory, "atlas-diagnostic-1.log")
         blockedRotationTarget.mkdirs()
         File(blockedRotationTarget, "do-not-delete").writeText("fixture")

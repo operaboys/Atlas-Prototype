@@ -6,6 +6,8 @@ import org.atlas.prototype.observability.model.EventOutcome
 import org.atlas.prototype.observability.model.EventPhase
 import org.atlas.prototype.observability.model.EventSeverity
 import org.atlas.prototype.observability.model.EventType
+import org.atlas.prototype.observability.model.ComponentCode
+import org.atlas.prototype.observability.model.DiagnosticCode
 import org.atlas.prototype.observability.model.ExecutionAttributes
 import org.atlas.prototype.observability.model.RecordingClass
 import java.io.File
@@ -66,10 +68,10 @@ class FileDiagnosticSink(
 
     private data class ProgressKey(
         val executionId: UUID,
+        val source: ComponentCode,
         val phase: EventPhase,
-        val executionPhase: org.atlas.prototype.observability.model.ExecutionPhase,
-        val dispatchState: org.atlas.prototype.observability.model.DispatchState,
-        val attempt: Int
+        val diagnosticCode: DiagnosticCode?,
+        val execution: ExecutionAttributes
     )
 
     private data class Entry(
@@ -285,17 +287,18 @@ class FileDiagnosticSink(
         val executionId = event.executionId ?: return null
         return ProgressKey(
             executionId = executionId,
+            source = event.source,
             phase = phase,
-            executionPhase = execution.executionPhase,
-            dispatchState = execution.dispatchState,
-            attempt = execution.attempt
+            diagnosticCode = event.diagnosticCode,
+            execution = execution
         )
     }
 
     private fun priority(snapshot: SafeEventSnapshot): Int {
         val event = snapshot.event
         if (event.outcome == EventOutcome.UNKNOWN || event.severity == EventSeverity.CRITICAL) return 4
-        if (event.eventType == EventType.EXECUTION_FAILED ||
+        if (event.outcome != null ||
+            event.eventType == EventType.EXECUTION_FAILED ||
             event.eventType == EventType.EXECUTION_COMPLETED ||
             event.eventType == EventType.RECOVERY_PERFORMED ||
             event.severity == EventSeverity.ERROR) return 3
