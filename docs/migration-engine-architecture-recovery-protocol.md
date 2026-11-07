@@ -31,27 +31,30 @@ This design is an implementation contract candidate, not a claim that migration 
 
 ### 2.1 Verified repository state
 
-At the design start, `g2/privacy-hardening` points to:
+Historical design baseline (2026-11-02): this document was initially drafted against `g2/privacy-hardening` at `50aba4fac1a3f3702803873f8a959ef83c0c09cc`. That branch snapshot described an older Room v2 Execution database. It is retained here as design history only; it is not the current D1 implementation baseline.
 
-`50aba4fac1a3f3702803873f8a959ef83c0c09cc`
+### 2.1 Current implementation baseline — reconciled 2026-11-08
 
-The following facts were verified in that branch:
+The current active D1 branch is `observability/phase-d1-dispatcher` at commit `ce325065338e41dca281848952619207b1c75562`.
 
-- The active plaintext database name is `atlas-executions.db`, opened from `AtlasPrototypeApplication.executionDatabase` with Room.
-- `AtlasExecutionDatabase` currently has Room schema version **2** and registers migration `1 → 2`.
-- Current persisted tables are `directory_executions` and `execution_events`.
-- `EncryptedAtlasExecutionDatabaseFactory` exists and uses SQLCipher's `SupportOpenHelperFactory`, but is not connected to the application composition root.
-- `DatabasePassphraseProvider` creates a random 32-byte passphrase and persists only its wrapped value and GCM IV in private SharedPreferences. Missing, incomplete, tampered, or undecryptable metadata is designed to fail closed.
-- The shared provider initialization lock and the eight-independent-instance concurrency test are already present.
-- No standalone plaintext-to-SQLCipher migration engine or crash-recovery state machine exists in the inspected tree.
+Verified from that exact branch:
 
-### 2.2 Current schema facts relevant to validation
+- `AtlasPrototypeApplication.executionDatabase` opens `atlas-executions.db` through the ordinary Room builder. No SQLCipher factory is wired into the active application database.
+- `AtlasExecutionDatabase` is Room schema **version 1** and declares exactly one entity: `DirectoryExecutionEntity`.
+- The only persisted Execution table is `directory_executions`. There is no `execution_events` table in this D1 schema.
+- The checked-in schema baseline is `app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/1.json`, with identity hash `73b9b7d5b672e4b2665a7fb72e3b23b9`.
+- The table columns are `executionId` (TEXT primary key), `status`, `createdLocationReference`, `createdLocationKind`, `errorCategory`, `errorSource`, `errorUserMessage`, `errorTechnicalDetails`, `parentReferenceId`, `parentKind`, `parentProvenance`, `directoryName`, `conflictPolicy` (nullable TEXT fields), and `revision` (non-null INTEGER). The checked-in schema declares no indexes, foreign keys, or views.
+- The active application still performs startup recovery through `ExecutionStartupRecovery`; this is not evidence of SQLCipher migration or encryption.
+- The earlier Room v2 / `execution_events` description below is superseded for current D1. Do not build migration fixtures, row expectations, or Room staging assertions from that historical schema.
 
-`directory_executions` contains the execution projection, including status, created-location references, bounded error fields, request snapshot fields, and revision.
+### 2.2 Current D1 schema facts relevant to validation
 
-`execution_events` is an append-only event journal with a unique index on `(executionId, sequence)`. Its entity intentionally avoids free-form payloads and raw command output.
+The migration source fixture for the active Execution database must start from the exact Room v1 schema above, including its Room identity hash and the complete `directory_executions` row shape. The source schema is not to be upgraded to v2 as part of raw SQLite-to-SQLCipher export. Any future Room schema change requires its own approved source commit, checked-in schema export, and explicit migration contract.
 
-Room migration `1 → 2` creates `execution_events` and its unique index. The encryption migration must preserve the source Room schema version and every existing row; Room schema migration is a separate, explicit validation step on the encrypted staging copy.
+The separate Observability Journal database is not part of this Execution DB migration source. Its current Kotlin database class declares Room version 2 and entity `observability_journal_events`, while the checked-in Journal schema history on the active D1 branch currently contains only v1 (`observability_execution_events`, identity hash `895f0daa700e841b094052e9d18e7918`). The v1→v2 Journal migration is a separate database/schema concern. The generated v2 Room schema is available in G2 Domain Tests run #57 artifact `room-schema-v1` (artifact ID `13591977378`); that generated artifact is not the same thing as a committed v2 schema file. Do not conflate Journal v2 with Execution DB schema version.
+
+- `EncryptedAtlasExecutionDatabaseFactory` and the passphrase provider are isolated infrastructure; their existence does not mean the active Execution DB is encrypted or migrated.
+- The established SQLCipher contract remains the existing 32-byte passphrase-mode array passed directly to `SupportOpenHelperFactory`. No key-format conversion is in scope.
 
 ### 2.3 Canonical architecture constraints
 
@@ -573,9 +576,10 @@ For each interruption, restart a fresh engine instance and assert one of: safe c
 ### 15.3 SQLCipher / data fixtures
 
 Fixtures must cover:
-- current Room schema v2 with multiple execution rows and event histories;
-- legacy Room schema v1 with existing execution rows and no event table;
-- empty database and empty tables;
+- the current D1 Execution Room schema v1 exactly as checked in: one `directory_executions` table, identity hash `73b9b7d5b672e4b2665a7fb72e3b23b9`, all 14 declared columns, and no `execution_events` table;
+- multiple Execution rows, including nullable request/error/location fields and distinct revision values;
+- empty database and empty `directory_executions` table;
+- any later Room schema only when pinned to an explicit approved source commit and its checked-in schema JSON; do not infer a v2 Execution source from the separate Journal DB;
 - duplicate rows in a table without a primary key;
 - NULL, empty text, empty BLOB, embedded NUL, Unicode text;
 - integer and real storage classes;
@@ -750,3 +754,48 @@ Further inspection of the exact SQLCipher Android 4.15.0 source (`SQLiteConnecti
 The migration ATTACH operation must bind the same passphrase as a `byte[]` value, not interpolate it or convert it. The pinned Android instrumentation spike must prove that `ATTACH DATABASE ? AS encrypted KEY ?` with a `byte[]` key binding exports a database that reopens through the existing `SupportOpenHelperFactory` using the same bytes. Until that test passes, ATTACH/export remains NOT RUN and the factory must not be changed.
 
 This resolves the key-format decision. The remaining technical work is to prove migration-specific ATTACH/export/DETACH/reopen using that same 32-byte passphrase, inspect key-buffer lifecycle, inventory relevant artifacts, and validate Room staging and recovery. It does not authorize wiring encryption into the active database or modifying database files.
+
+
+## 19. Current D1 schema reconciliation — 2026-11-08
+
+This section supersedes any remaining historical reference in this document that treats the Execution source as Room v2 or assumes an `execution_events` table.
+
+### 19.1 Authoritative source baseline
+
+- Repository: `operaboys/Atlas-Prototype`
+- Branch: `observability/phase-d1-dispatcher`
+- Exact source commit: `ce325065338e41dca281848952619207b1c75562`
+- Active database filename: `atlas-executions.db`
+- Active opener: ordinary `Room.databaseBuilder(...).build()` in `AtlasPrototypeApplication`
+- Room database: `AtlasExecutionDatabase`, version **1**
+- Checked-in schema file: `app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/1.json`
+- Room identity hash: `73b9b7d5b672e4b2665a7fb72e3b23b9`
+- Persisted tables: `directory_executions` only
+- Entity column count: 14; primary key: `executionId`
+- Declared indexes, foreign keys, and views: none
+- Room setup metadata: `room_master_table`, ID 42, with the identity hash above
+
+The exact field list and nullability are recorded in §2.1 and the checked-in schema JSON. Migration Engine validation must compare against this schema, not a remembered or historical database design.
+
+### 19.2 Separate Journal database — do not merge the baselines
+
+The Journal is a separate physical Room database and is not the source or target schema for the Execution DB encryption migration.
+
+- Current Kotlin class: `ExecutionJournalDatabase`, Room version 2.
+- Current v2 entity/table: `observability_journal_events`, primary key `eventId`, unique index `(streamType, streamId, sequence)`, and secondary index `actionId`.
+- Checked-in Journal schema history on the active D1 branch: only `1.json`, describing `observability_execution_events` with identity hash `895f0daa700e841b094052e9d18e7918`.
+- The source migration `MIGRATION_1_2` copies event rows into the v2 table and drops the old v1 table. This is Journal schema evolution, not Execution DB migration.
+- G2 Domain Tests run #57 succeeded on the exact D1 source commit and uploaded artifact `room-schema-v1`, artifact ID `13591977378`; the artifact contains the generated schema output. It is evidence from that run, not a committed schema-history file. Review and commit the exact generated Journal v2 baseline before any Journal production wiring.
+
+### 19.3 Consequences for Migration Engine scope and tests
+
+1. The standalone Execution migration source is the current plaintext Room v1 database described above. It must preserve every `directory_executions` row and the source Room metadata exactly through raw encryption export.
+2. Do not expect, synthesize, or migrate an `execution_events` table in the Execution DB. The prior v2 fixture language in the historical draft is superseded.
+3. Do not apply Journal's v1→v2 migration to the Execution DB. Journal migration validation belongs to its own isolated encrypted-staging and promotion gate.
+4. Room schema migration and raw SQLCipher export remain distinct operations. The export preserves the source Execution Room v1 schema; no Room version bump is implied by encryption.
+5. Before implementation, capture the actual source DB PRAGMA inventory and schema objects from a disposable v1 fixture. The checked-in Room JSON is authoritative for Room's declared schema, but does not by itself prove runtime PRAGMA values, SQLite metadata, sidecar state, or actual user DB contents.
+6. The current schema baseline reconciliation is documentation/source inspection only. It does not prove source snapshot, SQLCipher ATTACH/export, row-multiset equivalence, atomic promotion, crash recovery, or real-device acceptance.
+
+### 19.4 Status
+
+**SCHEMA BASELINE RECONCILED — DESIGN DOCUMENT ONLY.** The active Execution DB remains plaintext Room v1. The at-rest protection gate remains NOT PASSED. No production database switch, SQLCipher wiring, schema change, migration execution, plaintext cleanup, Outbox implementation, workflow change, PR merge, or user-data operation is authorized by this reconciliation.
