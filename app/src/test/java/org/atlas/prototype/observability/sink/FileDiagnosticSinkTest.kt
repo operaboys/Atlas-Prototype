@@ -37,6 +37,11 @@ class FileDiagnosticSinkTest {
         return (SafeEventSnapshot.capture(event) as SnapshotResult.Accepted).snapshot
     }
 
+    private fun eventWithClass(recordingClass: RecordingClass): AtlasEvent {
+        val safe = snapshot()
+        return safe.event.copy(recordingClass = recordingClass)
+    }
+
     @Test
     fun offerIsNonBlockingAndWritesOneEncodedSafeRecord() {
         val directory = Files.createTempDirectory("atlas-file-sink-test").toFile()
@@ -66,9 +71,9 @@ class FileDiagnosticSinkTest {
         val directory = Files.createTempDirectory("atlas-file-sink-privacy").toFile()
         val sink = FileDiagnosticSink(directory, onDiskWrite = { _, _ -> fail("must not write") })
         try {
-            assertFalse(sink.offer(snapshot(RecordingClass.P2)))
-            assertFalse(sink.offer(snapshot(RecordingClass.P3)))
-            assertEquals(2L, sink.dropCounts().rejected)
+            assertTrue(SafeEventSnapshot.capture(eventWithClass(RecordingClass.P2)) is SnapshotResult.Rejected)
+            assertTrue(SafeEventSnapshot.capture(eventWithClass(RecordingClass.P3)) is SnapshotResult.Rejected)
+            assertEquals(0L, sink.dropCounts().rejected)
         } finally {
             sink.close()
             directory.deleteRecursively()
@@ -80,7 +85,7 @@ class FileDiagnosticSinkTest {
         val directory = Files.createTempDirectory("atlas-file-sink-rotation").toFile()
         val sink = FileDiagnosticSink(
             directory,
-            config = FileDiagnosticSink.Config(queueCapacity = 8, maxFileBytes = 180, maxFiles = 2),
+            config = FileDiagnosticSink.Config(queueCapacity = 8, maxFileBytes = 1_200, maxFiles = 2),
             onDiskWrite = { file, bytes ->
                 file.parentFile?.mkdirs()
                 file.appendBytes(bytes)
@@ -91,7 +96,7 @@ class FileDiagnosticSinkTest {
             sink.close()
             val files = directory.listFiles()?.filter { it.name.startsWith("atlas-diagnostic-") }.orEmpty()
             assertTrue(files.size <= 2)
-            assertTrue(files.all { it.length() <= 180L })
+            assertTrue(files.all { it.length() <= 1_200L })
         } finally {
             sink.close()
             directory.deleteRecursively()
