@@ -9,6 +9,7 @@ import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
 import org.atlas.prototype.observability.journal.JournalAppendResult
+import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
@@ -105,10 +106,13 @@ class ObservabilitySinkIsolationTest {
             assertEquals(1L, fileSink.dropCounts().writeFailures)
 
             assertEquals(JournalAppendResult.Appended(1L), journal.append(event))
-            val read = journal.readExecution(event.event.executionId!!) 
-            assertTrue(read is org.atlas.prototype.observability.journal.JournalReadResult.Success)
-            assertEquals(1, (read as org.atlas.prototype.observability.journal.JournalReadResult.Success).records.size)
+            val read = journal.readExecution(event.event.executionId!!)
+            assertTrue(read is JournalReadResult.Success)
+            assertEquals(1, (read as JournalReadResult.Success).records.size)
             assertEquals(1, database.executionJournalDao().countAll())
+            val journalRow = database.executionJournalDao().findByEventId(event.event.eventId.toString())
+            assertNotNull(journalRow)
+            assertFalse(journalRow!!.encodedEvent.contains(sinkFailureSentinel))
             assertFalse(persistedText().contains(sinkFailureSentinel))
         } finally {
             fileSink.close()
