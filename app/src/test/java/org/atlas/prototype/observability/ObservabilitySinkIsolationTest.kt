@@ -127,7 +127,7 @@ class ObservabilitySinkIsolationTest {
         database.openHelper.writableDatabase.execSQL(
             """
             CREATE TRIGGER c3_fail_journal_insert
-            BEFORE INSERT ON observability_execution_events
+            BEFORE INSERT ON observability_journal_events
             BEGIN
                 SELECT RAISE(ABORT, '$journalFailureSentinel');
             END
