@@ -153,7 +153,7 @@ class ObservabilitySinkIsolationTest {
     }
 
     @Test
-    fun p2AndP3AreRejectedBeforeEitherSinkCanPersistThem() {
+    fun p2AndP3AreRejectedBeforeEitherSinkCanPersistThem() = runBlocking {
         listOf(RecordingClass.P2, RecordingClass.P3).forEach { recordingClass ->
             val rejectedEvent = snapshot().event.copy(recordingClass = recordingClass)
             assertTrue(SafeEventSnapshot.capture(rejectedEvent) is SnapshotResult.Rejected)
