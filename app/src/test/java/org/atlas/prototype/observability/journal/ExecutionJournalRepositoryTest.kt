@@ -149,6 +149,16 @@ class ExecutionJournalRepositoryTest {
     }
 
     @Test
+    fun acceptsBothAllowedDiagnosticRecordingClasses() = runBlocking {
+        val p0 = executionSnapshot(recordingClass = RecordingClass.P0)
+        val p1 = executionSnapshot(recordingClass = RecordingClass.P1)
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(p0))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(p1))
+        assertEquals(1, repository.countForExecution(p0.event.executionId!!))
+        assertEquals(1, repository.countForExecution(p1.event.executionId!!))
+    }
+
+    @Test
     fun rejectsNonExecutionScopeAndActionIdBearingExecutionBeforePersistence() = runBlocking {
         assertEquals(
             JournalAppendResult.Rejected(JournalRejection.NON_EXECUTION_SCOPE),
