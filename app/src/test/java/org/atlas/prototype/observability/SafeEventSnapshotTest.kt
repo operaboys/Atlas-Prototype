@@ -7,6 +7,7 @@ import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.AbstractList
 import java.util.UUID
 
 class SafeEventSnapshotTest {
@@ -50,5 +51,73 @@ class SafeEventSnapshotTest {
         causes.add(ExceptionKind.SECURITY)
         val captured = snapshot.event.payload as DiagnosticErrorAttributes
         assertEquals(listOf(ExceptionKind.IO), captured.causeKinds)
+    }
+
+    @Test fun validatesTheDefensiveCopyNotTheMutableCallerList() {
+        val valid = SanitizedStackFrame(ComponentCode.ACTION_ENGINE, "dispatch", 42)
+        val invalid = SanitizedStackFrame(ComponentCode.ACTION_ENGINE, "dispatch!", 42)
+        val backing = mutableListOf(valid)
+        var mutationApplied = false
+        val racingFrames = object : AbstractList<SanitizedStackFrame>() {
+            override val size: Int get() = backing.size
+            override fun get(index: Int): SanitizedStackFrame = backing[index]
+
+            override fun iterator(): Iterator<SanitizedStackFrame> = object : Iterator<SanitizedStackFrame> {
+                private var index = 0
+
+                override fun hasNext(): Boolean {
+                    val hasNext = index < backing.size
+                    if (!hasNext && !mutationApplied) {
+                        // Simulate a caller mutation immediately after a consumer has
+                        // read the last valid element but before it finishes iterating.
+                        backing[0] = invalid
+                        mutationApplied = true
+                    }
+                    return hasNext
+                }
+
+                override fun next(): SanitizedStackFrame {
+                    if (!hasNext()) throw NoSuchElementException()
+                    return backing[index++]
+                }
+            }
+        }
+        val original = event(RecordingClass.P1).copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE,
+                emptyList(),
+                racingFrames,
+                DiagnosticCode.EXECUTION_FAILED,
+                retryable = false
+            )
+        )
+
+        val result = SafeEventSnapshot.capture(original)
+        assertTrue(result is SnapshotResult.Accepted)
+        val captured = (result as SnapshotResult.Accepted).snapshot.event.payload as DiagnosticErrorAttributes
+        assertEquals("dispatch", captured.sanitizedFrames.single().methodToken)
+        assertEquals("dispatch!", backing.single().methodToken)
+    }
+
+    @Test fun rejectsWhenDefensiveCopyThrows() {
+        val throwingFrames = object : AbstractList<SanitizedStackFrame>() {
+            override val size: Int get() = 1
+            override fun get(index: Int): SanitizedStackFrame =
+                throw IllegalStateException("untrusted collection failure")
+        }
+        val original = event(RecordingClass.P1).copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE,
+                emptyList(),
+                throwingFrames,
+                DiagnosticCode.EXECUTION_FAILED,
+                retryable = false
+            )
+        )
+
+        assertEquals(
+            SnapshotRejection.INVALID_EVENT,
+            (SafeEventSnapshot.capture(original) as SnapshotResult.Rejected).reason
+        )
     }
 }
