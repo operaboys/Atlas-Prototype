@@ -111,6 +111,10 @@ class ObservabilitySinkDispatcherTest {
         val journalPayload = row!!.encodedEvent
         assertEquals(AtlasEventCodec.encode(expected), filePayload)
         assertEquals(filePayload, journalPayload)
+        val readBack = journal.readExecution(canonicalEvent.executionId!!)
+        assertTrue(readBack is JournalReadResult.Success)
+        val decoded = (readBack as JournalReadResult.Success).records.single().snapshot
+        assertEquals(filePayload, AtlasEventCodec.encode(decoded))
         assertEquals(canonicalEvent.eventId, dispatched.eventId)
     }
 
@@ -200,4 +204,21 @@ class ObservabilitySinkDispatcherTest {
             persistedText().contains("eventId=")
         }
     }
+
+    @Test
+    fun bothSinksReceiveTheSameSingleCapturedSnapshotInstance() = runBlocking {
+        val fileSnapshot = java.util.concurrent.atomic.AtomicReference<SafeEventSnapshot?>()
+        val journalSnapshot = java.util.concurrent.atomic.AtomicReference<SafeEventSnapshot?>()
+        val dispatcher = ObservabilitySinkDispatcher(
+            fileOffer = { snapshot -> fileSnapshot.set(snapshot); true },
+            journalAppend = { snapshot ->
+                journalSnapshot.set(snapshot)
+                JournalAppendResult.Appended(1L)
+            }
+        )
+        dispatcher.dispatch(event())
+        assertNotNull(fileSnapshot.get())
+        assertSame(fileSnapshot.get(), journalSnapshot.get())
+    }
+
 }

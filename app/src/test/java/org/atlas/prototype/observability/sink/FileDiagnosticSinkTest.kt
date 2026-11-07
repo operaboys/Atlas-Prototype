@@ -489,4 +489,57 @@ class FileDiagnosticSinkTest {
         }
     }
 
+
+    @Test
+    fun concurrentAdmissionRemainsBoundedAndAccountsForContentionOrOverflow() {
+        val directory = Files.createTempDirectory("atlas-file-sink-concurrent").toFile()
+        val writerEntered = CountDownLatch(1)
+        val releaseWriter = CountDownLatch(1)
+        val firstWrite = AtomicInteger()
+        val sink = FileDiagnosticSink(
+            directory,
+            config = FileDiagnosticSink.Config(queueCapacity = 8),
+            onDiskWrite = { _, _ ->
+                if (firstWrite.getAndIncrement() == 0) {
+                    writerEntered.countDown()
+                    releaseWriter.await(3, TimeUnit.SECONDS)
+                }
+            }
+        )
+        val workers = 8
+        val ready = CountDownLatch(workers)
+        val start = CountDownLatch(1)
+        val accepted = AtomicInteger()
+        val threads = (0 until workers).map {
+            Thread {
+                ready.countDown()
+                start.await()
+                repeat(50) {
+                    if (sink.offer(snapshot())) accepted.incrementAndGet()
+                }
+            }.apply { start() }
+        }
+        try {
+            assertTrue(sink.offer(snapshot()))
+            assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
+            assertTrue(ready.await(2, TimeUnit.SECONDS))
+            val started = System.nanoTime()
+            start.countDown()
+            threads.forEach { it.join(2_000) }
+            assertTrue("all admission threads must finish promptly", threads.none { it.isAlive })
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2_000L)
+            releaseWriter.countDown()
+            sink.close()
+            val counts = sink.dropCounts()
+            assertTrue(accepted.get() <= workers * 50)
+            assertTrue("contention or queue saturation must be accounted",
+                counts.contentionDrops + counts.overflow > 0L)
+        } finally {
+            releaseWriter.countDown()
+            threads.forEach { if (it.isAlive) it.join(2_000) }
+            sink.close()
+            directory.deleteRecursively()
+        }
+    }
+
 }
