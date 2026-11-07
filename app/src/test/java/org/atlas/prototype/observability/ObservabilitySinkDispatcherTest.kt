@@ -15,6 +15,7 @@ import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import org.atlas.prototype.observability.sink.FileAdmissionOutcome
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.*
@@ -100,8 +101,8 @@ class ObservabilitySinkDispatcherTest {
         val canonicalEvent = event()
         val expected = (SafeEventSnapshot.capture(canonicalEvent) as SnapshotResult.Accepted).snapshot
         val result = ObservabilitySinkDispatcher(fileSink, journal).dispatch(canonicalEvent)
-        assertTrue(result is ObservabilityDispatchResult.Dispatched)
-        val dispatched = result as ObservabilityDispatchResult.Dispatched
+        assertTrue(result is ObservabilityDispatchResult.Attempted)
+        val dispatched = result as ObservabilityDispatchResult.Attempted
         assertEquals(FileAdmissionResult.ACCEPTED, dispatched.file)
         assertEquals(JournalAppendResult.Appended(1L), dispatched.journal)
         await("file sink should persist the event") { persistedText().contains("eventId=${canonicalEvent.eventId}") }
@@ -129,7 +130,7 @@ class ObservabilitySinkDispatcherTest {
                 journal.appendValidatedSnapshot(snapshot)
             }
         )
-        val result = dispatcher.dispatch(event()) as ObservabilityDispatchResult.Dispatched
+        val result = dispatcher.dispatch(event()) as ObservabilityDispatchResult.Attempted
         assertEquals(FileAdmissionResult.ADMISSION_FAILED, result.file)
         assertEquals(JournalAppendResult.Appended(1L), result.journal)
         assertEquals(1, calls.get())
@@ -150,7 +151,7 @@ class ObservabilitySinkDispatcherTest {
             """.trimIndent()
         )
         val result = ObservabilitySinkDispatcher(fileSink, journal).dispatch(event())
-            as ObservabilityDispatchResult.Dispatched
+            as ObservabilityDispatchResult.Attempted
         assertEquals(FileAdmissionResult.ACCEPTED, result.file)
         assertEquals(JournalAppendResult.Failed, result.journal)
         await("file sink should persist despite journal failure") {
@@ -164,8 +165,8 @@ class ObservabilitySinkDispatcherTest {
     fun duplicateJournalEventRemainsTypedAndDoesNotDuplicateJournalRows() = runBlocking {
         val canonicalEvent = event()
         val dispatcher = ObservabilitySinkDispatcher(fileSink, journal)
-        val first = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Dispatched
-        val second = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Dispatched
+        val first = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Attempted
+        val second = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Attempted
         assertEquals(JournalAppendResult.Appended(1L), first.journal)
         assertEquals(JournalAppendResult.Duplicate(1L), second.journal)
         assertEquals(1, database.executionJournalDao().countAll())

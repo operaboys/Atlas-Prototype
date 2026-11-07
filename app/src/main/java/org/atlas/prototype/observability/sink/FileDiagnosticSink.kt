@@ -1,12 +1,5 @@
 package org.atlas.prototype.observability.sink
 
-enum class FileAdmissionOutcome {
-    ACCEPTED, ACCEPTED_AFTER_COALESCING, DROPPED_CONTENTION, DROPPED_OVERFLOW,
-    REJECTED_POLICY, REJECTED_INVALID, REJECTED_OVERSIZE, REJECTED_CLOSED, REJECTED_DEGRADED
-}
-
-enum class FileWriterHealth { HEALTHY, DEGRADED, CLOSED }
-
 import org.atlas.prototype.observability.codec.AtlasEventCodec
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.model.EventOutcome
@@ -29,6 +22,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+
+enum class FileAdmissionOutcome {
+    ACCEPTED, ACCEPTED_AFTER_COALESCING, DROPPED_CONTENTION, DROPPED_OVERFLOW,
+    REJECTED_POLICY, REJECTED_INVALID, REJECTED_OVERSIZE, REJECTED_CLOSED, REJECTED_DEGRADED
+}
+
+enum class FileWriterHealth { HEALTHY, DEGRADED, CLOSED }
+
 
 /**
  * Best-effort, non-blocking diagnostic file sink.

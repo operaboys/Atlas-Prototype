@@ -3,6 +3,8 @@ package org.atlas.prototype.observability.sink
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import org.atlas.prototype.observability.sink.FileWriterHealth
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
+import org.atlas.prototype.observability.sink.FileWriterHealth
 import org.atlas.prototype.observability.codec.SnapshotRejection
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.*
@@ -97,6 +99,14 @@ class FileDiagnosticSinkTest {
     }
 
     @Test
+    fun queueCapacityMustStayWithinHardV1Bounds() {
+        assertEquals(1, FileDiagnosticSink.Config(queueCapacity = 1).queueCapacity)
+        assertEquals(512, FileDiagnosticSink.Config(queueCapacity = 512).queueCapacity)
+        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 0) }
+        assertThrows(IllegalArgumentException::class.java) { FileDiagnosticSink.Config(queueCapacity = 513) }
+    }
+
+    @Test
     fun offerIsNonBlockingAndWritesOneEncodedSafeRecord() {
         val directory = Files.createTempDirectory("atlas-file-sink-test").toFile()
         val written = CountDownLatch(1)
@@ -107,7 +117,7 @@ class FileDiagnosticSinkTest {
         })
 
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             assertTrue("writer should persist accepted record", written.await(2, TimeUnit.SECONDS))
             val line = synchronized(captured) { String(captured.single(), StandardCharsets.US_ASCII).trim() }
             val decoded = String(Base64.getDecoder().decode(line), StandardCharsets.UTF_8)
@@ -155,11 +165,12 @@ class FileDiagnosticSinkTest {
         val superseded = snapshot(executionId = executionId, phase = EventPhase.WAITING)
         val latest = snapshot(executionId = executionId, phase = EventPhase.WAITING)
         try {
-            assertTrue(sink.offer(blocker))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(blocker))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(superseded))
-            assertTrue(sink.offer(latest))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(superseded))
+            assertEquals(FileAdmissionOutcome.ACCEPTED_AFTER_COALESCING, sink.offer(latest))
             assertEquals(1L, sink.dropCounts().coalesced)
+            assertEquals(1L, sink.dropCounts().queueHighWaterMark)
             assertEquals(1L, sink.dropCounts().queueHighWaterMark)
             assertEquals(0L, sink.dropCounts().overflow)
             releaseWriter.countDown()
@@ -202,12 +213,12 @@ class FileDiagnosticSinkTest {
         ) as SnapshotResult.Accepted).snapshot
         val recovery = recoverySnapshot()
         try {
-            assertTrue(sink.offer(blocker))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(blocker))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(progressOne))
-            assertTrue(sink.offer(progressTwo))
-            assertTrue(sink.offer(terminal))
-            assertTrue(sink.offer(recovery))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(progressOne))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(progressTwo))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(terminal))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(recovery))
             assertEquals(2L, sink.dropCounts().overflow)
             releaseWriter.countDown()
             sink.close()
@@ -247,11 +258,11 @@ class FileDiagnosticSinkTest {
         val newestLow = snapshot()
         val critical = snapshot(severity = EventSeverity.CRITICAL, outcome = EventOutcome.UNKNOWN)
         try {
-            assertTrue(sink.offer(blocker))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(blocker))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(oldestLow))
-            assertTrue(sink.offer(newestLow))
-            assertTrue(sink.offer(critical))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(oldestLow))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(newestLow))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(critical))
             assertEquals(1L, sink.dropCounts().overflow)
             releaseWriter.countDown()
             sink.close()
@@ -284,15 +295,16 @@ class FileDiagnosticSinkTest {
             }
         )
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             releaseWriter.countDown()
             awaitCondition("sink should enter degraded state") { sink.dropCounts().degraded }
             assertEquals(FileAdmissionOutcome.REJECTED_CLOSED, sink.offer(snapshot()))
             sink.close()
             val counts = sink.dropCounts()
             assertEquals(1L, counts.writeFailures)
+            assertEquals(FileWriterHealth.DEGRADED, counts.health)
             assertEquals(FileWriterHealth.DEGRADED, counts.health)
             assertEquals(1L, counts.degradedDrops)
             assertEquals(1, attempts.get())
@@ -322,9 +334,9 @@ class FileDiagnosticSinkTest {
         val second = snapshot()
         val closer = Thread { sink.close() }
         try {
-            assertTrue(sink.offer(first))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(first))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(second))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(second))
             closer.start()
             Thread.sleep(50)
             releaseWriter.countDown()
@@ -334,6 +346,7 @@ class FileDiagnosticSinkTest {
             assertEquals(setOf(first.event.eventId, second.event.eventId), decodedEventIds(captured))
             assertEquals(FileAdmissionOutcome.DROPPED_OVERFLOW, sink.offer(snapshot()))
             assertEquals(1L, sink.dropCounts().rejected)
+            assertEquals(FileWriterHealth.CLOSED, sink.writerHealth())
             assertEquals(FileWriterHealth.CLOSED, sink.writerHealth())
         } finally {
             releaseWriter.countDown()
@@ -351,7 +364,7 @@ class FileDiagnosticSinkTest {
         active.writeText(completeLine + "\npartial-tail", StandardCharsets.US_ASCII)
         val sink = FileDiagnosticSink(directory)
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             sink.close()
             val contents = active.readText(StandardCharsets.US_ASCII)
             assertTrue(contents.startsWith(completeLine + "\n"))
@@ -379,7 +392,7 @@ class FileDiagnosticSinkTest {
             nowEpochMs = { now }
         )
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             sink.close()
             assertTrue("old active file must not be deleted by age alone", active.exists())
             assertFalse("expired rotated file should be removed", expired.exists())
@@ -406,7 +419,7 @@ class FileDiagnosticSinkTest {
             onDiskWrite = { _, _ -> writerCalls.incrementAndGet() }
         )
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             awaitCondition("rotation failure should degrade sink") { sink.dropCounts().degraded }
             sink.close()
             assertEquals(1L, sink.dropCounts().writeFailures)
@@ -442,9 +455,9 @@ class FileDiagnosticSinkTest {
         val queuedWarning = snapshot(executionId = warningExecutionId, severity = EventSeverity.WARNING)
         val droppedWarning = snapshot(executionId = warningExecutionId, severity = EventSeverity.WARNING)
         try {
-            assertTrue(sink.offer(blocker))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(blocker))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(sink.offer(queuedWarning))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(queuedWarning))
             assertEquals(FileAdmissionOutcome.DROPPED_OVERFLOW, sink.offer(droppedWarning))
             assertEquals(1L, sink.dropCounts().overflow)
             assertEquals(0L, sink.dropCounts().coalesced)
@@ -469,7 +482,7 @@ class FileDiagnosticSinkTest {
             config = FileDiagnosticSink.Config(queueCapacity = 8, maxFileBytes = 1_200, maxFiles = 2)
         )
         try {
-            repeat(5) { assertTrue(sink.offer(snapshot())) }
+            repeat(5) { assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot())) }
             sink.close()
             val files = directory.listFiles()?.filter { it.name.startsWith("atlas-diagnostic-") && it.isFile }.orEmpty()
             assertTrue(files.size <= 2)
@@ -503,7 +516,7 @@ class FileDiagnosticSinkTest {
             holder.start()
             assertTrue("lock holder should acquire admission lock", lockHeld.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            assertFalse(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.REJECTED_CLOSED, sink.offer(snapshot()))
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             assertTrue("contended admission must not wait for the lock", elapsedMs < 100L)
             assertEquals(1L, sink.dropCounts().contentionDrops)
@@ -547,7 +560,7 @@ class FileDiagnosticSinkTest {
             }.apply { start() }
         }
         try {
-            assertTrue(sink.offer(snapshot()))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
             assertTrue(ready.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
