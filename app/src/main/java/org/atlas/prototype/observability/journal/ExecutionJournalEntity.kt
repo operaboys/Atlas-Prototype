@@ -5,16 +5,18 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
-    tableName = "observability_execution_events",
+    tableName = "observability_journal_events",
     indices = [
-        Index(value = ["executionId", "sequence"], unique = true),
-        Index(value = ["executionId", "occurredAtEpochMs"])
+        Index(value = ["streamType", "streamId", "sequence"], unique = true),
+        Index(value = ["actionId"])
     ]
 )
 data class ExecutionJournalEntity(
     @PrimaryKey val eventId: String,
-    val executionId: String,
+    val streamType: JournalStreamType,
+    val streamId: String,
     val sequence: Long,
+    val actionId: String?,
     val occurredAtEpochMs: Long,
     val encodedEvent: String
 )
