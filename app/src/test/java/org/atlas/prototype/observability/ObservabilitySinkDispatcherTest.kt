@@ -61,7 +61,8 @@ class ObservabilitySinkDispatcherTest {
         eventId: UUID = UUID.randomUUID(),
         executionId: UUID = UUID.randomUUID(),
         recordingClass: RecordingClass = RecordingClass.P1,
-        contractVersion: Int = AtlasEvent.CURRENT_CONTRACT_VERSION
+        contractVersion: Int = AtlasEvent.CURRENT_CONTRACT_VERSION,
+        actionId: UUID? = null
     ) = AtlasEvent(
         contractVersion = contractVersion,
         eventId = eventId,
@@ -69,6 +70,7 @@ class ObservabilitySinkDispatcherTest {
         scope = EventScope.EXECUTION,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         source = ComponentCode.TERMUX_ADAPTER,
+        actionId = actionId,
         executionId = executionId,
         severity = EventSeverity.INFO,
         recordingClass = recordingClass,
@@ -80,6 +82,35 @@ class ObservabilitySinkDispatcherTest {
             dispatchState = DispatchState.DISPATCHED,
             attempt = 1
         )
+    )
+
+
+    private fun actionEvent(
+        actionId: UUID,
+        eventId: UUID = UUID.randomUUID()
+    ) = AtlasEvent(
+        eventId = eventId,
+        occurredAtEpochMs = 1_700_000_000_000L,
+        scope = EventScope.ACTION,
+        eventType = EventType.ACTION_REQUESTED,
+        source = ComponentCode.ACTION_ENGINE,
+        actionId = actionId,
+        severity = EventSeverity.INFO,
+        recordingClass = RecordingClass.P1,
+        payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
+    )
+
+    private fun applicationEvent(
+        eventId: UUID = UUID.randomUUID()
+    ) = AtlasEvent(
+        eventId = eventId,
+        occurredAtEpochMs = 1_700_000_000_000L,
+        scope = EventScope.APPLICATION,
+        eventType = EventType.APP_LIFECYCLE,
+        source = ComponentCode.APPLICATION,
+        severity = EventSeverity.INFO,
+        recordingClass = RecordingClass.P0,
+        payload = LifecycleAttributes(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
     )
 
     private fun persistedText(): String =
@@ -117,6 +148,65 @@ class ObservabilitySinkDispatcherTest {
         val decoded = (readBack as JournalReadResult.Success).records.single().snapshot
         assertEquals(filePayload, AtlasEventCodec.encode(decoded))
         assertEquals(canonicalEvent.eventId, dispatched.eventId)
+    }
+
+
+    @Test
+    fun actionAndExecutionDispatchUseIndependentJournalSequencesAndPreserveCorrelation() = runBlocking {
+        val actionId = UUID.randomUUID()
+        val executionId = UUID.randomUUID()
+        val firstAction = actionEvent(actionId)
+        val secondAction = actionEvent(actionId)
+        val execution = event(executionId = executionId, actionId = actionId)
+        val dispatcher = ObservabilitySinkDispatcher(fileSink, journal)
+
+        val first = dispatcher.dispatch(firstAction) as ObservabilityDispatchResult.Attempted
+        val second = dispatcher.dispatch(secondAction) as ObservabilityDispatchResult.Attempted
+        val executionResult = dispatcher.dispatch(execution) as ObservabilityDispatchResult.Attempted
+
+        assertEquals(FileAdmissionResult.ACCEPTED, first.file)
+        assertEquals(FileAdmissionResult.ACCEPTED, second.file)
+        assertEquals(FileAdmissionResult.ACCEPTED, executionResult.file)
+        assertEquals(JournalAppendResult.Appended(1L), first.journal)
+        assertEquals(JournalAppendResult.Appended(2L), second.journal)
+        assertEquals(JournalAppendResult.Appended(1L), executionResult.journal)
+
+        await("all three events should reach the file sink") {
+            val text = persistedText()
+            text.contains("eventId=${firstAction.eventId}") &&
+                text.contains("eventId=${secondAction.eventId}") &&
+                text.contains("eventId=${execution.eventId}")
+        }
+
+        val actionRead = journal.readAction(actionId) as JournalReadResult.Success
+        assertEquals(listOf(1L, 2L), actionRead.records.map { it.sequence })
+        assertEquals(
+            listOf(firstAction.eventId, secondAction.eventId),
+            actionRead.records.map { it.snapshot.event.eventId }
+        )
+
+        val executionRead = journal.readExecution(executionId) as JournalReadResult.Success
+        assertEquals(listOf(1L), executionRead.records.map { it.sequence })
+        assertEquals(actionId, executionRead.records.single().snapshot.event.actionId)
+        val row = database.executionJournalDao().findByEventId(execution.eventId.toString())!!
+        assertEquals(actionId.toString(), row.actionId)
+    }
+
+    @Test
+    fun applicationScopeIsAcceptedByFileButRejectedByJournal() = runBlocking {
+        val application = applicationEvent()
+        val result = ObservabilitySinkDispatcher(fileSink, journal).dispatch(application)
+            as ObservabilityDispatchResult.Attempted
+
+        assertEquals(FileAdmissionResult.ACCEPTED, result.file)
+        assertEquals(
+            JournalAppendResult.Rejected(org.atlas.prototype.observability.journal.JournalRejection.NON_JOURNAL_SCOPE),
+            result.journal
+        )
+        await("application event should reach the file sink") {
+            persistedText().contains("eventId=${application.eventId}")
+        }
+        assertEquals(0, database.executionJournalDao().countAll())
     }
 
     @Test
