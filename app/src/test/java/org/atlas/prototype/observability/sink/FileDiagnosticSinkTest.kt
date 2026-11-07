@@ -508,12 +508,12 @@ class FileDiagnosticSinkTest {
         )
         val workers = 8
         val ready = CountDownLatch(workers)
-        val start = CountDownLatch(1)
+        val startGate = CountDownLatch(1)
         val accepted = AtomicInteger()
         val threads = (0 until workers).map {
             Thread {
                 ready.countDown()
-                start.await()
+                startGate.await()
                 repeat(50) {
                     if (sink.offer(snapshot())) accepted.incrementAndGet()
                 }
@@ -524,7 +524,7 @@ class FileDiagnosticSinkTest {
             assertTrue(writerEntered.await(2, TimeUnit.SECONDS))
             assertTrue(ready.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            start.countDown()
+            startGate.countDown()
             threads.forEach { it.join(2_000) }
             assertTrue("all admission threads must finish promptly", threads.none { it.isAlive })
             assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2_000L)
