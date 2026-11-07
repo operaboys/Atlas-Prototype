@@ -4,13 +4,13 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
-import kholinx.coroutines.async
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.*
-import org.atlas.prototype.taxonomy.DiagnosticCode
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -44,24 +44,41 @@ class ExecutionJournalRepositoryTest {
         repository = ExecutionJournalRepository(database)
     }
 
-    private fun execution(id: UUID = UUID.randomUUID(), eventId: UUID = UUID.randomUUID(), actionId: UUID? = null) =
-        snapshot(AtlasEvent(
-            eventId = eventId, occurredAtEpochMs = 1_700_000_000_000L,
-            scope = EventScope.EXECUTION, eventType = EventType.EXECUTION_PHASE_CHANGED,
-            source = ComponentCode.TERMUX_ADAPTER, actionId = actionId, executionId = id,
-            severity = EventSeverity.INFO, recordingClass = RecordingClass.P1,
-            phase = EventPhase.EXECUTING, diagnosticCode = DiagnosticCode.NONE,
-            payload = ExecutionAttributes(AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, 1)
-        ))
+    private fun execution(
+        id: UUID = UUID.randomUUID(),
+        eventId: UUID = UUID.randomUUID(),
+        actionId: UUID? = null
+    ) = snapshot(AtlasEvent(
+        eventId = eventId,
+        occurredAtEpochMs = 1_700_000_000_000L,
+        scope = EventScope.EXECUTION,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        source = ComponentCode.TERMUX_ADAPTER,
+        actionId = actionId,
+        executionId = id,
+        severity = EventSeverity.INFO,
+        recordingClass = RecordingClass.P1,
+        phase = EventPhase.EXECUTING,
+        diagnosticCode = DiagnosticCode.NONE,
+        payload = ExecutionAttributes(
+            AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, 1
+        )
+    ))
 
-    private fun action(id: UUID = UUID.randomUUID(), eventId: UUID = UUID.randomUUID())=
-        snapshot(AtlasEvent(
-            eventId = eventId, occurredAtEpochMs = 1_700_000_000_000L,
-            scope = EventScope.ACTION, eventType = EventType.ACTION_REQUESTED,
-            source = ComponentCode.ACTION_ENGINE, actionId = id,
-            severity = EventSeverity.INFO, recordingClass = RecordingClass.P1,
-            payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
-        ))
+    private fun action(
+        id: UUID = UUID.randomUUID(),
+        eventId: UUID = UUID.randomUUID()
+    ) = snapshot(AtlasEvent(
+        eventId = eventId,
+        occurredAtEpochMs = 1_700_000_000_000L,
+        scope = EventScope.ACTION,
+        eventType = EventType.ACTION_REQUESTED,
+        source = ComponentCode.ACTION_ENGINE,
+        actionId = id,
+        severity = EventSeverity.INFO,
+        recordingClass = RecordingClass.P1,
+        payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
+    ))
 
     private fun snapshot(event: AtlasEvent) =
         (SafeEventSnapshot.capture(event) as SnapshotResult.Accepted).snapshot
@@ -74,18 +91,26 @@ class ExecutionJournalRepositoryTest {
     }
 
     @Test fun actionAndExecutionStreamsHaveIndependentSequencesAndReads() = runBlocking {
-        val actionId = UUID.randomUUID(); val executionId = UUID.randomUUID()
-        assertEquals(JournalAppendResult.Appended(1), repository.append(action(actionId)))
-        assertEquals(JournalAppendResult.Appended(2), repository.append(action(actionId)))
-        assertEquals(JournalAppendResult.Appended(1), repository.append(execution(executionId)))
-        assertEquals(listOf(1L, 2L), (repository.readAction(actionId) as JournalReadResult.Success).records.map { it.sequence })
-        assertEquals(listOf(1L), (repository.readExecution(executionId) as JournalReadResult.Success).records.map { it.sequence })
+        val actionId = UUID.randomUUID()
+        val executionId = UUID.randomUUID()
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(action(actionId)))
+        assertEquals(JournalAppendResult.Appended(2L), repository.append(action(actionId)))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(executionId)))
+        assertEquals(
+            listOf(1L, 2L),
+            (repository.readAction(actionId) as JournalReadResult.Success).records.map { it.sequence }
+        )
+        assertEquals(
+            listOf(1L),
+            (repository.readExecution(executionId) as JournalReadResult.Success).records.map { it.sequence }
+        )
     }
 
     @Test fun executionPreservesOptionalActionCorrelation() = runBlocking {
-        val actionId = UUID.randomUUID(); val executionId = UUID.randomUUID()
+        val actionId = UUID.randomUUID()
+        val executionId = UUID.randomUUID()
         val event = execution(executionId, actionId = actionId)
-        assertEquals(JournalAppendResult.Appended(1), repository.append(event))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(event))
         val read = repository.readExecution(executionId) as JournalReadResult.Success
         assertEquals(actionId, read.records.single().snapshot.event.actionId)
         val row = database.executionJournalDao().findByEventId(event.event.eventId.toString())!!
@@ -94,34 +119,51 @@ class ExecutionJournalRepositoryTest {
         assertEquals(actionId.toString(), row.actionId)
     }
 
-    @Test fun eventIdIsGloballyUniqueAcrossStreamsAndSameStreamReplayIsIdempotent() = runBlocking {
-        val id = UUID.randomUUID(); val actionId = UUID.randomUUID()
-        val first = action(actionId, id)
-        assertEquals(JournalAppendResult.Appended(1), repository.append(first))
-        assertEquals(JournalAppendResult.Duplicate(1), repository.append(first))
-        assertEquals(JournalAppendResult.Conflict, repository.append(execution(eventId = id)))
+    @Test fun eventIdIsGlobalAcrossStreamsAndSameStreamReplayIsIdempotent() = runBlocking {
+        val eventId = UUID.randomUUID()
+        val actionId = UUID.randomUUID()
+        val executionId = UUID.randomUUID()
+        val first = action(actionId, eventId)
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(first))
+        assertEquals(JournalAppendResult.Duplicate(1L), repository.append(first))
+        assertEquals(
+            JournalAppendResult.Conflict,
+            repository.append(execution(executionId, eventId))
+        )
         assertEquals(1, repository.countForAction(actionId))
-        assertEquals(0, repository.countForExecution(execution(eventId = UUID.randomUUID()).event.executionId!!))
+        assertEquals(0, repository.countForExecution(executionId))
     }
 
     @Test fun applicationScopeIsRejectedAndDoesNotPersist() = runBlocking {
         val app = snapshot(AtlasEvent(
-            eventId = UUID.randomUUID(), occurredAtEpochMs = 1_700_000_000_000L,
-            scope = EventScope.APPLICATION, eventType = EventType.APP_LIFECYCLE,
-            source = ComponentCode.APPLICATION, severity = EventSeverity.INFO,
+            eventId = UUID.randomUUID(),
+            occurredAtEpochMs = 1_700_000_000_000L,
+            scope = EventScope.APPLICATION,
+            eventType = EventType.APP_LIFECYCLE,
+            source = ComponentCode.APPLICATION,
+            severity = EventSeverity.INFO,
             recordingClass = RecordingClass.P0,
             payload = LifecycleAttributes(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
         ))
-        assertEquals(JournalAppendResult.Rejected(JournalRejection.NON_JOURNAL_SCOPE), repository.append(app))
+        assertEquals(
+            JournalAppendResult.Rejected(JournalRejection.NON_JOURNAL_SCOPE),
+            repository.append(app)
+        )
         assertEquals(0, database.executionJournalDao().countAll())
     }
 
     @Test fun concurrentAppendsAllocateUniqueSequencesForBothStreamTypes() = runBlocking {
-        val executionIds = List(4) { UUID.randomUUID() }; val actionIds = List(4) { UUID.randomUUID() }
-        val results = (0 until 400).map { index -> async(Dispatchers.IO) {
-            if (index % 2 == 0) repository.append(execution(executionIds[(index / 2) % 4]))
-            else repository.append(action(actionIds[(index / 2) % 4]))
-        } }.awaitAll()
+        val executionIds = List(4) { UUID.randomUUID() }
+        val actionIds = List(4) { UUID.randomUUID() }
+        val results = (0 until 400).map { index ->
+            async(Dispatchers.IO) {
+                if (index % 2 == 0) {
+                    repository.append(execution(executionIds[(index / 2) % 4]))
+                } else {
+                    repository.append(action(actionIds[(index / 2) % 4]))
+                }
+            }
+        }.awaitAll()
         assertEquals(400, results.count { it is JournalAppendResult.Appended })
         executionIds.forEach { id ->
             val records = (repository.readExecution(id) as JournalReadResult.Success).records
@@ -142,12 +184,12 @@ class ExecutionJournalRepositoryTest {
         assertEquals(JournalAppendResult.Failed, repository.append(event))
         assertEquals(0, database.executionJournalDao().countAll())
         database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_journal_insert")
-        assertEquals(JournalAppendResult.Appended(1), repository.append(event))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(event))
     }
 
     @Test fun corruptedStreamMetadataIsRejectedOnRead() = runBlocking {
         val event = execution()
-        assertEquals(JournalAppendResult.Appended(1), repository.append(event))
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(event))
         database.openHelper.writableDatabase.execSQL(
             "UPDATE observability_journal_events SET streamId = 'mismatch' WHERE eventId = ?",
             arrayOf(event.event.eventId.toString())
@@ -157,12 +199,18 @@ class ExecutionJournalRepositoryTest {
 
     @Test fun restartPreservesRowsAndSequenceAndActiveDatabaseNameGuardStillRejects() = runBlocking {
         ownedDirectory = Files.createTempDirectory("atlas-journal-restart").toFile()
-        val file = File(ownedDirectory, "isolated-journal-test.db"); val id = UUID.randomUUID()
-        database.close(); openFile(file)
-        assertEquals(JournalAppendResult.Appended(1), repository.append(execution(id)))
-        database.close(); openFile(file)
-        assertEquals(listOf(1L), (repository.readExecution(id) as JournalReadResult.Success).records.map { it.sequence })
-        assertEquals(JournalAppendResult.Appended(2), repository.append(execution(id)))
+        val file = File(ownedDirectory, "isolated-journal-test.db")
+        val id = UUID.randomUUID()
+        database.close()
+        openFile(file)
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
+        database.close()
+        openFile(file)
+        assertEquals(
+            listOf(1L),
+            (repository.readExecution(id) as JournalReadResult.Success).records.map { it.sequence }
+        )
+        assertEquals(JournalAppendResult.Appended(2L), repository.append(execution(id)))
         assertFalse(JournalDatabaseNameGuard.isAllowed("atlas-executions.db"))
         assertFalse(JournalDatabaseNameGuard.isAllowed("../atlas-executions.db"))
         assertTrue(JournalDatabaseNameGuard.isAllowed("isolated-journal-test.db"))
@@ -170,8 +218,14 @@ class ExecutionJournalRepositoryTest {
 
     @Test fun readLimitRemainsBounded() = runBlocking {
         val id = UUID.randomUUID()
-        assertEquals(JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT), repository.readExecution(id, 0))
-        assertEquals(JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT), repository.readAction(id, ExecutionJournalRepository.MAX_READ_LIMIT + 1))
+        assertEquals(
+            JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT),
+            repository.readExecution(id, 0)
+        )
+        assertEquals(
+            JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT),
+            repository.readAction(id, ExecutionJournalRepository.MAX_READ_LIMIT + 1)
+        )
         assertEquals(JournalReadResult.Success(emptyList()), repository.readExecution(id, 1))
     }
 }
