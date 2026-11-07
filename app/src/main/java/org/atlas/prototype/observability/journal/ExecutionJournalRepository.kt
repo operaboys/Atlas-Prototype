@@ -55,6 +55,19 @@ class ExecutionJournalRepository(
             is SnapshotResult.Accepted -> captured.snapshot
             is SnapshotResult.Rejected -> return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
         }
+        return appendValidatedSnapshot(safeSnapshot)
+    }
+
+    /**
+     * Appends a snapshot that has already crossed SafeEventSnapshot.capture at a trusted
+     * dispatcher boundary. SafeEventSnapshot has a private constructor, so callers cannot
+     * manufacture an unvalidated instance. Public append() retains its own capture boundary.
+     */
+    internal suspend fun appendValidatedSnapshot(safeSnapshot: SafeEventSnapshot): JournalAppendResult {
+        val event = safeSnapshot.event
+        if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
+            return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
+        }
         if (event.scope != EventScope.EXECUTION) {
             return JournalAppendResult.Rejected(JournalRejection.NON_EXECUTION_SCOPE)
         }

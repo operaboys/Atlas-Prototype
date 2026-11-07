@@ -63,6 +63,7 @@ class FileDiagnosticSink(
         val writeFailures: Long,
         val coalesced: Long,
         val degradedDrops: Long,
+        val contentionDrops: Long,
         val degraded: Boolean
     )
 
@@ -89,6 +90,7 @@ class FileDiagnosticSink(
     private val writeFailures = AtomicLong()
     private val coalescedDrops = AtomicLong()
     private val degradedQueueDrops = AtomicLong()
+    private val contentionDrops = AtomicLong()
     private val worker = Thread(::drain, "atlas-file-diagnostic-sink").apply {
         isDaemon = true
         start()
@@ -125,7 +127,10 @@ class FileDiagnosticSink(
         }
 
         val entry = Entry(encoded, priority(snapshot), progressKey(snapshot))
-        offerLock.lock()
+        if (!offerLock.tryLock()) {
+            contentionDrops.incrementAndGet()
+            return false
+        }
         try {
             if (closed.get() || degraded.get()) {
                 rejectedDrops.incrementAndGet()
@@ -171,6 +176,7 @@ class FileDiagnosticSink(
         writeFailures = writeFailures.get(),
         coalesced = coalescedDrops.get(),
         degradedDrops = degradedQueueDrops.get(),
+        contentionDrops = contentionDrops.get(),
         degraded = degraded.get()
     )
 

@@ -16,6 +16,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 
 class FileDiagnosticSinkTest {
     private fun snapshot(
@@ -465,4 +466,27 @@ class FileDiagnosticSinkTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun offerDropsImmediatelyWhenAdmissionLockIsContended() {
+        val directory = Files.createTempDirectory("atlas-file-sink-contention").toFile()
+        val sink = FileDiagnosticSink(directory)
+        val field = FileDiagnosticSink::class.java.getDeclaredField("offerLock").apply {
+            isAccessible = true
+        }
+        val lock = field.get(sink) as ReentrantLock
+        try {
+            lock.lock()
+            val started = System.nanoTime()
+            assertFalse(sink.offer(snapshot()))
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            assertTrue("contended admission must not wait for the lock", elapsedMs < 100L)
+            assertEquals(1L, sink.dropCounts().contentionDrops)
+        } finally {
+            if (lock.isHeldByCurrentThread) lock.unlock()
+            sink.close()
+            directory.deleteRecursively()
+        }
+    }
+
 }

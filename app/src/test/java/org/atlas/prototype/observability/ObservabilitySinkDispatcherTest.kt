@@ -1,0 +1,203 @@
+package org.atlas.prototype.observability
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.atlas.prototype.observability.codec.AtlasEventCodec
+import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotResult
+import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
+import org.atlas.prototype.observability.journal.ExecutionJournalRepository
+import org.atlas.prototype.observability.journal.JournalAppendResult
+import org.atlas.prototype.observability.journal.JournalReadResult
+import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.sink.FileDiagnosticSink
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ObservabilitySinkDispatcherTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var database: ExecutionJournalDatabase
+    private lateinit var journal: ExecutionJournalRepository
+    private lateinit var directory: File
+    private lateinit var fileSink: FileDiagnosticSink
+
+    @Before
+    fun setUp() {
+        database = Room.inMemoryDatabaseBuilder(context, ExecutionJournalDatabase::class.java)
+            .allowMainThreadQueries().build()
+        journal = ExecutionJournalRepository(database)
+        directory = Files.createTempDirectory("atlas-d1-dispatcher").toFile()
+        fileSink = FileDiagnosticSink(directory)
+    }
+
+    @After
+    fun tearDown() {
+        if (::fileSink.isInitialized) fileSink.close()
+        if (::database.isInitialized && database.isOpen) database.close()
+        if (::directory.isInitialized) directory.deleteRecursively()
+    }
+
+    private fun event(
+        eventId: UUID = UUID.randomUUID(),
+        executionId: UUID = UUID.randomUUID(),
+        recordingClass: RecordingClass = RecordingClass.P1,
+        contractVersion: Int = AtlasEvent.CURRENT_CONTRACT_VERSION
+    ) = AtlasEvent(
+        contractVersion = contractVersion,
+        eventId = eventId,
+        occurredAtEpochMs = 1_700_000_000_000L,
+        scope = EventScope.EXECUTION,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        source = ComponentCode.TERMUX_ADAPTER,
+        executionId = executionId,
+        severity = EventSeverity.INFO,
+        recordingClass = recordingClass,
+        phase = EventPhase.EXECUTING,
+        diagnosticCode = DiagnosticCode.NONE,
+        payload = ExecutionAttributes(
+            adapterCode = AdapterCode.FAKE,
+            executionPhase = ExecutionPhase.RUNNING,
+            dispatchState = DispatchState.DISPATCHED,
+            attempt = 1
+        )
+    )
+
+    private fun persistedText(): String =
+        directory.listFiles().orEmpty().filter { it.isFile }
+            .joinToString("\n") { it.readText(StandardCharsets.US_ASCII) }
+            .lineSequence().filter { it.isNotBlank() }
+            .map { String(Base64.getDecoder().decode(it), StandardCharsets.UTF_8) }
+            .joinToString("\n")
+
+    private fun await(description: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(description, condition())
+    }
+
+    @Test
+    fun oneCapturedSafeEventReachesBothRealSinksWithCanonicalPayload() = runBlocking {
+        val canonicalEvent = event()
+        val expected = (SafeEventSnapshot.capture(canonicalEvent) as SnapshotResult.Accepted).snapshot
+        val result = ObservabilitySinkDispatcher(fileSink, journal).dispatch(canonicalEvent)
+        assertTrue(result is ObservabilityDispatchResult.Dispatched)
+        val dispatched = result as ObservabilityDispatchResult.Dispatched
+        assertEquals(FileAdmissionResult.ACCEPTED, dispatched.file)
+        assertEquals(JournalAppendResult.Appended(1L), dispatched.journal)
+        await("file sink should persist the event") { persistedText().contains("eventId=${canonicalEvent.eventId}") }
+
+        val row = database.executionJournalDao().findByEventId(canonicalEvent.eventId.toString())
+        assertNotNull(row)
+        val filePayload = persistedText().trim()
+        val journalPayload = row!!.encodedEvent
+        assertEquals(AtlasEventCodec.encode(expected), filePayload)
+        assertEquals(filePayload, journalPayload)
+        assertEquals(canonicalEvent.eventId, dispatched.eventId)
+    }
+
+    @Test
+    fun fileAdmissionExceptionDoesNotSuppressJournalAttempt() = runBlocking {
+        val calls = AtomicInteger()
+        val dispatcher = ObservabilitySinkDispatcher(
+            fileOffer = { throw IOException("D1_FILE_FAILURE_SENTINEL") },
+            journalAppend = { snapshot ->
+                calls.incrementAndGet()
+                journal.appendValidatedSnapshot(snapshot)
+            }
+        )
+        val result = dispatcher.dispatch(event()) as ObservabilityDispatchResult.Dispatched
+        assertEquals(FileAdmissionResult.FAILED, result.file)
+        assertEquals(JournalAppendResult.Appended(1L), result.journal)
+        assertEquals(1, calls.get())
+        assertFalse(database.executionJournalDao().findByEventId(result.eventId.toString())!!.encodedEvent
+            .contains("D1_FILE_FAILURE_SENTINEL"))
+    }
+
+    @Test
+    fun journalFailureDoesNotSuppressFilePersistence() = runBlocking {
+        val sentinel = "D1_JOURNAL_FAILURE_SENTINEL"
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER d1_fail_journal_insert
+            BEFORE INSERT ON observability_execution_events
+            BEGIN
+                SELECT RAISE(ABORT, '$sentinel');
+            END
+            """.trimIndent()
+        )
+        val result = ObservabilitySinkDispatcher(fileSink, journal).dispatch(event())
+            as ObservabilityDispatchResult.Dispatched
+        assertEquals(FileAdmissionResult.ACCEPTED, result.file)
+        assertEquals(JournalAppendResult.Failed, result.journal)
+        await("file sink should persist despite journal failure") {
+            persistedText().contains("eventId=${result.eventId}")
+        }
+        assertFalse(persistedText().contains(sentinel))
+        assertEquals(0, database.executionJournalDao().countAll())
+    }
+
+    @Test
+    fun duplicateJournalEventRemainsTypedAndDoesNotDuplicateJournalRows() = runBlocking {
+        val canonicalEvent = event()
+        val dispatcher = ObservabilitySinkDispatcher(fileSink, journal)
+        val first = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Dispatched
+        val second = dispatcher.dispatch(canonicalEvent) as ObservabilityDispatchResult.Dispatched
+        assertEquals(JournalAppendResult.Appended(1L), first.journal)
+        assertEquals(JournalAppendResult.Duplicate(1L), second.journal)
+        assertEquals(1, database.executionJournalDao().countAll())
+    }
+
+    @Test
+    fun rejectedAndMalformedEventsReachNeitherSink() = runBlocking {
+        val fileCalls = AtomicInteger()
+        val journalCalls = AtomicInteger()
+        val dispatcher = ObservabilitySinkDispatcher(
+            fileOffer = { fileCalls.incrementAndGet(); true },
+            journalAppend = { journalCalls.incrementAndGet(); JournalAppendResult.Appended(1L) }
+        )
+        val rejected = dispatcher.dispatch(event(recordingClass = RecordingClass.P2))
+        val rejectedP3 = dispatcher.dispatch(event(recordingClass = RecordingClass.P3))
+        val malformed = dispatcher.dispatch(event(contractVersion = 999))
+        assertTrue(rejected is ObservabilityDispatchResult.Rejected)
+        assertTrue(rejectedP3 is ObservabilityDispatchResult.Rejected)
+        assertTrue(malformed is ObservabilityDispatchResult.Rejected)
+        assertEquals(0, fileCalls.get())
+        assertEquals(0, journalCalls.get())
+    }
+
+    @Test
+    fun cancellationPropagatesAfterFileAdmissionWithoutPretendingAtomicity() = runBlocking {
+        val dispatcher = ObservabilitySinkDispatcher(
+            fileOffer = fileSink::offer,
+            journalAppend = { throw CancellationException("D1_TEST_CANCELLATION") }
+        )
+        try {
+            dispatcher.dispatch(event())
+            fail("cancellation must propagate")
+        } catch (_: CancellationException) {
+            // Expected: the file admission may already have happened; no cross-sink atomicity.
+        }
+        await("file delivery may remain after journal cancellation") {
+            persistedText().contains("eventId=")
+        }
+    }
+}
