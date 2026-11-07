@@ -108,7 +108,16 @@ class ExecutionJournalRepository(
             val records = ArrayList<JournalRecord>(rows.size)
             for (row in rows) {
                 when (val decoded = AtlasEventCodec.decode(row.encodedEvent)) {
-                    is DecodeResult.Accepted -> records += JournalRecord(row.sequence, decoded.snapshot)
+                    is DecodeResult.Accepted -> {
+                        val event = decoded.snapshot.event
+                        if (row.sequence <= 0L ||
+                            event.eventId.toString() != row.eventId ||
+                            event.scope != EventScope.EXECUTION ||
+                            event.executionId?.toString() != row.executionId ||
+                            event.actionId != null
+                        ) return JournalReadResult.Failed
+                        records += JournalRecord(row.sequence, decoded.snapshot)
+                    }
                     DecodeResult.Invalid -> return JournalReadResult.Failed
                 }
             }
