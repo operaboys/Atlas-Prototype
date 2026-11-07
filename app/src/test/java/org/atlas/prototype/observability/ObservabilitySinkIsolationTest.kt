@@ -12,6 +12,7 @@ import org.atlas.prototype.observability.journal.JournalAppendResult
 import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
+import org.atlas.prototype.observability.sink.FileAdmissionOutcome
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.*
@@ -99,7 +100,7 @@ class ObservabilitySinkIsolationTest {
         )
 
         try {
-            assertTrue(fileSink.offer(event))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, fileSink.offer(event))
             await("file sink should report its own degraded state") {
                 fileSink.dropCounts().degraded
             }
@@ -138,7 +139,7 @@ class ObservabilitySinkIsolationTest {
             assertEquals(JournalAppendResult.Failed, journal.append(event))
             assertEquals(0, database.executionJournalDao().countAll())
 
-            assertTrue(fileSink.offer(event))
+            assertEquals(FileAdmissionOutcome.ACCEPTED, fileSink.offer(event))
             await("file sink should persist despite journal failure") {
                 persistedText().contains("eventId=${event.event.eventId}")
             }
