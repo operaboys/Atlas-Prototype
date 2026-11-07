@@ -86,6 +86,12 @@ class FileDiagnosticSink(
             Base64.getEncoder().encode(bytes).let { encodedBytes ->
                 (String(encodedBytes, StandardCharsets.US_ASCII) + "\n")
                     .toByteArray(StandardCharsets.US_ASCII)
+                    .also {
+                        if (it.size.toLong() > config.maxFileBytes) {
+                            rejectedDrops.incrementAndGet()
+                            return false
+                        }
+                    }
             }
         } catch (_: Exception) {
             rejectedDrops.incrementAndGet()
