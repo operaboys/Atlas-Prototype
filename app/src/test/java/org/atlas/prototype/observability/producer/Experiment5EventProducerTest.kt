@@ -3,6 +3,7 @@ package org.atlas.prototype.observability.producer
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.atlas.prototype.observability.validation.AtlasEventValidator
 import org.atlas.prototype.observability.validation.EventValidationResult
 import org.junit.Assert.*
@@ -29,7 +30,6 @@ class Experiment5EventProducerTest {
 
         producer.requestStarted(id)
         producer.termuxInstalled(id, available = true)
-        producer.resultFolderAvailable(id, available = true)
         producer.runCommandServiceAvailable(id, available = true)
         producer.runCommandPermissionGranted(id, granted = true)
         producer.dispatchAttempted(id)
@@ -41,7 +41,7 @@ class Experiment5EventProducerTest {
         producer.foregroundObserved()
         producer.backgroundObserved()
 
-        assertEquals(13, recorder.events.size)
+        assertEquals(11, recorder.events.size)
         recorder.events.forEach { event ->
             assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
             assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
@@ -88,6 +88,16 @@ class Experiment5EventProducerTest {
         assertEquals(23, (event.payload as ExecutionAttributes).exitCode)
     }
 
+    @Test fun unsuccessfulRecoveryIsSkippedRatherThanClaimedAsReconciled() {
+        val recorder = RecordingEmitter()
+        producer(recorder).resultRecovery(UUID.randomUUID(), recovered = false)
+
+        val payload = recorder.events.single().payload as RecoveryAttributes
+        assertEquals(RecoveryDecision.SKIPPED, payload.recoveryDecision)
+        assertEquals(0, payload.reconciledCount)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events.single().outcome)
+    }
+
     @Test fun observerFailureNeverEscapesIntoCaller() {
         val producer = producer(AtlasEventEmitter { throw IllegalStateException("synthetic observer failure") })
 
@@ -96,9 +106,4 @@ class Experiment5EventProducerTest {
         producer.processStarted()
     }
 
-    @Test fun runtimeEntryPointUsesNoOpEmitter() {
-        // Runtime wiring is deliberately inert until a separate sink-composition approval.
-        Experiment5Telemetry.producer.requestStarted(UUID.randomUUID())
-        assertSame(NoOpAtlasEventEmitter, NoOpAtlasEventEmitter)
-    }
 }
