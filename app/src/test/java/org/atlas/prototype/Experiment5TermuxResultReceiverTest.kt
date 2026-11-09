@@ -5,6 +5,13 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
+import org.atlas.prototype.observability.model.EventOutcome
+import org.atlas.prototype.observability.model.EventPhase
+import org.atlas.prototype.observability.model.EventType
+import org.atlas.prototype.observability.producer.AtlasEventEmitter
+import org.atlas.prototype.observability.producer.Experiment5EventProducer
+import org.atlas.prototype.observability.producer.Experiment5Telemetry
+import org.atlas.prototype.observability.model.ExecutionAttributes
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,21 +32,30 @@ class Experiment5TermuxResultReceiverTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
 
+    private val events = mutableListOf<org.atlas.prototype.observability.model.AtlasEvent>()
+
     @After
-    fun clearResultObserver() {
+    fun clearTestHooks() {
         PrototypeResultStore.onResult = null
+        Experiment5Telemetry.producer = Experiment5EventProducer()
     }
 
     @Test
     fun callbackWithNoResultFieldsPublishesUnknownResultMessage() {
         val published = mutableListOf<String>()
         PrototypeResultStore.onResult = published::add
-        val intent = callbackIntent(UUID.randomUUID())
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        val intent = callbackIntent(executionId)
 
         TermuxResultReceiver().onReceive(context, intent)
 
         assertEquals(1, published.size)
         assertTrue(published.single().contains("output fields were not recognized"))
+        assertEquals(1, events.size)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, events.single().phase)
+        assertEquals(EventOutcome.UNKNOWN, events.single().outcome)
+        assertEquals(executionId, events.single().executionId)
     }
 
     @Test
@@ -79,9 +95,10 @@ class Experiment5TermuxResultReceiverTest {
     }
 
     @Test
-    fun callbackWithoutValidExecutionIdDoesNotExposePayloadFields() {
+    fun callbackWithoutValidExecutionIdDoesNotExposePayloadFieldsOrEmitTelemetry() {
         val published = mutableListOf<String>()
         PrototypeResultStore.onResult = published::add
+        installRecordingProducer()
         val intent = Intent()
             .putExtra("stdout", "must not be surfaced without execution identity")
 
@@ -90,6 +107,49 @@ class Experiment5TermuxResultReceiverTest {
         assertEquals(1, published.size)
         assertTrue(published.single().contains("without a valid execution identifier"))
         assertTrue(!published.single().contains("must not be surfaced"))
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun nonzeroExitCodeEmitsCallbackReceiptThenAuthoritativeExecutionFailure() {
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        val intent = callbackIntent(executionId)
+            .putExtra("stdout", "synthetic failure output")
+            .putExtra("exitCode", 23)
+
+        TermuxResultReceiver().onReceive(context, intent)
+
+        assertEquals(2, events.size)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(executionId, events[0].executionId)
+        assertEquals(EventType.EXECUTION_FAILED, events[1].eventType)
+        assertEquals(EventOutcome.FAILURE, events[1].outcome)
+        assertEquals(23, (events[1].payload as ExecutionAttributes).exitCode)
+    }
+
+    @Test
+    fun zeroExitCodeEmitsCallbackReceiptThenExecutionCompleted() {
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        val intent = callbackIntent(executionId)
+            .putExtra("stdout", "synthetic success output")
+            .putExtra("exitCode", 0)
+
+        TermuxResultReceiver().onReceive(context, intent)
+
+        assertEquals(2, events.size)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(EventType.EXECUTION_COMPLETED, events[1].eventType)
+        assertEquals(EventOutcome.SUCCESS, events[1].outcome)
+        assertEquals(executionId, events[1].executionId)
+    }
+
+    private fun installRecordingProducer() {
+        Experiment5Telemetry.producer = Experiment5EventProducer(
+            emitter = AtlasEventEmitter { events += it },
+            nowEpochMs = { 1_800_000_000_000L }
+        )
     }
 
     private fun callbackIntent(executionId: UUID): Intent =
