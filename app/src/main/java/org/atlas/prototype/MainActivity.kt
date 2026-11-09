@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
         cancelPendingTimeout()
         running = true
         prefs.edit().putString("latest_execution_id", executionId.toString()).apply()
-        val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
+        val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId.toString()) } catch (e: Exception) {
             running = false
             output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
             // Exception details remain presentation-only.
