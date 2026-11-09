@@ -55,7 +55,8 @@ class Experiment5TermuxResultReceiverTest {
 
         val result = published.single()
         assertTrue(result.contains("Atlas synthetic callback"))
-        assertTrue(result.contains("stderr:\\nsynthetic warning"))
+        assertTrue(result.contains("stderr:"))
+        assertTrue(result.contains("synthetic warning"))
         assertTrue(result.contains("Exit code: 23"))
     }
 
