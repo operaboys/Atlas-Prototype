@@ -1,0 +1,162 @@
+package org.atlas.prototype.observability.producer
+
+import java.util.UUID
+import org.atlas.prototype.observability.model.AtlasEvent
+import org.atlas.prototype.observability.model.DispatchState
+import org.atlas.prototype.observability.model.EventOutcome
+import org.atlas.prototype.observability.model.EventPhase
+import org.atlas.prototype.observability.model.EventType
+import org.atlas.prototype.observability.model.ExecutionAttributes
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Experiment5ExecutionCoordinatorTest {
+    private class Recorder : AtlasEventEmitter {
+        val events = mutableListOf<AtlasEvent>()
+        override fun emit(event: AtlasEvent) { events += event }
+    }
+
+    private class Steps(
+        var folder: Boolean = true,
+        var termux: Boolean = true,
+        var directory: Boolean = true,
+        var service: Boolean = true,
+        var permission: Boolean = true,
+        var dispatchResult: Experiment5DispatchResult = Experiment5DispatchResult.Accepted
+    ) : Experiment5ExecutionSteps {
+        val calls = mutableListOf<String>()
+        override fun resultFolderConfigured(): Boolean { calls += "folder"; return folder }
+        override fun termuxInstalled(): Boolean { calls += "termux"; return termux }
+        override fun prepareResultDirectory(): Boolean { calls += "directory"; return directory }
+        override fun runCommandServiceAvailable(): Boolean { calls += "service"; return service }
+        override fun runCommandPermissionGranted(): Boolean { calls += "permission"; return permission }
+        override fun dispatch(): Experiment5DispatchResult { calls += "dispatch"; return dispatchResult }
+    }
+
+    private fun producer(recorder: Recorder) = Experiment5EventProducer(
+        emitter = recorder,
+        nowEpochMs = { 1_800_000_000_000L }
+    )
+
+    private fun assertTerminalRejection(recorder: Recorder, id: UUID) {
+        val terminal = recorder.events.last()
+        assertEquals(id, terminal.executionId)
+        assertEquals(EventType.EXECUTION_PHASE_CHANGED, terminal.eventType)
+        assertEquals(EventPhase.FAILED, terminal.phase)
+        assertEquals(EventOutcome.REJECTED, terminal.outcome)
+        val attributes = terminal.payload as ExecutionAttributes
+        assertEquals(DispatchState.NOT_STARTED, attributes.dispatchState)
+    }
+
+    @Test
+    fun missingResultFolderClosesRequestedAttemptWithoutCheckingTermux() {
+        val recorder = Recorder()
+        val steps = Steps(folder = false)
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED),
+            result
+        )
+        assertEquals(listOf("folder"), steps.calls)
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun missingTermuxClosesAttemptAfterRecordingIntegrationCheck() {
+        val recorder = Recorder()
+        val steps = Steps(termux = false)
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.TERMUX_NOT_INSTALLED),
+            result
+        )
+        assertEquals(listOf("folder", "termux"), steps.calls)
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun resultDirectoryFailureClosesAttemptBeforeServiceChecks() {
+        val recorder = Recorder()
+        val steps = Steps(directory = false)
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED),
+            result
+        )
+        assertEquals(listOf("folder", "termux", "directory"), steps.calls)
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun unavailableRunCommandServiceClosesAttempt() {
+        val recorder = Recorder()
+        val steps = Steps(service = false)
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE),
+            result
+        )
+        assertEquals(listOf("folder", "termux", "directory", "service"), steps.calls)
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun deniedRunCommandPermissionClosesAttemptWithoutDispatch() {
+        val recorder = Recorder()
+        val steps = Steps(permission = false)
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED),
+            result
+        )
+        assertEquals(listOf("folder", "termux", "directory", "service", "permission"), steps.calls)
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun acceptedDispatchIsRecordedSeparatelyFromExecutionCompletion() {
+        val recorder = Recorder()
+        val steps = Steps()
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(Experiment5ExecutionResult.Accepted, result)
+        assertEquals(listOf("folder", "termux", "directory", "service", "permission", "dispatch"), steps.calls)
+        assertEquals(EventType.EXECUTION_DISPATCHED, recorder.events.last().eventType)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events.last().outcome)
+        assertTrue(recorder.events.all { it.executionId == id })
+    }
+
+    @Test
+    fun synchronousDispatchRejectionIsTerminalAndCorrelated() {
+        val recorder = Recorder()
+        val steps = Steps(dispatchResult = Experiment5DispatchResult.Rejected(securityRejection = true))
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.DISPATCH_SECURITY_REJECTED),
+            result
+        )
+        assertTerminalRejection(recorder, id)
+        assertEquals(DispatchState.REJECTED, (recorder.events.last().payload as ExecutionAttributes).dispatchState)
+    }
+}
