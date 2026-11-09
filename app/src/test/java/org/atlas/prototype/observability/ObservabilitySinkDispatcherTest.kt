@@ -269,19 +269,30 @@ class ObservabilitySinkDispatcherTest {
             fileOffer = { fileCalls.incrementAndGet(); FileAdmissionOutcome.ACCEPTED },
             journalAppend = { journalCalls.incrementAndGet(); JournalAppendResult.Appended(1L) }
         )
-        val unsafe = event().copy(
-            eventType = EventType.DIAGNOSTIC_ERROR,
-            severity = EventSeverity.ERROR,
-            diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
-            payload = DiagnosticErrorAttributes(
-                ExceptionKind.ILLEGAL_STATE, emptyList(),
-                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
-                DiagnosticCode.EXECUTION_FAILED, retryable = false
+        val rejected = listOf(
+            RecordingClass.USER_VISIBLE,
+            RecordingClass.DIAGNOSTIC,
+            RecordingClass.DEVELOPER_DEBUG
+        ).map { channel ->
+            val unsafe = event(recordingClass = channel).copy(
+                eventType = EventType.DIAGNOSTIC_ERROR,
+                severity = EventSeverity.ERROR,
+                diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+                payload = DiagnosticErrorAttributes(
+                    ExceptionKind.ILLEGAL_STATE, emptyList(),
+                    listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                    DiagnosticCode.EXECUTION_FAILED, retryable = false
+                )
             )
-        )
-        val rejected = dispatcher.dispatch(unsafe)
+            dispatcher.dispatch(unsafe)
+        }
         val malformed = dispatcher.dispatch(event(contractVersion = 999))
-        assertTrue(rejected is ObservabilityDispatchResult.Rejected)
+        rejected.forEachIndexed { index, result ->
+            assertTrue(
+                "unsafe metadata must be rejected for ${listOf(RecordingClass.USER_VISIBLE, RecordingClass.DIAGNOSTIC, RecordingClass.DEVELOPER_DEBUG)[index]}",
+                result is ObservabilityDispatchResult.Rejected
+            )
+        }
         assertTrue(malformed is ObservabilityDispatchResult.Rejected)
         assertEquals(0, fileCalls.get())
         assertEquals(0, journalCalls.get())

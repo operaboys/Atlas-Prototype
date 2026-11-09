@@ -36,18 +36,25 @@ class SafeEventSnapshotTest {
         }
     }
 
-    @Test fun rejectsStructuredFrameOutsidePrivacyAllowList() {
-        val unsafe = event(RecordingClass.DIAGNOSTIC).copy(
-            payload = DiagnosticErrorAttributes(
-                ExceptionKind.ILLEGAL_STATE, emptyList(),
-                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
-                DiagnosticCode.EXECUTION_FAILED, retryable = false
+    @Test fun rejectsStructuredFrameOutsidePrivacyAllowListForEveryRecordingChannel() {
+        listOf(
+            RecordingClass.USER_VISIBLE,
+            RecordingClass.DIAGNOSTIC,
+            RecordingClass.DEVELOPER_DEBUG
+        ).forEach { channel ->
+            val unsafe = event(channel).copy(
+                payload = DiagnosticErrorAttributes(
+                    ExceptionKind.ILLEGAL_STATE, emptyList(),
+                    listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                    DiagnosticCode.EXECUTION_FAILED, retryable = false
+                )
             )
-        )
-        assertEquals(
-            SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED),
-            SafeEventSnapshot.capture(unsafe)
-        )
+            assertEquals(
+                "privacy policy must reject unsafe frames for $channel",
+                SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED),
+                SafeEventSnapshot.capture(unsafe)
+            )
+        }
     }
 
     @Test fun snapshotDefensivelyCopiesDiagnosticLists() {

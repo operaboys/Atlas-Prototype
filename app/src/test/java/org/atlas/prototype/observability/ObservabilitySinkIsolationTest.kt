@@ -154,19 +154,35 @@ class ObservabilitySinkIsolationTest {
     }
 
     @Test
-    fun disallowedStructuredMetadataIsRejectedBeforeEitherSinkCanPersistIt() = runBlocking {
-        val unsafe = snapshot().event.copy(
-            eventType = EventType.DIAGNOSTIC_ERROR,
-            severity = EventSeverity.ERROR,
-            diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
-            payload = DiagnosticErrorAttributes(
-                ExceptionKind.ILLEGAL_STATE, emptyList(),
-                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
-                DiagnosticCode.EXECUTION_FAILED, retryable = false
-            )
-        )
-        assertTrue(SafeEventSnapshot.capture(unsafe) is SnapshotResult.Rejected)
-        assertEquals(0, database.executionJournalDao().countAll())
-        assertTrue(directory.listFiles().orEmpty().none { it.isFile && it.length() > 0L })
+    fun disallowedStructuredMetadataIsRejectedBeforeEitherSinkForEveryRecordingChannel() = runBlocking {
+        val fileSink = FileDiagnosticSink(directory)
+        try {
+            val dispatcher = ObservabilitySinkDispatcher(fileSink, journal)
+            listOf(
+                RecordingClass.USER_VISIBLE,
+                RecordingClass.DIAGNOSTIC,
+                RecordingClass.DEVELOPER_DEBUG
+            ).forEach { channel ->
+                val unsafe = snapshot().event.copy(
+                    recordingClass = channel,
+                    eventType = EventType.DIAGNOSTIC_ERROR,
+                    severity = EventSeverity.ERROR,
+                    diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+                    payload = DiagnosticErrorAttributes(
+                        ExceptionKind.ILLEGAL_STATE, emptyList(),
+                        listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                        DiagnosticCode.EXECUTION_FAILED, retryable = false
+                    )
+                )
+                assertTrue(
+                    "unsafe metadata must be rejected for $channel",
+                    dispatcher.dispatch(unsafe) is ObservabilityDispatchResult.Rejected
+                )
+            }
+            assertEquals(0, database.executionJournalDao().countAll())
+            assertTrue(directory.listFiles().orEmpty().none { it.isFile && it.length() > 0L })
+        } finally {
+            fileSink.close()
+        }
     }
 }
