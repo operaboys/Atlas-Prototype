@@ -1,5 +1,6 @@
 package org.atlas.prototype
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -27,7 +28,7 @@ import org.robolectric.annotation.Config
  * they do not start Termux, dispatch RUN_COMMAND, or touch the app database.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class Experiment5TermuxResultReceiverTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
