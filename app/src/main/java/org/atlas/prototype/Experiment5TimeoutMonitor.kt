@@ -49,7 +49,7 @@ internal object Experiment5TimeoutMonitor {
     internal fun hasPendingExecution(executionId: UUID): Boolean =
         pendingExecutionId == executionId
 
-    private fun cancelPending() {
+    internal fun cancelPending() {
         pendingRunnable?.let(handler::removeCallbacks)
         pendingRunnable = null
         pendingExecutionId = null
