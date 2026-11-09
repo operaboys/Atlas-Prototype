@@ -23,15 +23,25 @@ class Experiment5ExecutionCoordinatorTest {
         var directory: Boolean = true,
         var service: Boolean = true,
         var permission: Boolean = true,
-        var dispatchResult: Experiment5DispatchResult = Experiment5DispatchResult.Accepted
+        var dispatchResult: Experiment5DispatchResult = Experiment5DispatchResult.Accepted,
+        var throwsAt: String? = null
     ) : Experiment5ExecutionSteps {
         val calls = mutableListOf<String>()
-        override fun resultFolderConfigured(): Boolean { calls += "folder"; return folder }
-        override fun termuxInstalled(): Boolean { calls += "termux"; return termux }
-        override fun prepareResultDirectory(): Boolean { calls += "directory"; return directory }
-        override fun runCommandServiceAvailable(): Boolean { calls += "service"; return service }
-        override fun runCommandPermissionGranted(): Boolean { calls += "permission"; return permission }
-        override fun dispatch(): Experiment5DispatchResult { calls += "dispatch"; return dispatchResult }
+        private fun check(name: String, value: Boolean): Boolean {
+            calls += name
+            if (throwsAt == name) throw IllegalStateException("synthetic $name failure")
+            return value
+        }
+        override fun resultFolderConfigured(): Boolean = check("folder", folder)
+        override fun termuxInstalled(): Boolean = check("termux", termux)
+        override fun prepareResultDirectory(): Boolean = check("directory", directory)
+        override fun runCommandServiceAvailable(): Boolean = check("service", service)
+        override fun runCommandPermissionGranted(): Boolean = check("permission", permission)
+        override fun dispatch(): Experiment5DispatchResult {
+            calls += "dispatch"
+            if (throwsAt == "dispatch") throw SecurityException("synthetic dispatch failure")
+            return dispatchResult
+        }
     }
 
     private fun producer(recorder: Recorder) = Experiment5EventProducer(
@@ -127,6 +137,36 @@ class Experiment5ExecutionCoordinatorTest {
         )
         assertEquals(listOf("folder", "termux", "directory", "service", "permission"), steps.calls)
         assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun throwingServicePreflightIsClassifiedAsRejectedAndClosesAttempt() {
+        val recorder = Recorder()
+        val steps = Steps(throwsAt = "service")
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE),
+            result
+        )
+        assertTerminalRejection(recorder, id)
+    }
+
+    @Test
+    fun thrownSecurityExceptionDuringDispatchBecomesExplicitDispatchRejection() {
+        val recorder = Recorder()
+        val steps = Steps(throwsAt = "dispatch")
+        val id = UUID.randomUUID()
+
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).execute(id, steps)
+
+        assertEquals(
+            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.DISPATCH_SECURITY_REJECTED),
+            result
+        )
+        assertTerminalRejection(recorder, id, DispatchState.REJECTED)
     }
 
     @Test
