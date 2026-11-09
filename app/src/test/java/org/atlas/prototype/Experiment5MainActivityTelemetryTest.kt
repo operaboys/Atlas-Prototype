@@ -2,6 +2,7 @@ package org.atlas.prototype
 
 import android.app.Application
 import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.atlas.prototype.observability.model.AtlasEvent
@@ -43,6 +44,9 @@ class Experiment5MainActivityTelemetryTest {
             emitter = AtlasEventEmitter { events += it },
             nowEpochMs = { 1_800_000_000_000L }
         )
+        ApplicationProvider.getApplicationContext<Application>()
+            .getSharedPreferences("termux_result_files", Application.MODE_PRIVATE)
+            .edit().clear().commit()
         val id = UUID.randomUUID()
         val first = Robolectric.buildActivity(MainActivity::class.java)
         first.create().start().resume()
