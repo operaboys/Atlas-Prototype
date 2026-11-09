@@ -1,14 +1,14 @@
 package org.atlas.prototype.observability.model
 
 enum class EventScope { APPLICATION, ACTION, EXECUTION }
-enum class EventSeverity { TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL }
-enum class RecordingClass { P0, P1, P2, P3 }
+enum class EventSeverity { DEBUG, INFO, WARNING, ERROR, CRITICAL }
+enum class RecordingClass { USER_VISIBLE, DIAGNOSTIC, DEVELOPER_DEBUG }
 enum class EventPhase {
     REQUESTED, ACCEPTED, VALIDATING, DISPATCHING, EXECUTING, WAITING,
     CALLBACK_RECEIVED, COMPLETING, COMPLETED, FAILED, CANCELLED,
     RECOVERING, RECOVERED, UNKNOWN
 }
-enum class EventOutcome { SUCCESS, FAILURE, UNKNOWN, CANCELLED }
+enum class EventOutcome { SUCCESS, FAILURE, REJECTED, CANCELLED, UNKNOWN, PARTIAL, TIMED_OUT, NOT_APPLICABLE }
 
 enum class PayloadKind {
     LIFECYCLE, ACTION, EXECUTION, INTEGRATION_CHECK, RECOVERY,

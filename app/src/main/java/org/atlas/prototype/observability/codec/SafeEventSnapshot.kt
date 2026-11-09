@@ -2,7 +2,7 @@ package org.atlas.prototype.observability.codec
 
 import org.atlas.prototype.observability.model.AtlasEvent
 import org.atlas.prototype.observability.model.DiagnosticErrorAttributes
-import org.atlas.prototype.observability.model.RecordingClass
+import org.atlas.prototype.observability.privacy.EventPrivacyPolicy
 import org.atlas.prototype.observability.validation.AtlasEventValidator
 import org.atlas.prototype.observability.validation.EventValidationResult
 import java.util.Collections
@@ -12,15 +12,11 @@ sealed interface SnapshotResult {
     data class Rejected(val reason: SnapshotRejection) : SnapshotResult
 }
 
-enum class SnapshotRejection { INVALID_EVENT, NON_DIAGNOSTIC_RECORDING_CLASS }
+enum class SnapshotRejection { INVALID_EVENT, PRIVACY_POLICY_REJECTED }
 
 class SafeEventSnapshot private constructor(val event: AtlasEvent) {
     companion object {
         fun capture(event: AtlasEvent): SnapshotResult {
-            if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
-                return SnapshotResult.Rejected(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS)
-            }
-
             return try {
                 // Copy caller-owned collections before validation. The validator must inspect
                 // exactly the immutable values that the sinks will receive.
@@ -37,6 +33,8 @@ class SafeEventSnapshot private constructor(val event: AtlasEvent) {
 
                 if (AtlasEventValidator.validate(snapshotEvent) !is EventValidationResult.Valid) {
                     SnapshotResult.Rejected(SnapshotRejection.INVALID_EVENT)
+                } else if (!EventPrivacyPolicy.allowsP0P1Only(snapshotEvent)) {
+                    SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED)
                 } else {
                     SnapshotResult.Accepted(SafeEventSnapshot(snapshotEvent))
                 }

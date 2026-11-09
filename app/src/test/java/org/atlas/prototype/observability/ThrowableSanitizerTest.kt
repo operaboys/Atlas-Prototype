@@ -46,6 +46,53 @@ class ThrowableSanitizerTest {
         assertFalse(safe.toString().contains("Secret.kt"))
     }
 
+    @Test fun cyclicCauseChainIsBoundedAndNeverSerializesMessages() {
+        val first = IllegalStateException("P2_PATH_/private/user/data")
+        val second = IllegalArgumentException("P3_TOKEN_sk_live_private")
+        first.initCause(second)
+        second.initCause(first)
+
+        val safe = ThrowableSanitizer.sanitize(first, DiagnosticCode.UNKNOWN_EXCEPTION, retryable = false)
+
+        assertEquals(listOf(ExceptionKind.ILLEGAL_ARGUMENT), safe.causeKinds)
+        assertTrue(safe.causeChainTruncated)
+        assertFalse(safe.toString().contains("P2_PATH_"))
+        assertFalse(safe.toString().contains("P3_TOKEN_"))
+    }
+
+    @Test fun stripsPathUriAndTokenSentinelsFromUntrustedFrameParts() {
+        val error = IllegalStateException("private")
+        error.stackTrace = arrayOf(
+            StackTraceElement(
+                "org.atlas.prototype.domain.ActionRunner_P2_PRIVATE_PATH",
+                "dispatch",
+                "/data/user/0/private/secret.kt",
+                91
+            ),
+            StackTraceElement(
+                "org.atlas.prototype.domain.ActionRunner",
+                "sk_live_private-token",
+                "ActionRunner.kt",
+                92
+            ),
+            StackTraceElement(
+                "com.vendor.private.Secret",
+                "readCredential",
+                "Secret.kt",
+                93
+            )
+        )
+
+        val safe = ThrowableSanitizer.sanitize(error, DiagnosticCode.EXECUTION_FAILED, retryable = false)
+
+        assertEquals(1, safe.sanitizedFrames.size)
+        assertEquals("dispatch", safe.sanitizedFrames.single().methodToken)
+        assertFalse(safe.toString().contains("P2_PRIVATE_PATH"))
+        assertFalse(safe.toString().contains("secret.kt"))
+        assertFalse(safe.toString().contains("sk_live_private-token"))
+        assertFalse(safe.toString().contains("com.vendor"))
+    }
+
     @Test fun unknownExceptionTypeMapsToFixedCode() {
         class PrivateException : RuntimeException("must-not-escape")
         val safe = ThrowableSanitizer.sanitize(PrivateException(), DiagnosticCode.UNKNOWN_EXCEPTION, false)

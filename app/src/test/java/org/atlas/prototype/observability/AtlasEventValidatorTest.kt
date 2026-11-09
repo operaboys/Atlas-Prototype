@@ -24,7 +24,7 @@ class AtlasEventValidatorTest {
         actionId = actionId,
         executionId = executionId,
         severity = EventSeverity.INFO,
-        recordingClass = RecordingClass.P1,
+        recordingClass = RecordingClass.DIAGNOSTIC,
         phase = EventPhase.EXECUTING,
         payload = payload
     )
@@ -54,7 +54,7 @@ class AtlasEventValidatorTest {
     }
 
     @Test fun keepsSeverityAndRecordingClassIndependentAndUnknownDistinct() {
-        val e = event().copy(severity = EventSeverity.ERROR, recordingClass = RecordingClass.P0, outcome = EventOutcome.UNKNOWN)
+        val e = event().copy(severity = EventSeverity.ERROR, recordingClass = RecordingClass.USER_VISIBLE, outcome = EventOutcome.UNKNOWN)
         assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(e))
         assertNotEquals(EventOutcome.FAILURE, e.outcome)
         assertEquals(DiagnosticCode.NONE, DiagnosticCode.NONE)

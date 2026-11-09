@@ -30,19 +30,29 @@ class SafeEventSnapshotTest {
         )
     )
 
-    @Test fun excludesP2AndP3() {
-        assertEquals(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS, (SafeEventSnapshot.capture(event(RecordingClass.P2)) as SnapshotResult.Rejected).reason)
-        assertEquals(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS, (SafeEventSnapshot.capture(event(RecordingClass.P3)) as SnapshotResult.Rejected).reason)
+    @Test fun recordingChannelsAreIndependentOfPrivacyClassification() {
+        listOf(RecordingClass.USER_VISIBLE, RecordingClass.DIAGNOSTIC, RecordingClass.DEVELOPER_DEBUG).forEach { channel ->
+            assertTrue("channel $channel must not act as a privacy filter", SafeEventSnapshot.capture(event(channel)) is SnapshotResult.Accepted)
+        }
     }
 
-    @Test fun acceptsP0AndP1WithUsefulMetadata() {
-        assertTrue(SafeEventSnapshot.capture(event(RecordingClass.P0)) is SnapshotResult.Accepted)
-        assertTrue(SafeEventSnapshot.capture(event(RecordingClass.P1)) is SnapshotResult.Accepted)
+    @Test fun rejectsStructuredFrameOutsidePrivacyAllowList() {
+        val unsafe = event(RecordingClass.DIAGNOSTIC).copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        )
+        assertEquals(
+            SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED),
+            SafeEventSnapshot.capture(unsafe)
+        )
     }
 
     @Test fun snapshotDefensivelyCopiesDiagnosticLists() {
         val causes = mutableListOf(ExceptionKind.IO)
-        val original = event(RecordingClass.P1).copy(
+        val original = event(RecordingClass.DIAGNOSTIC).copy(
             payload = DiagnosticErrorAttributes(
                 ExceptionKind.ILLEGAL_STATE, causes, emptyList(), DiagnosticCode.EXECUTION_FAILED, false
             )
@@ -86,7 +96,7 @@ class SafeEventSnapshotTest {
                 }
             }
         }
-        val original = event(RecordingClass.P1).copy(
+        val original = event(RecordingClass.DIAGNOSTIC).copy(
             payload = DiagnosticErrorAttributes(
                 ExceptionKind.ILLEGAL_STATE,
                 emptyList(),
@@ -109,7 +119,7 @@ class SafeEventSnapshotTest {
             override fun get(index: Int): SanitizedStackFrame =
                 throw IllegalStateException("untrusted collection failure")
         }
-        val original = event(RecordingClass.P1).copy(
+        val original = event(RecordingClass.DIAGNOSTIC).copy(
             payload = DiagnosticErrorAttributes(
                 ExceptionKind.ILLEGAL_STATE,
                 emptyList(),

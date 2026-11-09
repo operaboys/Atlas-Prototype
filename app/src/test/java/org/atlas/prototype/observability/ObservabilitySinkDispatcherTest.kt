@@ -60,7 +60,7 @@ class ObservabilitySinkDispatcherTest {
     private fun event(
         eventId: UUID = UUID.randomUUID(),
         executionId: UUID = UUID.randomUUID(),
-        recordingClass: RecordingClass = RecordingClass.P1,
+        recordingClass: RecordingClass = RecordingClass.DIAGNOSTIC,
         contractVersion: Int = AtlasEvent.CURRENT_CONTRACT_VERSION,
         actionId: UUID? = null
     ) = AtlasEvent(
@@ -96,7 +96,7 @@ class ObservabilitySinkDispatcherTest {
         source = ComponentCode.ACTION_ENGINE,
         actionId = actionId,
         severity = EventSeverity.INFO,
-        recordingClass = RecordingClass.P1,
+        recordingClass = RecordingClass.DIAGNOSTIC,
         payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
     )
 
@@ -109,7 +109,7 @@ class ObservabilitySinkDispatcherTest {
         eventType = EventType.APP_LIFECYCLE,
         source = ComponentCode.APPLICATION,
         severity = EventSeverity.INFO,
-        recordingClass = RecordingClass.P0,
+        recordingClass = RecordingClass.USER_VISIBLE,
         payload = LifecycleAttributes(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
     )
 
@@ -262,18 +262,26 @@ class ObservabilitySinkDispatcherTest {
     }
 
     @Test
-    fun rejectedAndMalformedEventsReachNeitherSink() = runBlocking {
+    fun privacyRejectedAndMalformedEventsReachNeitherSink() = runBlocking {
         val fileCalls = AtomicInteger()
         val journalCalls = AtomicInteger()
         val dispatcher = ObservabilitySinkDispatcher(
             fileOffer = { fileCalls.incrementAndGet(); FileAdmissionOutcome.ACCEPTED },
             journalAppend = { journalCalls.incrementAndGet(); JournalAppendResult.Appended(1L) }
         )
-        val rejected = dispatcher.dispatch(event(recordingClass = RecordingClass.P2))
-        val rejectedP3 = dispatcher.dispatch(event(recordingClass = RecordingClass.P3))
+        val unsafe = event().copy(
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            severity = EventSeverity.ERROR,
+            diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        )
+        val rejected = dispatcher.dispatch(unsafe)
         val malformed = dispatcher.dispatch(event(contractVersion = 999))
         assertTrue(rejected is ObservabilityDispatchResult.Rejected)
-        assertTrue(rejectedP3 is ObservabilityDispatchResult.Rejected)
         assertTrue(malformed is ObservabilityDispatchResult.Rejected)
         assertEquals(0, fileCalls.get())
         assertEquals(0, journalCalls.get())

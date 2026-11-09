@@ -7,7 +7,7 @@ import org.atlas.prototype.observability.codec.DecodeResult
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.codec.SnapshotResult
 import org.atlas.prototype.observability.model.EventScope
-import org.atlas.prototype.observability.model.RecordingClass
+import org.atlas.prototype.observability.privacy.EventPrivacyPolicy
 import java.util.UUID
 
 sealed interface JournalAppendResult {
@@ -48,7 +48,7 @@ class ExecutionJournalRepository(
 
     suspend fun append(snapshot: SafeEventSnapshot): JournalAppendResult {
         val event = snapshot.event
-        if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
+        if (!EventPrivacyPolicy.allowsP0P1Only(event)) {
             return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
         }
         val safeSnapshot = when (val captured = SafeEventSnapshot.capture(event)) {
@@ -62,7 +62,7 @@ class ExecutionJournalRepository(
         safeSnapshot: SafeEventSnapshot
     ): JournalAppendResult {
         val event = safeSnapshot.event
-        if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
+        if (!EventPrivacyPolicy.allowsP0P1Only(event)) {
             return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
         }
 

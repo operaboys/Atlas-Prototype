@@ -62,7 +62,7 @@ class ObservabilitySinkIsolationTest {
             source = ComponentCode.TERMUX_ADAPTER,
             executionId = UUID.randomUUID(),
             severity = EventSeverity.INFO,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = EventPhase.EXECUTING,
             diagnosticCode = DiagnosticCode.NONE,
             payload = ExecutionAttributes(
@@ -154,11 +154,18 @@ class ObservabilitySinkIsolationTest {
     }
 
     @Test
-    fun p2AndP3AreRejectedBeforeEitherSinkCanPersistThem() = runBlocking {
-        listOf(RecordingClass.P2, RecordingClass.P3).forEach { recordingClass ->
-            val rejectedEvent = snapshot().event.copy(recordingClass = recordingClass)
-            assertTrue(SafeEventSnapshot.capture(rejectedEvent) is SnapshotResult.Rejected)
-        }
+    fun disallowedStructuredMetadataIsRejectedBeforeEitherSinkCanPersistIt() = runBlocking {
+        val unsafe = snapshot().event.copy(
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            severity = EventSeverity.ERROR,
+            diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        )
+        assertTrue(SafeEventSnapshot.capture(unsafe) is SnapshotResult.Rejected)
         assertEquals(0, database.executionJournalDao().countAll())
         assertTrue(directory.listFiles().orEmpty().none { it.isFile && it.length() > 0L })
     }

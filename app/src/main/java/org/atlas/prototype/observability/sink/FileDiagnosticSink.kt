@@ -9,7 +9,7 @@ import org.atlas.prototype.observability.model.EventType
 import org.atlas.prototype.observability.model.ComponentCode
 import org.atlas.prototype.observability.model.DiagnosticCode
 import org.atlas.prototype.observability.model.ExecutionAttributes
-import org.atlas.prototype.observability.model.RecordingClass
+import org.atlas.prototype.observability.privacy.EventPrivacyPolicy
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -140,7 +140,7 @@ class FileDiagnosticSink(
             return FileAdmissionOutcome.REJECTED_DEGRADED
         }
         val event = snapshot.event
-        if (event.recordingClass == RecordingClass.P2 || event.recordingClass == RecordingClass.P3) {
+        if (!EventPrivacyPolicy.allowsP0P1Only(event)) {
             policyRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
             return FileAdmissionOutcome.REJECTED_POLICY
         }

@@ -17,7 +17,7 @@ class AtlasEventCodecTest {
             source = ComponentCode.LOGGER,
             executionId = UUID.fromString("00000000-0000-0000-0000-000000000002"),
             severity = EventSeverity.ERROR,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = EventPhase.FAILED,
             outcome = EventOutcome.FAILURE,
             diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
@@ -83,10 +83,16 @@ class AtlasEventCodecTest {
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
     }
 
-    @Test fun rejectsMalformedFrameAndP2Payload() {
+    @Test fun rejectsMalformedFrameAndDisallowedPrivacyMetadata() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~bad-token!~42")) is DecodeResult.Invalid)
-        val p2 = snapshot().event.copy(recordingClass = RecordingClass.P2)
-        assertTrue(SafeEventSnapshot.capture(p2) is SnapshotResult.Rejected)
+        val unsafe = snapshot().event.copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        )
+        assertEquals(SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED), SafeEventSnapshot.capture(unsafe))
     }
 }

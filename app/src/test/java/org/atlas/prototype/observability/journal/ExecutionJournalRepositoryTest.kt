@@ -57,7 +57,7 @@ class ExecutionJournalRepositoryTest {
         actionId = actionId,
         executionId = id,
         severity = EventSeverity.INFO,
-        recordingClass = RecordingClass.P1,
+        recordingClass = RecordingClass.DIAGNOSTIC,
         phase = EventPhase.EXECUTING,
         diagnosticCode = DiagnosticCode.NONE,
         payload = ExecutionAttributes(
@@ -76,7 +76,7 @@ class ExecutionJournalRepositoryTest {
         source = ComponentCode.ACTION_ENGINE,
         actionId = id,
         severity = EventSeverity.INFO,
-        recordingClass = RecordingClass.P1,
+        recordingClass = RecordingClass.DIAGNOSTIC,
         payload = ActionAttributes(ActionKind.CREATE_DIRECTORY, ValidationResult.ACCEPTED)
     ))
 
@@ -152,7 +152,7 @@ class ExecutionJournalRepositoryTest {
             eventType = EventType.APP_LIFECYCLE,
             source = ComponentCode.APPLICATION,
             severity = EventSeverity.INFO,
-            recordingClass = RecordingClass.P0,
+            recordingClass = RecordingClass.USER_VISIBLE,
             payload = LifecycleAttributes(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
         ))
         assertEquals(

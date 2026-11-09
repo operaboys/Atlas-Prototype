@@ -36,7 +36,7 @@ class FileDiagnosticSinkTest {
             source = ComponentCode.TERMUX_ADAPTER,
             executionId = executionId,
             severity = severity,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = phase,
             outcome = outcome,
             diagnosticCode = DiagnosticCode.NONE,
@@ -63,7 +63,7 @@ class FileDiagnosticSinkTest {
             source = ComponentCode.RECOVERY,
             executionId = UUID.randomUUID(),
             severity = EventSeverity.INFO,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             diagnosticCode = DiagnosticCode.NONE,
             payload = RecoveryAttributes(
                 recoveryStage = RecoveryStage.STARTUP_SCAN,
@@ -133,7 +133,7 @@ class FileDiagnosticSinkTest {
             val line = synchronized(captured) { String(captured.single(), StandardCharsets.US_ASCII).trim() }
             val decoded = String(Base64.getDecoder().decode(line), StandardCharsets.UTF_8)
             assertTrue(decoded.startsWith("format=ATLAS_EVENT_V1"))
-            assertTrue(decoded.contains("recordingClass=P1"))
+            assertTrue(decoded.contains("recordingClass=DIAGNOSTIC"))
             assertFalse(decoded.contains("raw stdout"))
         } finally {
             sink.close()
@@ -142,14 +142,20 @@ class FileDiagnosticSinkTest {
     }
 
     @Test
-    fun snapshotCaptureRejectsP2AndP3BeforeSink() {
-        assertEquals(
-            SnapshotResult.Rejected(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS),
-            SafeEventSnapshot.capture(eventWithClass(RecordingClass.P2))
+    fun snapshotCaptureRejectsDisallowedStructuredMetadataBeforeSink() {
+        val unsafe = eventWithClass(RecordingClass.DIAGNOSTIC).copy(
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            severity = EventSeverity.ERROR,
+            diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
         )
         assertEquals(
-            SnapshotResult.Rejected(SnapshotRejection.NON_DIAGNOSTIC_RECORDING_CLASS),
-            SafeEventSnapshot.capture(eventWithClass(RecordingClass.P3))
+            SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED),
+            SafeEventSnapshot.capture(unsafe)
         )
     }
 
