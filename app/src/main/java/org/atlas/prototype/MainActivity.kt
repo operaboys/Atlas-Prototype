@@ -185,8 +185,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun recoverLatestResult(silent: Boolean = false) {
-        val id = prefs.getString("latest_execution_id", null) ?: return
+    private fun recoverLatestResult(silent: Boolean = false): Boolean {
+        val id = prefs.getString("latest_execution_id", null) ?: return false
         try {
             val recovered = TermuxResultFiles.readCompleted(this, id)
             if (recovered != null) {
@@ -194,12 +194,15 @@ class MainActivity : ComponentActivity() {
                 running = false
                 cancelPendingTimeout()
                 runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = true) }
+                return true
             } else if (!silent) {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
             }
+            return false
         } catch (e: Exception) {
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
             runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = false) }
+            return false
         }
     }
 
@@ -233,11 +236,9 @@ class MainActivity : ComponentActivity() {
         Experiment5Telemetry.producer.requestStarted(executionId)
         val directory = TermuxResultFiles.selectedDirectory(this)
         if (directory == null) {
-            Experiment5Telemetry.producer.resultFolderAvailable(executionId, available = false)
             output = "Choose Documents/AtlasResults first. The result-file recovery path is not configured."
             return
         }
-        Experiment5Telemetry.producer.resultFolderAvailable(executionId, available = true)
         val termuxInstalled = packageManager.getPackageInfoCompat("com.termux") != null
         Experiment5Telemetry.producer.termuxInstalled(executionId, available = termuxInstalled)
         if (!termuxInstalled) {
@@ -245,8 +246,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         cancelPendingTimeout()
-        running = true.toString()
-        prefs.edit().putString("latest_execution_id", executionId).apply()
+        running = true
+        prefs.edit().putString("latest_execution_id", executionId.toString()).apply()
         val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
             running = false
             output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
@@ -256,7 +257,7 @@ class MainActivity : ComponentActivity() {
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
             .setAction("org.atlas.prototype.TERMUX_RESULT")
             .setData(Uri.parse("atlas-prototype://termux-callback/$executionId"))
-            .putExtra("org.atlas.prototype.EXTRA_EXECUTION_ID", executionId)
+            .putExtra("org.atlas.prototype.EXTRA_EXECUTION_ID", executionId.toString())
         val flags = PendingIntent.FLAG_ONE_SHOT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         val callback = PendingIntent.getBroadcast(this, executionId.hashCode(), callbackIntent, flags)
 
@@ -304,9 +305,11 @@ class MainActivity : ComponentActivity() {
             val timeout = Runnable {
                 if (running) {
                     running = false
-                    recoverLatestResult(silent = false)
-                    if (running.not() && output.startsWith("Sending command")) output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
-                    Experiment5Telemetry.producer.timedOut(executionId, timeoutMs = 30_000L)
+                    val recovered = recoverLatestResult(silent = false)
+                    if (!recovered) {
+                        if (output.startsWith("Sending command")) output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
+                        Experiment5Telemetry.producer.timedOut(executionId, timeoutMs = 30_000L)
+                    }
                 }
                 pendingTimeout = null
             }
