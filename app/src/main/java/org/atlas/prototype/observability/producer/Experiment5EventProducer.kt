@@ -52,13 +52,6 @@ class Experiment5EventProducer(
         CapabilityCode.RUN_COMMAND
     )
 
-    fun resultFolderAvailable(executionId: UUID, available: Boolean) = emitIntegrationCheck(
-        executionId,
-        IntegrationCheckCode.PERMISSION_STATE,
-        if (available) CheckOutcome.GRANTED else CheckOutcome.DENIED,
-        CapabilityCode.FILE_ACCESS
-    )
-
     fun runCommandServiceAvailable(executionId: UUID, available: Boolean) = emitIntegrationCheck(
         executionId,
         IntegrationCheckCode.RUN_COMMAND_CAPABILITY,
@@ -170,7 +163,7 @@ class Experiment5EventProducer(
                 diagnosticCode = if (recovered) null else DiagnosticCode.RECOVERY_UNKNOWN,
                 payload = RecoveryAttributes(
                     recoveryStage = RecoveryStage.RESULT_RECOVERY,
-                    recoveryDecision = if (recovered) RecoveryDecision.RESTORED else RecoveryDecision.MARKED_UNKNOWN,
+                    recoveryDecision = if (recovered) RecoveryDecision.RESTORED else RecoveryDecision.SKIPPED,
                     inspectedCount = 1,
                     reconciledCount = if (recovered) 1 else 0
                 )
