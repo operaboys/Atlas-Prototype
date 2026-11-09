@@ -37,7 +37,7 @@ class AtlasPrototypeApplication : Application() {
                         "markedUnknown=${report.markedUnknown}; alreadyUnknown=${report.alreadyUnknown}; " +
                         "persistenceFailures=${report.persistenceFailures}"
                 )
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 // Exception messages are not persisted in diagnostic logs.
             }
         }
