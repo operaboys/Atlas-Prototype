@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                 output = recovered
                 running = false
                 cancelPendingTimeout()
-                runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = true) }
+                if (!silent) runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = true) }
                 return true
             } else if (!silent) {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
             return false
         } catch (e: Exception) {
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
-            runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = false) }
+            if (!silent) runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = false) }
             return false
         }
     }
