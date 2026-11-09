@@ -46,34 +46,37 @@ internal class Experiment5ExecutionCoordinator(
     ): Experiment5ExecutionResult {
         producer.requestStarted(executionId)
 
-        if (!steps.resultFolderConfigured()) {
+        if (!safely { steps.resultFolderConfigured() }) {
             return reject(executionId, Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED)
         }
 
-        val termuxAvailable = steps.termuxInstalled()
+        val termuxAvailable = safely { steps.termuxInstalled() }
         producer.termuxInstalled(executionId, available = termuxAvailable)
         if (!termuxAvailable) {
             return reject(executionId, Experiment5PreflightFailure.TERMUX_NOT_INSTALLED)
         }
 
-        if (!steps.prepareResultDirectory()) {
+        if (!safely { steps.prepareResultDirectory() }) {
             return reject(executionId, Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED)
         }
 
-        val serviceAvailable = steps.runCommandServiceAvailable()
+        val serviceAvailable = safely { steps.runCommandServiceAvailable() }
         producer.runCommandServiceAvailable(executionId, available = serviceAvailable)
         if (!serviceAvailable) {
             return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE)
         }
 
-        val permissionGranted = steps.runCommandPermissionGranted()
+        val permissionGranted = safely { steps.runCommandPermissionGranted() }
         producer.runCommandPermissionGranted(executionId, granted = permissionGranted)
         if (!permissionGranted) {
             return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED)
         }
 
         producer.dispatchAttempted(executionId)
-        return when (val dispatch = steps.dispatch()) {
+        val dispatchResult = try { steps.dispatch() } catch (error: Exception) {
+            Experiment5DispatchResult.Rejected(securityRejection = error is SecurityException)
+        }
+        return when (val dispatch = dispatchResult) {
             Experiment5DispatchResult.Accepted -> {
                 producer.dispatchAccepted(executionId)
                 Experiment5ExecutionResult.Accepted
@@ -89,6 +92,9 @@ internal class Experiment5ExecutionCoordinator(
             }
         }
     }
+
+    private inline fun safely(check: () -> Boolean): Boolean =
+        try { check() } catch (_: Exception) { false }
 
     private fun reject(
         executionId: UUID,
