@@ -101,6 +101,25 @@ class SourceSnapshotterTest {
             }
             assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, error.code)
             assertEquals(0, manifestOps.readCalls)
+
+            val forgedSnapshot = VerifiedSnapshot(
+                outside,
+                SnapshotManifest(
+                    formatVersion = 1,
+                    runId = "run-outside",
+                    artifacts = listOf(SnapshotArtifact("atlas.db", 4, "0".repeat(64))),
+                    fingerprint = "0".repeat(64)
+                )
+            )
+            val forgedError = failure {
+                snapshotter.createWorkingCopy(forgedSnapshot, "working-outside")
+            }
+            assertEquals(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED, forgedError.code)
+            assertEquals(
+                "Out-of-root snapshots must be rejected before the manifest store is read",
+                0,
+                manifestOps.readCalls
+            )
         } finally { f.root.deleteRecursively() }
     }
 
