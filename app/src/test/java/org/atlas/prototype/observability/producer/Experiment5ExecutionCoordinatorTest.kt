@@ -7,6 +7,10 @@ import org.atlas.prototype.observability.model.EventOutcome
 import org.atlas.prototype.observability.model.EventPhase
 import org.atlas.prototype.observability.model.EventType
 import org.atlas.prototype.observability.model.ExecutionAttributes
+import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotResult
+import org.atlas.prototype.observability.validation.AtlasEventValidator
+import org.atlas.prototype.observability.validation.EventValidationResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,6 +61,8 @@ class Experiment5ExecutionCoordinatorTest {
         assertEquals(EventOutcome.REJECTED, terminal.outcome)
         val attributes = terminal.payload as ExecutionAttributes
         assertEquals(expectedDispatchState, attributes.dispatchState)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(terminal))
+        assertTrue(SafeEventSnapshot.capture(terminal) is SnapshotResult.Accepted)
     }
 
     @Test
