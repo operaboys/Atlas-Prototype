@@ -187,21 +187,24 @@ class MainActivity : ComponentActivity() {
 
     private fun recoverLatestResult(silent: Boolean = false): Boolean {
         val id = prefs.getString("latest_execution_id", null) ?: return false
+        val executionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return false
         try {
             val recovered = TermuxResultFiles.readCompleted(this, id)
             if (recovered != null) {
-                output = recovered
+                if (!silent) output = recovered
                 running = false
                 cancelPendingTimeout()
-                if (!silent) runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = true) }
+                Experiment5Telemetry.producer.resultRecovery(executionId, recovered = true)
                 return true
-            } else if (!silent) {
+            }
+            if (!silent) {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
             }
+            Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
         } catch (e: Exception) {
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
-            if (!silent) runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = false) }
+            Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
         }
     }
