@@ -39,14 +39,14 @@ class Experiment5ExecutionCoordinatorTest {
         nowEpochMs = { 1_800_000_000_000L }
     )
 
-    private fun assertTerminalRejection(recorder: Recorder, id: UUID) {
+    private fun assertTerminalRejection(recorder: Recorder, id: UUID, expectedDispatchState: DispatchState = DispatchState.NOT_STARTED) {
         val terminal = recorder.events.last()
         assertEquals(id, terminal.executionId)
         assertEquals(EventType.EXECUTION_PHASE_CHANGED, terminal.eventType)
         assertEquals(EventPhase.FAILED, terminal.phase)
         assertEquals(EventOutcome.REJECTED, terminal.outcome)
         val attributes = terminal.payload as ExecutionAttributes
-        assertEquals(DispatchState.NOT_STARTED, attributes.dispatchState)
+        assertEquals(expectedDispatchState, attributes.dispatchState)
     }
 
     @Test
@@ -156,7 +156,6 @@ class Experiment5ExecutionCoordinatorTest {
             Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.DISPATCH_SECURITY_REJECTED),
             result
         )
-        assertTerminalRejection(recorder, id)
-        assertEquals(DispatchState.REJECTED, (recorder.events.last().payload as ExecutionAttributes).dispatchState)
+        assertTerminalRejection(recorder, id, DispatchState.REJECTED)
     }
 }
