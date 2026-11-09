@@ -66,6 +66,18 @@ class Experiment5EventProducer(
         CapabilityCode.RUN_COMMAND
     )
 
+    /** A preparation/preflight failure before Android was asked to dispatch anything. */
+    fun preparationRejected(executionId: UUID, diagnosticCode: DiagnosticCode) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.FAILED,
+        executionPhase = ExecutionPhase.TERMINAL,
+        dispatchState = DispatchState.NOT_STARTED,
+        outcome = EventOutcome.REJECTED,
+        severity = EventSeverity.WARNING,
+        diagnosticCode = diagnosticCode
+    )
+
     fun dispatchAttempted(executionId: UUID) = emitExecution(
         executionId = executionId,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
