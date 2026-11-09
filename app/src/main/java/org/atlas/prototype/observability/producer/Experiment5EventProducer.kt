@@ -1,0 +1,277 @@
+package org.atlas.prototype.observability.producer
+
+import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
+import java.util.UUID
+
+fun interface AtlasEventEmitter {
+    fun emit(event: AtlasEvent)
+}
+
+object NoOpAtlasEventEmitter : AtlasEventEmitter {
+    override fun emit(event: AtlasEvent) = Unit
+}
+
+/**
+ * Typed, best-effort event producer for the prototype's Experiment 5 direct
+ * Termux RUN_COMMAND path. It has no storage dependency and defaults to no-op.
+ *
+ * Inputs are deliberately restricted to UUIDs, enums, booleans and numeric
+ * metadata. Command text, output, paths, URIs and exception messages cannot
+ * enter this API.
+ */
+class Experiment5EventProducer(
+    private val emitter: AtlasEventEmitter = NoOpAtlasEventEmitter,
+    private val nowEpochMs: () -> Long = System::currentTimeMillis,
+    private val newEventId: () -> UUID = UUID::randomUUID
+) {
+    fun processStarted() {
+        emitLifecycle(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
+    }
+
+    fun foregroundObserved() {
+        emitLifecycle(LifecycleKind.FOREGROUND, ProcessState.ACTIVE)
+    }
+
+    fun backgroundObserved() {
+        emitLifecycle(LifecycleKind.BACKGROUND, ProcessState.STOPPED)
+    }
+
+    fun requestStarted(executionId: UUID) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.REQUESTED,
+        executionPhase = ExecutionPhase.PREPARING,
+        dispatchState = DispatchState.NOT_STARTED
+    )
+
+    fun termuxInstalled(executionId: UUID, available: Boolean) = emitIntegrationCheck(
+        executionId,
+        IntegrationCheckCode.TERMUX_INSTALLED,
+        if (available) CheckOutcome.AVAILABLE else CheckOutcome.UNAVAILABLE,
+        CapabilityCode.RUN_COMMAND
+    )
+
+    fun resultFolderAvailable(executionId: UUID, available: Boolean) = emitIntegrationCheck(
+        executionId,
+        IntegrationCheckCode.PERMISSION_STATE,
+        if (available) CheckOutcome.GRANTED else CheckOutcome.DENIED,
+        CapabilityCode.FILE_ACCESS
+    )
+
+    fun runCommandServiceAvailable(executionId: UUID, available: Boolean) = emitIntegrationCheck(
+        executionId,
+        IntegrationCheckCode.RUN_COMMAND_CAPABILITY,
+        if (available) CheckOutcome.AVAILABLE else CheckOutcome.UNAVAILABLE,
+        CapabilityCode.RUN_COMMAND
+    )
+
+    fun runCommandPermissionGranted(executionId: UUID, granted: Boolean) = emitIntegrationCheck(
+        executionId,
+        IntegrationCheckCode.PERMISSION_STATE,
+        if (granted) CheckOutcome.GRANTED else CheckOutcome.DENIED,
+        CapabilityCode.RUN_COMMAND
+    )
+
+    fun dispatchAttempted(executionId: UUID) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.DISPATCHING,
+        executionPhase = ExecutionPhase.DISPATCHING,
+        dispatchState = DispatchState.NOT_STARTED
+    )
+
+    /** Android accepted the service-start request; this is not proof Termux executed it. */
+    fun dispatchAccepted(executionId: UUID) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_DISPATCHED,
+        phase = EventPhase.ACCEPTED,
+        executionPhase = ExecutionPhase.DISPATCHING,
+        dispatchState = DispatchState.DISPATCHED,
+        outcome = EventOutcome.UNKNOWN
+    )
+
+    fun dispatchRejected(executionId: UUID, securityRejection: Boolean) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.FAILED,
+        executionPhase = ExecutionPhase.TERMINAL,
+        dispatchState = DispatchState.REJECTED,
+        outcome = EventOutcome.REJECTED,
+        severity = EventSeverity.WARNING,
+        diagnosticCode = if (securityRejection) DiagnosticCode.PERMISSION_DENIED else DiagnosticCode.DISPATCH_REJECTED
+    )
+
+    /** Records callback receipt and whether the expected result fields were recognized. */
+    fun callbackReceived(executionId: UUID, resultRecognized: Boolean, exitCode: Int?) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.CALLBACK_RECEIVED,
+        executionPhase = ExecutionPhase.FINALIZING,
+        dispatchState = DispatchState.ACKNOWLEDGED,
+        outcome = if (resultRecognized) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
+        exitCode = exitCode,
+        diagnosticCode = if (resultRecognized) null else DiagnosticCode.RECOVERY_UNKNOWN
+    )
+
+    /** A terminal execution result is emitted only when Termux supplied an exit code. */
+    fun executionFinished(executionId: UUID, exitCode: Int?) {
+        if (exitCode == null) return
+        if (exitCode == 0) {
+            emitExecution(
+                executionId = executionId,
+                eventType = EventType.EXECUTION_COMPLETED,
+                phase = EventPhase.COMPLETED,
+                executionPhase = ExecutionPhase.TERMINAL,
+                dispatchState = DispatchState.ACKNOWLEDGED,
+                outcome = EventOutcome.SUCCESS,
+                exitCode = exitCode
+            )
+        } else {
+            emitExecution(
+                executionId = executionId,
+                eventType = EventType.EXECUTION_FAILED,
+                phase = EventPhase.FAILED,
+                executionPhase = ExecutionPhase.TERMINAL,
+                dispatchState = DispatchState.ACKNOWLEDGED,
+                outcome = EventOutcome.FAILURE,
+                severity = EventSeverity.WARNING,
+                diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
+                exitCode = exitCode
+            )
+        }
+    }
+
+    fun timedOut(executionId: UUID, timeoutMs: Long) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.UNKNOWN,
+        executionPhase = ExecutionPhase.WAITING_CALLBACK,
+        dispatchState = DispatchState.TIMED_OUT,
+        outcome = EventOutcome.UNKNOWN,
+        severity = EventSeverity.WARNING,
+        diagnosticCode = DiagnosticCode.CALLBACK_TIMEOUT,
+        timeoutMs = timeoutMs
+    )
+
+    fun resultRecovery(executionId: UUID, recovered: Boolean) {
+        emit(
+            AtlasEvent(
+                eventId = newEventId(),
+                occurredAtEpochMs = nowEpochMs(),
+                scope = EventScope.EXECUTION,
+                eventType = EventType.RECOVERY_PERFORMED,
+                source = ComponentCode.RECOVERY,
+                executionId = executionId,
+                severity = EventSeverity.INFO,
+                recordingClass = RecordingClass.DIAGNOSTIC,
+                phase = if (recovered) EventPhase.RECOVERED else EventPhase.RECOVERING,
+                outcome = if (recovered) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
+                diagnosticCode = if (recovered) null else DiagnosticCode.RECOVERY_UNKNOWN,
+                payload = RecoveryAttributes(
+                    recoveryStage = RecoveryStage.RESULT_RECOVERY,
+                    recoveryDecision = if (recovered) RecoveryDecision.RESTORED else RecoveryDecision.MARKED_UNKNOWN,
+                    inspectedCount = 1,
+                    reconciledCount = if (recovered) 1 else 0
+                )
+            )
+        )
+    }
+
+    private fun emitIntegrationCheck(
+        executionId: UUID,
+        checkCode: IntegrationCheckCode,
+        checkOutcome: CheckOutcome,
+        capabilityCode: CapabilityCode
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.EXECUTION,
+            eventType = EventType.INTEGRATION_CHECKED,
+            source = ComponentCode.TERMUX_IPC,
+            executionId = executionId,
+            severity = if (checkOutcome == CheckOutcome.DENIED || checkOutcome == CheckOutcome.UNAVAILABLE) EventSeverity.WARNING else EventSeverity.INFO,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.VALIDATING,
+            outcome = when (checkOutcome) {
+                CheckOutcome.AVAILABLE, CheckOutcome.GRANTED -> EventOutcome.SUCCESS
+                CheckOutcome.UNAVAILABLE, CheckOutcome.DENIED -> EventOutcome.REJECTED
+                CheckOutcome.UNKNOWN -> EventOutcome.UNKNOWN
+            },
+            diagnosticCode = if (checkOutcome == CheckOutcome.DENIED || checkOutcome == CheckOutcome.UNAVAILABLE) {
+                DiagnosticCode.INTEGRATION_CHECK_FAILED
+            } else null,
+            payload = IntegrationCheckAttributes(checkCode, checkOutcome, capabilityCode)
+        )
+    )
+
+    private fun emitLifecycle(kind: LifecycleKind, state: ProcessState) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.APPLICATION,
+            eventType = EventType.APP_LIFECYCLE,
+            source = ComponentCode.APPLICATION,
+            severity = EventSeverity.INFO,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = when (kind) {
+                LifecycleKind.PROCESS_STARTED -> EventPhase.REQUESTED
+                LifecycleKind.FOREGROUND -> EventPhase.ACCEPTED
+                LifecycleKind.BACKGROUND -> EventPhase.CANCELLED
+                else -> EventPhase.UNKNOWN
+            },
+            outcome = EventOutcome.NOT_APPLICABLE,
+            payload = LifecycleAttributes(kind, state)
+        )
+    )
+
+    private fun emitExecution(
+        executionId: UUID,
+        eventType: EventType,
+        phase: EventPhase,
+        executionPhase: ExecutionPhase,
+        dispatchState: DispatchState,
+        outcome: EventOutcome? = null,
+        severity: EventSeverity = EventSeverity.INFO,
+        diagnosticCode: DiagnosticCode? = null,
+        timeoutMs: Long? = null,
+        exitCode: Int? = null
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.EXECUTION,
+            eventType = eventType,
+            source = ComponentCode.TERMUX_IPC,
+            executionId = executionId,
+            severity = severity,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = phase,
+            outcome = outcome,
+            diagnosticCode = diagnosticCode,
+            payload = ExecutionAttributes(
+                adapterCode = AdapterCode.TERMUX_RUN_COMMAND,
+                executionPhase = executionPhase,
+                dispatchState = dispatchState,
+                attempt = 1,
+                timeoutMs = timeoutMs,
+                exitCode = exitCode
+            )
+        )
+    )
+
+    private fun emit(event: AtlasEvent) {
+        // Telemetry must never change the Termux action's result or control flow.
+        try {
+            emitter.emit(event)
+        } catch (_: Exception) {
+            // Best effort only. The initial runtime emitter is deliberately no-op.
+        }
+    }
+}
+
+/** Shared runtime entry point; persistence and sink composition are intentionally absent. */
+object Experiment5Telemetry {
+    val producer = Experiment5EventProducer()
+}
