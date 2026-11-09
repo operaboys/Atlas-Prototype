@@ -182,6 +182,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val latestExecutionId = prefs.getString("latest_execution_id", null)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (running && latestExecutionId != null &&
+            !Experiment5TimeoutMonitor.hasPendingExecution(latestExecutionId)
+        ) {
+            running = false
+            if (output.startsWith("Sending command")) {
+                output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
+            }
+        }
         recoverLatestResult(silent = true)
     }
 
