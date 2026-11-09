@@ -114,9 +114,10 @@ class Experiment5EventProducer(
         phase = EventPhase.CALLBACK_RECEIVED,
         executionPhase = ExecutionPhase.FINALIZING,
         dispatchState = DispatchState.ACKNOWLEDGED,
-        outcome = if (resultRecognized) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
+        // Recognized output fields do not prove execution success; only an exit code does.
+        outcome = if (exitCode != null) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
         exitCode = exitCode,
-        diagnosticCode = if (resultRecognized) null else DiagnosticCode.CODEC_INVALID_EVENT
+        diagnosticCode = if (exitCode != null) null else DiagnosticCode.CODEC_INVALID_EVENT
     )
 
     /** A terminal execution result is emitted only when Termux supplied an exit code. */
