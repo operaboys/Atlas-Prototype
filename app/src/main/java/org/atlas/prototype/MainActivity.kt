@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             Button(onClick = { testMissingRunCommandService() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                                 Text("Test unavailable Termux service")
                             }
-                            Button(onClick = { testSimulatedAndroidRejection() }, modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { testSimulatedAndroidRejection() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                                 Text("Test simulated Android rejection")
                             }
                             Button(onClick = { runStdinTest() }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
@@ -239,7 +239,6 @@ class MainActivity : ComponentActivity() {
     private fun runStdinTest() = runTestCommand(background = true, useStdin = true)
 
     private fun testMissingRunCommandService() {
-        Experiment5TimeoutMonitor.cancelPending(); running = false
         val intent = Intent("com.termux.RUN_COMMAND").setClassName("com.termux", "com.termux.app.AtlasMissingRunCommandService")
         val resolved = resolveServiceCompat(intent)
         // Synthetic service check only; it is not a real execution event.
@@ -247,7 +246,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun testSimulatedAndroidRejection() {
-        Experiment5TimeoutMonitor.cancelPending(); running = false
         output = "Simulated dispatch rejection. No Intent was sent and no Termux command was executed; this does not prove Android rejected a real request."
         // Synthetic rejection only; no Android service call was attempted.
     }
