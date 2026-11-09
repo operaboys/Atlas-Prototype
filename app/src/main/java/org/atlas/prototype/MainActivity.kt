@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        Experiment5Telemetry.producer.backgroundObserved()
+        if (!isChangingConfigurations) Experiment5Telemetry.producer.backgroundObserved()
         super.onStop()
     }
 
@@ -212,7 +212,6 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
         Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
-        
     }
 
     private fun runStdinTest() = runTestCommand(background = true, useStdin = true)
