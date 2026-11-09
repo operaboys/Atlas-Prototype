@@ -78,9 +78,31 @@ class AtlasEventCodecTest {
         }
     }
 
-    @Test fun rejectsUnknownOptionalEnumValues() {
+    @Test fun roundTripsEveryCanonicalSeverityRecordingChannelAndOutcome() {
+        val base = snapshot().event
+        RecordingClass.values().forEach { channel ->
+            EventSeverity.values().forEach { severity ->
+                EventOutcome.values().forEach { outcome ->
+                    val event = base.copy(recordingClass = channel, severity = severity, outcome = outcome)
+                    val captured = SafeEventSnapshot.capture(event)
+                    assertTrue("Expected canonical enum combination to be accepted: $channel/$severity/$outcome",
+                        captured is SnapshotResult.Accepted)
+                    val safe = (captured as SnapshotResult.Accepted).snapshot
+                    val decoded = AtlasEventCodec.decode(AtlasEventCodec.encode(safe))
+                    assertTrue("Expected canonical enum combination to decode: $channel/$severity/$outcome",
+                        decoded is DecodeResult.Accepted)
+                    assertEquals(event, (decoded as DecodeResult.Accepted).snapshot.event)
+                }
+            }
+        }
+    }
+
+    @Test fun rejectsUnknownOptionalAndLegacyEnumValues() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("severity=ERROR", "severity=TRACE")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=P1")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("outcome=FAILURE", "outcome=NOT_AN_OUTCOME")) is DecodeResult.Invalid)
     }
 
     @Test fun rejectsMalformedFrameAndDisallowedPrivacyMetadata() {
