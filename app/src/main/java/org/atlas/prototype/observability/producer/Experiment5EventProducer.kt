@@ -34,7 +34,7 @@ class Experiment5EventProducer(
     }
 
     fun backgroundObserved() {
-        emitLifecycle(LifecycleKind.BACKGROUND, ProcessState.STOPPED)
+        emitLifecycle(LifecycleKind.BACKGROUND, ProcessState.ACTIVE)
     }
 
     fun requestStarted(executionId: UUID) = emitExecution(
@@ -104,7 +104,7 @@ class Experiment5EventProducer(
         dispatchState = DispatchState.ACKNOWLEDGED,
         outcome = if (resultRecognized) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
         exitCode = exitCode,
-        diagnosticCode = if (resultRecognized) null else DiagnosticCode.RECOVERY_UNKNOWN
+        diagnosticCode = if (resultRecognized) null else DiagnosticCode.CODEC_INVALID_EVENT
     )
 
     /** A terminal execution result is emitted only when Termux supplied an exit code. */
@@ -208,12 +208,7 @@ class Experiment5EventProducer(
             source = ComponentCode.APPLICATION,
             severity = EventSeverity.INFO,
             recordingClass = RecordingClass.DIAGNOSTIC,
-            phase = when (kind) {
-                LifecycleKind.PROCESS_STARTED -> EventPhase.REQUESTED
-                LifecycleKind.FOREGROUND -> EventPhase.ACCEPTED
-                LifecycleKind.BACKGROUND -> EventPhase.CANCELLED
-                else -> EventPhase.UNKNOWN
-            },
+            phase = null,
             outcome = EventOutcome.NOT_APPLICABLE,
             payload = LifecycleAttributes(kind, state)
         )
