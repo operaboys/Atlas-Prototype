@@ -41,7 +41,7 @@ class Experiment5EventProducerTest {
         producer.foregroundObserved()
         producer.backgroundObserved()
 
-        assertEquals(11, recorder.events.size)
+        assertEquals(12, recorder.events.size)
         recorder.events.forEach { event ->
             assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
             assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
