@@ -49,6 +49,9 @@ class Experiment5EventProducerTest {
         assertTrue(recorder.events.all { it.recordingClass == RecordingClass.DIAGNOSTIC })
         assertTrue(recorder.events.filter { it.scope == EventScope.EXECUTION }.all { it.executionId == id })
         assertEquals(EventScope.APPLICATION, recorder.events.last().scope)
+        val background = recorder.events.last().payload as LifecycleAttributes
+        assertEquals(LifecycleKind.BACKGROUND, background.lifecycleKind)
+        assertEquals(ProcessState.ACTIVE, background.processState)
     }
 
     @Test fun dispatchAcceptanceDoesNotClaimExecutionCompletion() {
@@ -76,6 +79,59 @@ class Experiment5EventProducerTest {
         assertEquals(EventOutcome.UNKNOWN, recorder.events.single().outcome)
         assertEquals(DiagnosticCode.CALLBACK_TIMEOUT, recorder.events.single().diagnosticCode)
         assertEquals(DispatchState.TIMED_OUT, (recorder.events.single().payload as ExecutionAttributes).dispatchState)
+    }
+
+    @Test fun callbackMayBeObservedBeforeDispatchAcceptanceWithoutReorderingEvidence() {
+        val recorder = RecordingEmitter()
+        val id = UUID.randomUUID()
+        val producer = producer(recorder)
+
+        producer.callbackReceived(id, resultRecognized = true, exitCode = 0)
+        producer.dispatchAccepted(id)
+
+        assertEquals(EventPhase.CALLBACK_RECEIVED, recorder.events[0].phase)
+        assertEquals(EventOutcome.SUCCESS, recorder.events[0].outcome)
+        assertEquals(EventType.EXECUTION_DISPATCHED, recorder.events[1].eventType)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[1].outcome)
+    }
+
+    @Test fun unparseableCallbackRemainsUnknownAndUsesCodecDiagnostic() {
+        val recorder = RecordingEmitter()
+        producer(recorder).callbackReceived(UUID.randomUUID(), resultRecognized = false, exitCode = null)
+
+        val event = recorder.events.single()
+        assertEquals(EventOutcome.UNKNOWN, event.outcome)
+        assertEquals(DiagnosticCode.CODEC_INVALID_EVENT, event.diagnosticCode)
+        assertNull((event.payload as ExecutionAttributes).exitCode)
+    }
+
+    @Test fun duplicateCallbackReceiptsRemainVisibleAsDistinctObservations() {
+        val recorder = RecordingEmitter()
+        val id = UUID.randomUUID()
+        val producer = producer(recorder)
+
+        producer.callbackReceived(id, resultRecognized = true, exitCode = 0)
+        producer.callbackReceived(id, resultRecognized = true, exitCode = 0)
+
+        assertEquals(2, recorder.events.size)
+        assertEquals(id, recorder.events[0].executionId)
+        assertEquals(id, recorder.events[1].executionId)
+        assertNotEquals(recorder.events[0].eventId, recorder.events[1].eventId)
+    }
+
+    @Test fun lateCallbackCanResolveAnEarlierUnknownTimeout() {
+        val recorder = RecordingEmitter()
+        val id = UUID.randomUUID()
+        val producer = producer(recorder)
+
+        producer.timedOut(id, timeoutMs = 30_000)
+        producer.callbackReceived(id, resultRecognized = true, exitCode = 0)
+        producer.executionFinished(id, exitCode = 0)
+
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[0].outcome)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, recorder.events[1].phase)
+        assertEquals(EventType.EXECUTION_COMPLETED, recorder.events[2].eventType)
+        assertEquals(EventOutcome.SUCCESS, recorder.events[2].outcome)
     }
 
     @Test fun nonzeroExitCodeIsAnAuthoritativeFailure() {
