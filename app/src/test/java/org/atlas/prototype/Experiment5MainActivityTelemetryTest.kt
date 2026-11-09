@@ -15,6 +15,7 @@ import org.atlas.prototype.observability.producer.Experiment5EventProducer
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
