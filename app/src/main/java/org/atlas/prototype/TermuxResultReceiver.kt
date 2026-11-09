@@ -15,6 +15,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
             PrototypeResultStore.publish("Termux callback received without a valid execution identifier.")
             return
         }
+        Experiment5TimeoutMonitor.cancel(executionId)
         val root = intent.extras
         if (root == null) {
             Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized = false, exitCode = null)
