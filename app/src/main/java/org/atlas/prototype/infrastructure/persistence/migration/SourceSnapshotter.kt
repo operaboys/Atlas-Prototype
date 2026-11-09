@@ -423,12 +423,19 @@ class FileSystemSourceSnapshotter(
         files.associate { (name, file) -> name to fileOps.fingerprint(file) }
 
     private fun validateSnapshot(snapshot: VerifiedSnapshot) {
-        val persistedManifest = manifestStore.load(snapshot.directory, snapshot.manifest.fingerprint)
-        if (persistedManifest != snapshot.manifest ||
+        // Establish ownership before reading or hashing any caller-supplied snapshot content.
+        validateParent(snapshotParentDirectory)
+        if (fileOps.isSymbolicLink(snapshot.directory) ||
+            !snapshot.directory.isDirectory ||
             snapshot.directory.name != "snapshot-" + snapshot.manifest.runId ||
             snapshot.directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile ||
-            fileOps.isSymbolicLink(snapshot.directory) ||
-            !snapshot.directory.isDirectory ||
+            !RUN_ID_PATTERN.matches(snapshot.manifest.runId)
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+
+        val persistedManifest = manifestStore.load(snapshot.directory, snapshot.manifest.fingerprint)
+        if (persistedManifest != snapshot.manifest ||
             snapshot.manifest.formatVersion != MANIFEST_FORMAT_VERSION ||
             !RUN_ID_PATTERN.matches(snapshot.manifest.runId) ||
             snapshot.manifest.artifacts.isEmpty() ||
