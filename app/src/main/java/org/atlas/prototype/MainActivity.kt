@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
 import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
+import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -62,17 +63,17 @@ class MainActivity : ComponentActivity() {
             val directory = TermuxResultFiles.persistSelection(this, uri, flags)
             selectedFolder = directory.filesystemPath
             output = "Result folder selected. Next, run a test and verify Termux can write there."
-            AtlasLogger.log("result_files", "SAF folder selected; uri=$uri; candidatePath=${directory.filesystemPath}")
+            // Selected URI and filesystem path are intentionally excluded from diagnostics.
         } catch (e: Exception) {
             output = "Folder not accepted: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "SAF folder selection rejected: ${e.message}")
+            // Exception details remain presentation-only.
         }
     }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
-        AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
+        // Canonical lifecycle observations are emitted from onStart/onStop.
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
                 cancelPendingTimeout()
                 output = result
                 running = false
-                AtlasLogger.log("ui", "Callback result displayed; textLength=${result.length}")
+                // Result text and length are not persisted as diagnostics.
             }
         }
 
@@ -164,23 +165,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Experiment5Telemetry.producer.foregroundObserved()
+    }
+
     override fun onResume() {
         super.onResume()
-        AtlasLogger.log("lifecycle", "MainActivity resumed; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
         recoverLatestResult(silent = true)
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        AtlasLogger.log("lifecycle", "MainActivity window focus changed; hasFocus=$hasFocus")
+    override fun onStop() {
+        Experiment5Telemetry.producer.backgroundObserved()
+        super.onStop()
     }
 
-    override fun onUserLeaveHint() { AtlasLogger.log("lifecycle", "MainActivity user-leave hint"); super.onUserLeaveHint() }
-    override fun onPause() { AtlasLogger.log("lifecycle", "MainActivity paused"); super.onPause() }
-    override fun onStop() { AtlasLogger.log("lifecycle", "MainActivity stopped"); super.onStop() }
     override fun onDestroy() {
         cancelPendingTimeout()
-        AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
         super.onDestroy()
     }
 
@@ -192,13 +193,13 @@ class MainActivity : ComponentActivity() {
                 output = recovered
                 running = false
                 cancelPendingTimeout()
-                AtlasLogger.log("result_files", "Recovered completed execution from SAF; executionId=$id")
+                runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = true) }
             } else if (!silent) {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
             }
         } catch (e: Exception) {
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Recovery failed; executionId=$id; error=${e.message}")
+            runCatching { UUID.fromString(id) }.getOrNull()?.let { Experiment5Telemetry.producer.resultRecovery(it, recovered = false) }
         }
     }
 
@@ -208,7 +209,7 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
         Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
-        AtlasLogger.log("diagnostics", "User copied debug log to clipboard")
+        
     }
 
     private fun runStdinTest() = runTestCommand(background = true, useStdin = true)
@@ -217,34 +218,39 @@ class MainActivity : ComponentActivity() {
         cancelPendingTimeout(); running = false
         val intent = Intent("com.termux.RUN_COMMAND").setClassName("com.termux", "com.termux.app.AtlasMissingRunCommandService")
         val resolved = resolveServiceCompat(intent)
-        AtlasLogger.log("integration_check", "Simulated missing RUN_COMMAND service; resolved=${resolved != null}; no command dispatched")
+        // Synthetic service check only; it is not a real execution event.
         output = if (resolved == null) "Integration unavailable (simulated): Termux RUN_COMMAND service could not be resolved. No command was sent." else "Unexpected test result: simulated service unexpectedly resolved. No command was sent."
     }
 
     private fun testSimulatedAndroidRejection() {
         cancelPendingTimeout(); running = false
         output = "Simulated dispatch rejection. No Intent was sent and no Termux command was executed; this does not prove Android rejected a real request."
-        AtlasLogger.log("dispatch_rejection_simulated", "Synthetic SecurityException classification test; no Android service call attempted")
+        // Synthetic rejection only; no Android service call was attempted.
     }
 
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
+        val executionId = UUID.randomUUID()
+        Experiment5Telemetry.producer.requestStarted(executionId)
         val directory = TermuxResultFiles.selectedDirectory(this)
         if (directory == null) {
+            Experiment5Telemetry.producer.resultFolderAvailable(executionId, available = false)
             output = "Choose Documents/AtlasResults first. The result-file recovery path is not configured."
             return
         }
-        if (packageManager.getPackageInfoCompat("com.termux") == null) {
+        Experiment5Telemetry.producer.resultFolderAvailable(executionId, available = true)
+        val termuxInstalled = packageManager.getPackageInfoCompat("com.termux") != null
+        Experiment5Telemetry.producer.termuxInstalled(executionId, available = termuxInstalled)
+        if (!termuxInstalled) {
             output = "Termux was not found. Install Termux and try again."
             return
         }
         cancelPendingTimeout()
-        running = true
-        val executionId = UUID.randomUUID().toString()
+        running = true.toString()
         prefs.edit().putString("latest_execution_id", executionId).apply()
         val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
             running = false
             output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Could not create execution directory; executionId=$executionId; error=${e.message}")
+            // Exception details remain presentation-only.
             return
         }
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
@@ -280,22 +286,27 @@ class MainActivity : ComponentActivity() {
             if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         }
 
-        if (resolveServiceCompat(command) == null) {
+        val serviceAvailable = resolveServiceCompat(command) != null
+        Experiment5Telemetry.producer.runCommandServiceAvailable(executionId, available = serviceAvailable)
+        if (!serviceAvailable) {
             running = false; output = "Termux RUN_COMMAND service unavailable. No command sent."; return
         }
-        if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+        val permissionGranted = checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
+        Experiment5Telemetry.producer.runCommandPermissionGranted(executionId, granted = permissionGranted)
+        if (!permissionGranted) {
             running = false; output = "Atlas lacks com.termux.permission.RUN_COMMAND. No command sent."; return
         }
         output = "Sending command. Result files will be written to: $resultDirectory"
-        AtlasLogger.log("command", "Dispatching; executionId=$executionId; resultDirectory=$resultDirectory; background=$background")
+        Experiment5Telemetry.producer.dispatchAttempted(executionId)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(command) else startService(command)
+            Experiment5Telemetry.producer.dispatchAccepted(executionId)
             val timeout = Runnable {
                 if (running) {
                     running = false
                     recoverLatestResult(silent = false)
                     if (running.not() && output.startsWith("Sending command")) output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
-                    AtlasLogger.log("timeout", "No callback within 30s; executionId=$executionId; outcome=UNKNOWN")
+                    Experiment5Telemetry.producer.timedOut(executionId, timeoutMs = 30_000L)
                 }
                 pendingTimeout = null
             }
@@ -304,7 +315,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             running = false
             output = "Dispatch failed (${e.javaClass.simpleName}): ${e.message ?: "no details"}"
-            AtlasLogger.log("dispatch_error", "${e.javaClass.simpleName}: ${e.message}")
+            Experiment5Telemetry.producer.dispatchRejected(executionId, securityRejection = e is SecurityException)
         }
     }
 
