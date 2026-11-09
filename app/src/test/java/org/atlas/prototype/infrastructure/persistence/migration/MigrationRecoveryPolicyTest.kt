@@ -20,27 +20,34 @@ class MigrationRecoveryPolicyTest {
         finalValid: Boolean? = null,
         restoredValid: Boolean? = null,
         placementsClear: Boolean? = null,
-        ownedPlaintextAbsent: Boolean? = null
+        ownedPlaintextAbsent: Boolean? = null,
+        snapshotManifestRunId: String? = "test-run",
+        snapshotManifestFingerprint: String? = "d".repeat(64)
     ): ArtifactInventory {
         val observed = ArtifactKind.entries.associateWith { Presence.ABSENT }.toMutableMap()
         observed[ArtifactKind.SOURCE_MAIN] = Presence.PRESENT
         observed.putAll(artifacts)
         return ArtifactInventory(
             source, key, observed, unknown, sourceMatches, snapshotValid, workingValid,
-            tempValid, finalValid, restoredValid, placementsClear, ownedPlaintextAbsent
+            tempValid, finalValid, restoredValid, placementsClear, ownedPlaintextAbsent,
+            snapshotManifestRunId = snapshotManifestRunId,
+            snapshotManifestFingerprint = snapshotManifestFingerprint
         )
     }
 
     private fun journal(
         state: MigrationState,
         sourceFingerprint: String? = "source-fp",
-        tempFingerprint: String? = "target-fp"
+        tempFingerprint: String? = "target-fp",
+        recoveryManifestFingerprint: String? = "d".repeat(64),
+        runId: String = "test-run"
     ) = JournalReadResult.Valid(
         MigrationJournal(
             MigrationRecoveryPolicy.FORMAT_VERSION,
-            "test-run",
+            runId,
             state,
             sourceFingerprint,
+            recoveryManifestFingerprint,
             tempFingerprint
         )
     )
@@ -144,7 +151,7 @@ class MigrationRecoveryPolicyTest {
     @Test
     fun invalidJournalIdentityAndMissingSourceFingerprintBlock() {
         val blankRun = JournalReadResult.Valid(
-            MigrationJournal(1, " ", MigrationState.PREPARING, "source-fp", null)
+            MigrationJournal(1, " ", MigrationState.PREPARING, "source-fp", null, null)
         )
         val missingSource = journal(MigrationState.PREPARING, sourceFingerprint = null)
         assertTrue(policy.decide(blankRun, inventory(snapshotValid = false)).blocked)
@@ -191,6 +198,34 @@ class MigrationRecoveryPolicyTest {
             )
             assertTrue("$state must reject a non-plaintext source", result.blocked)
         }
+    }
+
+    @Test
+    fun recoverySnapshotEvidenceMustMatchJournalRunIdAndFingerprint() {
+        assertEquals(
+            RecoveryAction.CREATE_OR_REBUILD_WORKING_COPY,
+            policy.decide(journal(MigrationState.SNAPSHOT_VERIFIED), inventory(snapshotValid = true)).action
+        )
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = null),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = "bad"),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, runId = "other-run"),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED, recoveryManifestFingerprint = "e".repeat(64)),
+            inventory(snapshotValid = true)
+        ).blocked)
+        assertTrue(policy.decide(
+            journal(MigrationState.SNAPSHOT_VERIFIED),
+            inventory(snapshotValid = false)
+        ).blocked)
     }
 
     @Test

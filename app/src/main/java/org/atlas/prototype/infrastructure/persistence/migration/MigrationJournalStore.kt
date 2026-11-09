@@ -200,12 +200,33 @@ object MigrationJournalCodec {
         "updatedAtEpochMillis", "failureCode"
     )
 
+    private val statesRequiringRecoveryManifest = setOf(
+        MigrationState.SNAPSHOT_VERIFIED,
+        MigrationState.WORKING_COPY_READY,
+        MigrationState.EXPORT_IN_PROGRESS,
+        MigrationState.OUTPUT_READY,
+        MigrationState.OUTPUT_VALIDATED,
+        MigrationState.ROOM_VALIDATED,
+        MigrationState.BACKUP_VERIFIED,
+        MigrationState.PROMOTION_INTENT,
+        MigrationState.PROMOTED,
+        MigrationState.RESTORE_INTENT,
+        MigrationState.FINAL_VERIFIED
+    )
+
     private fun validate(record: MigrationJournalRecord) {
         require(record.formatVersion == CURRENT_FORMAT_VERSION)
         require(runIdPattern.matches(record.runId))
         require(fingerprintPattern.matches(record.sourceFingerprint))
-        require(record.recoveryManifestFingerprint == null ||
-            fingerprintPattern.matches(record.recoveryManifestFingerprint))
+        require(
+            if (record.state in statesRequiringRecoveryManifest) {
+                record.recoveryManifestFingerprint != null &&
+                    fingerprintPattern.matches(record.recoveryManifestFingerprint)
+            } else {
+                record.recoveryManifestFingerprint == null ||
+                    fingerprintPattern.matches(record.recoveryManifestFingerprint)
+            }
+        )
         require(record.workingCopyFingerprint == null ||
             fingerprintPattern.matches(record.workingCopyFingerprint))
         require(record.encryptedTempFingerprint == null ||

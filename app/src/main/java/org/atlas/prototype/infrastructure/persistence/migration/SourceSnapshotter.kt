@@ -226,7 +226,9 @@ interface SourceSnapshotter {
 class FileSystemSourceSnapshotter(
     private val snapshotParentDirectory: File,
     private val workingCopyParentDirectory: File,
-    private val fileOps: SnapshotFileOps
+    private val fileOps: SnapshotFileOps,
+    private val manifestStore: DurableSnapshotManifestStore =
+        DurableSnapshotManifestStore(AndroidSnapshotManifestFileOps(), fileOps)
 ) : SourceSnapshotter {
 
     @Suppress("UNUSED_PARAMETER")
@@ -278,7 +280,34 @@ class FileSystemSourceSnapshotter(
         if (reread != manifest.artifacts) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
+        manifestStore.persist(destination, manifest)
         return VerifiedSnapshot(destination.canonicalFile, manifest)
+    }
+
+    /** Reloads a snapshot and binds its directory and manifest to the durable journal identity. */
+    fun loadVerifiedSnapshot(
+        directory: File,
+        expectedRunId: String,
+        expectedManifestFingerprint: String
+    ): VerifiedSnapshot {
+        validateParent(snapshotParentDirectory)
+        if (!RUN_ID_PATTERN.matches(expectedRunId) ||
+            fileOps.isSymbolicLink(directory) ||
+            !directory.isDirectory ||
+            directory.name != "snapshot-$expectedRunId" ||
+            directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+
+        // Reject paths outside the owned snapshot root before opening or hashing manifest data.
+        val manifest = manifestStore.load(directory, expectedManifestFingerprint)
+        if (manifest.runId != expectedRunId) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+        val snapshot = VerifiedSnapshot(directory.canonicalFile, manifest)
+        validateSnapshot(snapshot)
+        return snapshot
     }
 
     override fun createWorkingCopy(snapshot: VerifiedSnapshot, runId: String): WorkingSnapshot {
@@ -318,13 +347,25 @@ class FileSystemSourceSnapshotter(
     }
 
     private fun validateSourceLayout(source: SourceDatabaseSet) {
-        val directory = source.sourceDirectory.canonicalFile
         if (fileOps.isSymbolicLink(source.sourceDirectory) ||
-            !source.sourceDirectory.isDirectory ||
-            source.mainDatabase.canonicalFile.parentFile != directory ||
-            source.walFile.absoluteFile.normalizeFile().parentFile != directory ||
-            source.rollbackJournalFile.absoluteFile.normalizeFile().parentFile != directory ||
-            source.sharedMemoryFile.absoluteFile.normalizeFile().parentFile != directory ||
+            !source.sourceDirectory.isDirectory
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.INVALID_SOURCE_LAYOUT)
+        }
+
+        // Reject explicit sidecar symlinks before canonical paths resolve their targets.
+        if (fileOps.isSymbolicLink(source.walFile) ||
+            fileOps.isSymbolicLink(source.rollbackJournalFile) ||
+            fileOps.isSymbolicLink(source.sharedMemoryFile)
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SOURCE_NOT_REGULAR)
+        }
+
+        val directory = source.sourceDirectory.canonicalFile
+        if (source.mainDatabase.canonicalFile.parentFile != directory ||
+            source.walFile.canonicalFile.parentFile != directory ||
+            source.rollbackJournalFile.canonicalFile.parentFile != directory ||
+            source.sharedMemoryFile.canonicalFile.parentFile != directory ||
             source.walFile.name != source.mainDatabase.name + "-wal" ||
             source.rollbackJournalFile.name != source.mainDatabase.name + "-journal" ||
             source.sharedMemoryFile.name != source.mainDatabase.name + "-shm"
@@ -382,20 +423,32 @@ class FileSystemSourceSnapshotter(
         files.associate { (name, file) -> name to fileOps.fingerprint(file) }
 
     private fun validateSnapshot(snapshot: VerifiedSnapshot) {
+        // Establish ownership before reading or hashing any caller-supplied snapshot content.
+        validateParent(snapshotParentDirectory)
         if (fileOps.isSymbolicLink(snapshot.directory) ||
             !snapshot.directory.isDirectory ||
+            snapshot.directory.name != "snapshot-" + snapshot.manifest.runId ||
+            snapshot.directory.parentFile?.canonicalFile != snapshotParentDirectory.canonicalFile ||
+            !RUN_ID_PATTERN.matches(snapshot.manifest.runId)
+        ) {
+            throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
+        }
+
+        val persistedManifest = manifestStore.load(snapshot.directory, snapshot.manifest.fingerprint)
+        if (persistedManifest != snapshot.manifest ||
             snapshot.manifest.formatVersion != MANIFEST_FORMAT_VERSION ||
             !RUN_ID_PATTERN.matches(snapshot.manifest.runId) ||
             snapshot.manifest.artifacts.isEmpty() ||
             snapshot.manifest.artifacts.map { it.fileName }.distinct().size != snapshot.manifest.artifacts.size ||
             fileOps.listFiles(snapshot.directory).map { it.name }.toSet() !=
-                snapshot.manifest.artifacts.map { it.fileName }.toSet()
+                snapshot.manifest.artifacts.map { it.fileName }.toSet() +
+                DurableSnapshotManifestStore.FILE_NAME
         ) {
             throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
         }
         val current = snapshot.manifest.artifacts.map { artifact ->
             val file = File(snapshot.directory, artifact.fileName)
-            if (file.parentFile.canonicalFile != snapshot.directory.canonicalFile ||
+            if (file.parentFile?.canonicalFile != snapshot.directory.canonicalFile ||
                 fileOps.isSymbolicLink(file)
             ) throw SourceSnapshotException(SourceSnapshotFailureCode.SNAPSHOT_VERIFICATION_FAILED)
             val fingerprint = fileOps.fingerprint(file)
@@ -429,8 +482,6 @@ class FileSystemSourceSnapshotter(
             throw SourceSnapshotException(SourceSnapshotFailureCode.INVALID_SOURCE_LAYOUT)
         }
     }
-
-    private fun File.normalizeFile(): File = toPath().toAbsolutePath().normalize().toFile()
 
     private companion object {
         const val MANIFEST_FORMAT_VERSION = 1
