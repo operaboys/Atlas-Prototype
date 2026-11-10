@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
 import org.atlas.prototype.observability.model.EventOutcome
@@ -13,13 +14,16 @@ import org.atlas.prototype.observability.producer.AtlasEventEmitter
 import org.atlas.prototype.observability.producer.Experiment5EventProducer
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.atlas.prototype.observability.model.ExecutionAttributes
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
 
 /**
  * Android-boundary tests for synthetic Termux callback payloads.
@@ -38,6 +42,8 @@ class Experiment5TermuxResultReceiverTest {
     @After
     fun clearTestHooks() {
         PrototypeResultStore.onResult = null
+        Experiment5TimeoutMonitor.detach()
+        Experiment5TimeoutMonitor.cancelPending()
         Experiment5Telemetry.producer = Experiment5EventProducer()
     }
 
@@ -57,6 +63,43 @@ class Experiment5TermuxResultReceiverTest {
         assertEquals(EventPhase.CALLBACK_RECEIVED, events.single().phase)
         assertEquals(EventOutcome.UNKNOWN, events.single().outcome)
         assertEquals(executionId, events.single().executionId)
+    }
+
+    @Test
+    fun stdoutOnlyCallbackRemainsUnknownAndTimeoutRecoveryStillRuns() {
+        assertCallbackWithoutExitCodeRemainsUnknown("stdout", "synthetic stdout")
+    }
+
+    @Test
+    fun stderrOnlyCallbackRemainsUnknownAndTimeoutRecoveryStillRuns() {
+        assertCallbackWithoutExitCodeRemainsUnknown("stderr", "synthetic stderr")
+    }
+
+    @Test
+    fun errorMessageOnlyCallbackRemainsUnknownAndTimeoutRecoveryStillRuns() {
+        assertCallbackWithoutExitCodeRemainsUnknown("errmsg", "synthetic Termux message")
+    }
+
+    private fun assertCallbackWithoutExitCodeRemainsUnknown(key: String, value: String) {
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        var recoveryAttempted = false
+        Experiment5TimeoutMonitor.attach {
+            recoveryAttempted = it == executionId
+            false
+        }
+        Experiment5TimeoutMonitor.schedule(executionId, 1_000L)
+
+        TermuxResultReceiver().onReceive(
+            context,
+            callbackIntent(executionId).putExtra(key, value)
+        )
+
+        assertTrue(Experiment5TimeoutMonitor.hasPendingExecution(executionId))
+        assertEquals(EventOutcome.UNKNOWN, events.single().outcome)
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        assertTrue(recoveryAttempted)
+        assertTrue(events.any { it.diagnosticCode == DiagnosticCode.CALLBACK_TIMEOUT })
     }
 
     @Test
