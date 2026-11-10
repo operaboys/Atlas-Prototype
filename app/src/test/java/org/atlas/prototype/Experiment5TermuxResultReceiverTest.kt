@@ -53,6 +53,12 @@ class Experiment5TermuxResultReceiverTest {
         PrototypeResultStore.onResult = published::add
         val executionId = UUID.randomUUID()
         installRecordingProducer()
+        var recoveryAttempted = false
+        Experiment5TimeoutMonitor.attach {
+            recoveryAttempted = it == executionId
+            false
+        }
+        Experiment5TimeoutMonitor.schedule(executionId, 1_000L)
         val intent = callbackIntent(executionId)
 
         TermuxResultReceiver().onReceive(context, intent)
@@ -63,6 +69,10 @@ class Experiment5TermuxResultReceiverTest {
         assertEquals(EventPhase.CALLBACK_RECEIVED, events.single().phase)
         assertEquals(EventOutcome.UNKNOWN, events.single().outcome)
         assertEquals(executionId, events.single().executionId)
+        assertTrue(Experiment5TimeoutMonitor.hasPendingExecution(executionId))
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        assertTrue(recoveryAttempted)
+        assertTrue(events.any { it.diagnosticCode == DiagnosticCode.CALLBACK_TIMEOUT })
     }
 
     @Test
