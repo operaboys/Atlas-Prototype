@@ -17,6 +17,7 @@ import org.atlas.prototype.observability.model.ExecutionAttributes
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
@@ -200,12 +201,14 @@ class Experiment5TermuxResultReceiverTest {
     fun zeroExitCodeEmitsCallbackReceiptThenExecutionCompleted() {
         val executionId = UUID.randomUUID()
         installRecordingProducer()
+        Experiment5TimeoutMonitor.schedule(executionId, 10_000L)
         val intent = callbackIntent(executionId)
             .putExtra("stdout", "synthetic success output")
             .putExtra("exitCode", 0)
 
         TermuxResultReceiver().onReceive(context, intent)
 
+        assertFalse(Experiment5TimeoutMonitor.hasPendingExecution(executionId))
         assertEquals(2, events.size)
         assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
         assertEquals(EventType.EXECUTION_COMPLETED, events[1].eventType)
