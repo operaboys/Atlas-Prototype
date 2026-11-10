@@ -89,9 +89,9 @@ class Experiment5MainActivityTelemetryTest {
 
         val runCommand = MainActivity::class.java.getDeclaredMethod(
             "runTestCommand",
-            Boolean::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType
+            Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!
         )
         runCommand.isAccessible = true
         runCommand.invoke(replacement.get(), true, false, false)
