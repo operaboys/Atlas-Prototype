@@ -68,6 +68,40 @@ class Experiment5MainActivityTelemetryTest {
     }
 
     @Test
+    fun recreatedActivityKeepsExecutionGuardAndCannotStartDuplicateCommand() {
+        Experiment5Telemetry.producer = Experiment5EventProducer(
+            emitter = AtlasEventEmitter { events += it },
+            nowEpochMs = { 1_800_000_000_000L }
+        )
+        val id = UUID.randomUUID()
+        val prefs = ApplicationProvider.getApplicationContext<Application>()
+            .getSharedPreferences("termux_result_files", Application.MODE_PRIVATE)
+        prefs.edit().putString("latest_execution_id", id.toString()).commit()
+
+        val first = Robolectric.buildActivity(MainActivity::class.java)
+        first.create().start().resume()
+        Experiment5TimeoutMonitor.schedule(id, 10_000L)
+        first.pause().stop().destroy()
+
+        val replacement = Robolectric.buildActivity(MainActivity::class.java)
+        replacement.create().start().resume()
+        assertTrue(replacement.get().hasActiveExperiment5Execution())
+
+        val runCommand = MainActivity::class.java.getDeclaredMethod(
+            "runTestCommand",
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType
+        )
+        runCommand.isAccessible = true
+        runCommand.invoke(replacement.get(), true, false, false)
+
+        assertTrue(Experiment5TimeoutMonitor.hasPendingExecution(id))
+        assertTrue(replacement.get().hasActiveExperiment5Execution())
+        replacement.pause().stop().destroy()
+    }
+
+    @Test
     fun activityStartAndStopEmitForegroundAndBackgroundObservations() {
         Experiment5Telemetry.producer = Experiment5EventProducer(
             emitter = AtlasEventEmitter { events += it },
