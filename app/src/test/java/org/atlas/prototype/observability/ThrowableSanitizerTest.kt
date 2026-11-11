@@ -96,9 +96,12 @@ class ThrowableSanitizerTest {
     @Test fun mapsVerifiedAtlasBoundariesToTheirDiagnosticComponents() {
         val classNames = listOf(
             "org.atlas.prototype.MainActivity",
+            "org.atlas.prototype.MainActivity\$1",
             "org.atlas.prototype.TermuxResultReceiver",
+            "org.atlas.prototype.TermuxResultReceiver\$Callback",
             "org.atlas.prototype.domain.ActionRunner",
             "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery",
+            "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery\$RecoveryTask",
             "org.atlas.prototype.infrastructure.persistence.ExecutionJournalDao",
             "org.atlas.prototype.infrastructure.PermissionAdapter",
             "org.atlas.prototype.observability.codec.AtlasEventCodec",
@@ -111,8 +114,11 @@ class ThrowableSanitizerTest {
         )
         val expected = listOf(
             org.atlas.prototype.observability.model.ComponentCode.UI,
+            org.atlas.prototype.observability.model.ComponentCode.UI,
+            org.atlas.prototype.observability.model.ComponentCode.RESULT_RECEIVER,
             org.atlas.prototype.observability.model.ComponentCode.RESULT_RECEIVER,
             org.atlas.prototype.observability.model.ComponentCode.ACTION_ENGINE,
+            org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
             org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
             org.atlas.prototype.observability.model.ComponentCode.ROOM,
             org.atlas.prototype.observability.model.ComponentCode.INFRASTRUCTURE,

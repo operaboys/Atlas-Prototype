@@ -93,10 +93,13 @@ object ThrowableSanitizer {
         else -> ExceptionKind.UNKNOWN_EXCEPTION
     }
 
+    private fun isClassOrNested(className: String, qualifiedName: String): Boolean =
+        className == qualifiedName || className.startsWith("${qualifiedName}\$")
+
     private fun componentFor(className: String): ComponentCode? = when {
-        className == "org.atlas.prototype.MainActivity" -> ComponentCode.UI
-        className == "org.atlas.prototype.TermuxResultReceiver" -> ComponentCode.RESULT_RECEIVER
-        className == "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery" -> ComponentCode.RECOVERY
+        isClassOrNested(className, "org.atlas.prototype.MainActivity") -> ComponentCode.UI
+        isClassOrNested(className, "org.atlas.prototype.TermuxResultReceiver") -> ComponentCode.RESULT_RECEIVER
+        isClassOrNested(className, "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery") -> ComponentCode.RECOVERY
         className.startsWith("org.atlas.prototype.domain.") -> ComponentCode.ACTION_ENGINE
         className.startsWith("org.atlas.prototype.infrastructure.persistence.") -> ComponentCode.ROOM
         className.startsWith("org.atlas.prototype.infrastructure.") -> ComponentCode.INFRASTRUCTURE
