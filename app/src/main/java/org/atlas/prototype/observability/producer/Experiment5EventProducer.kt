@@ -113,15 +113,15 @@ class Experiment5EventProducer(
         diagnosticCode = if (securityRejection) DiagnosticCode.PERMISSION_DENIED else DiagnosticCode.DISPATCH_REJECTED
     )
 
-    /** Records callback receipt and whether the expected result fields were recognized. */
+    /** Records callback receipt only; terminal execution success/failure is emitted separately. */
     fun callbackReceived(executionId: UUID, resultRecognized: Boolean, exitCode: Int?) = emitExecution(
         executionId = executionId,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         phase = EventPhase.CALLBACK_RECEIVED,
         executionPhase = ExecutionPhase.FINALIZING,
         dispatchState = DispatchState.ACKNOWLEDGED,
-        // Recognized output fields do not prove execution success; only an exit code does.
-        outcome = if (exitCode != null) EventOutcome.SUCCESS else EventOutcome.UNKNOWN,
+        // Receipt is non-terminal even when an exit code is present; executionFinished owns the outcome.
+        outcome = EventOutcome.UNKNOWN,
         exitCode = exitCode,
         diagnosticCode = if (resultRecognized) null else DiagnosticCode.CODEC_INVALID_EVENT
     )
