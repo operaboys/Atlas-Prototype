@@ -253,6 +253,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
         if (hasActiveExperiment5Execution()) {
+            Experiment5Telemetry.producer.alreadyRunningRejected(UUID.randomUUID())
             output = "An Experiment 5 execution is still pending. Wait for its callback or timeout recovery before starting another."
             return
         }
