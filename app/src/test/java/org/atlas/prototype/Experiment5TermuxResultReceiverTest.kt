@@ -193,6 +193,7 @@ class Experiment5TermuxResultReceiverTest {
 
         assertEquals(2, events.size)
         assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(EventOutcome.UNKNOWN, events[0].outcome)
         assertEquals(executionId, events[0].executionId)
         assertEquals(EventType.EXECUTION_FAILED, events[1].eventType)
         assertEquals(EventOutcome.FAILURE, events[1].outcome)
@@ -213,6 +214,7 @@ class Experiment5TermuxResultReceiverTest {
         assertFalse(Experiment5TimeoutMonitor.hasPendingExecution(executionId))
         assertEquals(2, events.size)
         assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(EventOutcome.UNKNOWN, events[0].outcome)
         assertEquals(EventType.EXECUTION_COMPLETED, events[1].eventType)
         assertEquals(EventOutcome.SUCCESS, events[1].outcome)
         assertEquals(executionId, events[1].executionId)
