@@ -125,6 +125,9 @@ object AtlasEventCodec {
             PayloadKind.PERFORMANCE -> setOf("metricCode", "durationMs", "countBucket")
         }
         if (fields.keys != common + payloadKeys) return DecodeResult.Invalid
+        if (payloadKind == PayloadKind.EXECUTION &&
+            (!isValidOptionalLong(fields, "timeoutMs") || !isValidOptionalInt(fields, "exitCode"))
+        ) return DecodeResult.Invalid
         if (fields["phase"]!!.isNotEmpty() && enumValue<EventPhase>(fields["phase"]) == null) return DecodeResult.Invalid
         if (fields["outcome"]!!.isNotEmpty() && enumValue<EventOutcome>(fields["outcome"]) == null) return DecodeResult.Invalid
         if (fields["diagnosticCode"]!!.isNotEmpty() && enumValue<DiagnosticCode>(fields["diagnosticCode"]) == null) return DecodeResult.Invalid
@@ -234,6 +237,12 @@ object AtlasEventCodec {
 
     private fun requiredBoolean(fields: Map<String, String>, key: String): Boolean? =
         when (fields[key]) { "true" -> true; "false" -> false; else -> null }
+
+    private fun isValidOptionalLong(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toLongOrNull() != null
+
+    private fun isValidOptionalInt(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toIntOrNull() != null
 
     private fun optionalLong(fields: Map<String, String>, key: String): Long? =
         if (fields[key].isNullOrEmpty()) null else fields[key]?.toLongOrNull()
