@@ -28,7 +28,11 @@ Experiment 5 demonstrates result-file recovery in the recorded device scenarios.
 
 ## Non-goals
 
-This prototype is not the Atlas application architecture and is not a substitute for the canonical design documents in `operaboys/Project-Atlas`. Do not treat prototype implementation choices as final architecture decisions.
+This prototype is not the canonical Atlas application and is not a substitute for the design documents in `operaboys/Project-Atlas`. Prototype implementation choices are not automatically final architecture decisions.
+
+**Explicit Logger exception:** the Logger/Observability foundation developed and validated here is intentionally reusable and is to be carried forward and evolved into the main Atlas Logger. It is not disposable test-only instrumentation. This exception applies to the validated Logger core (event contract, taxonomy, producer boundaries, sink abstractions, correlation model and reusable tests), not to the entire Prototype app, UI scaffolding, adapters, database choices or experiment-specific code. Prototype acceptance focuses on broad, truthful diagnostic coverage; main Atlas must complete production-grade privacy/security and operational hardening before release. Secrets, credentials and raw private user content remain excluded from diagnostics in both stages.
+
+See [Logger Foundation and Maturity Charter](docs/logger-foundation-charter.md) for the staged decision and boundaries.
 
 ## Device prerequisites
 
