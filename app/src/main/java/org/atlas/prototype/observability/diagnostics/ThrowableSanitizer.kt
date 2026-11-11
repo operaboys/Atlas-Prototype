@@ -4,6 +4,7 @@ import org.atlas.prototype.observability.model.ComponentCode
 import org.atlas.prototype.observability.model.DiagnosticErrorAttributes
 import org.atlas.prototype.observability.model.ExceptionKind
 import org.atlas.prototype.observability.model.SanitizedStackFrame
+import org.atlas.prototype.observability.privacy.SafeMethodTokenPolicy
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import java.io.IOException
 import java.util.Collections
@@ -21,8 +22,6 @@ data class SanitizerLimits(
 }
 
 object ThrowableSanitizer {
-    private val methodTokenPattern = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
-
     fun sanitize(
         throwable: Throwable,
         diagnosticCode: DiagnosticCode,
@@ -54,8 +53,10 @@ object ThrowableSanitizer {
             val allFrames = throwable.stackTrace
             val eligibleFrames = allFrames.mapNotNull { frame ->
                 val component = componentFor(frame.className) ?: return@mapNotNull null
-                if (!methodTokenPattern.matches(frame.methodName)) return@mapNotNull null
-                SanitizedStackFrame(component, frame.methodName, frame.lineNumber.coerceAtLeast(0))
+                if (frame.lineNumber < 0 || !SafeMethodTokenPolicy.allows(frame.methodName)) {
+                    return@mapNotNull null
+                }
+                SanitizedStackFrame(component, frame.methodName, frame.lineNumber)
             }
             val frames = eligibleFrames.take(limits.maxFrames)
             val framesTruncated = eligibleFrames.size > limits.maxFrames
@@ -93,11 +94,18 @@ object ThrowableSanitizer {
     }
 
     private fun componentFor(className: String): ComponentCode? = when {
-        className.startsWith("org.atlas.prototype.observability.") -> ComponentCode.LOGGER
-        className.startsWith("org.atlas.prototype.presentation.") -> ComponentCode.UI
+        className == "org.atlas.prototype.MainActivity" -> ComponentCode.UI
+        className == "org.atlas.prototype.TermuxResultReceiver" -> ComponentCode.RESULT_RECEIVER
+        className == "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery" -> ComponentCode.RECOVERY
         className.startsWith("org.atlas.prototype.domain.") -> ComponentCode.ACTION_ENGINE
         className.startsWith("org.atlas.prototype.infrastructure.persistence.") -> ComponentCode.ROOM
         className.startsWith("org.atlas.prototype.infrastructure.") -> ComponentCode.INFRASTRUCTURE
+        className.startsWith("org.atlas.prototype.observability.codec.") -> ComponentCode.CODEC
+        className.startsWith("org.atlas.prototype.observability.journal.") -> ComponentCode.JOURNAL
+        className.startsWith("org.atlas.prototype.observability.sink.") -> ComponentCode.FILE_SINK
+        className.startsWith("org.atlas.prototype.observability.validation.") ||
+            className.startsWith("org.atlas.prototype.observability.privacy.") -> ComponentCode.VALIDATOR
+        className.startsWith("org.atlas.prototype.observability.") -> ComponentCode.LOGGER
         className.startsWith("org.atlas.prototype.") -> ComponentCode.APPLICATION
         else -> null
     }

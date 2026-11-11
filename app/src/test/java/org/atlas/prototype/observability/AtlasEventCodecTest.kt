@@ -101,13 +101,19 @@ class AtlasEventCodecTest {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
         assertTrue(AtlasEventCodec.decode(encoded.replace("severity=ERROR", "severity=TRACE")) is DecodeResult.Invalid)
-        assertTrue(AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=P1")) is DecodeResult.Invalid)
+        listOf("P0", "P1", "P2", "P3").forEach { legacyValue ->
+            assertTrue(
+                "legacy recording value $legacyValue must be rejected",
+                AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=$legacyValue")) is DecodeResult.Invalid
+            )
+        }
         assertTrue(AtlasEventCodec.decode(encoded.replace("outcome=FAILURE", "outcome=NOT_AN_OUTCOME")) is DecodeResult.Invalid)
     }
 
     @Test fun rejectsMalformedFrameAndDisallowedPrivacyMetadata() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~bad-token!~42")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~sk_live_private~42")) is DecodeResult.Invalid)
         val unsafe = snapshot().event.copy(
             payload = DiagnosticErrorAttributes(
                 ExceptionKind.ILLEGAL_STATE, emptyList(),

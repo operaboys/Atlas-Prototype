@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.codec
 
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.privacy.SafeMethodTokenPolicy
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.atlas.prototype.observability.validation.AtlasEventValidator
 import org.atlas.prototype.observability.validation.EventValidationResult
@@ -251,7 +252,7 @@ object AtlasEventCodec {
             if (parts.size != 3) return null
             val component = enumValue<ComponentCode>(parts[0]) ?: return null
             val method = parts[1]
-            if (!Regex("[A-Za-z][A-Za-z0-9_]{0,63}").matches(method)) return null
+            if (!SafeMethodTokenPolicy.allows(method)) return null
             val line = parts[2].toIntOrNull() ?: return null
             if (line < 0) return null
             SanitizedStackFrame(component, method, line)
