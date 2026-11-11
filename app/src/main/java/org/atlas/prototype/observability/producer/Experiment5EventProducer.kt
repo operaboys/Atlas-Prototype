@@ -66,6 +66,12 @@ class Experiment5EventProducer(
         CapabilityCode.RUN_COMMAND
     )
 
+    /** A second user request is correlated and terminally rejected without dispatch. */
+    fun alreadyRunningRejected(executionId: UUID) {
+        requestStarted(executionId)
+        preparationRejected(executionId, DiagnosticCode.EXECUTION_ALREADY_RUNNING)
+    }
+
     /** A preparation/preflight failure before Android was asked to dispatch anything. */
     fun preparationRejected(executionId: UUID, diagnosticCode: DiagnosticCode) = emitExecution(
         executionId = executionId,
