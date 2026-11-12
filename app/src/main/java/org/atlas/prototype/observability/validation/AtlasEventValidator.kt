@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.validation
 
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.privacy.SafeMethodTokenPolicy
 import java.util.UUID
 
 enum class EventValidationError {
@@ -15,8 +16,6 @@ sealed interface EventValidationResult {
 }
 
 object AtlasEventValidator {
-    private val methodTokenPattern = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
-
     fun validate(event: AtlasEvent): EventValidationResult {
         if (event.contractVersion != AtlasEvent.CURRENT_CONTRACT_VERSION) return invalid(EventValidationError.UNSUPPORTED_VERSION)
         if (event.occurredAtEpochMs <= 0L) return invalid(EventValidationError.INVALID_TIMESTAMP)
@@ -65,7 +64,7 @@ object AtlasEventValidator {
                     return invalid(EventValidationError.INVALID_DIAGNOSTIC_METADATA)
                 }
                 if (payload.sanitizedFrames.any {
-                    it.lineNumber < 0 || !methodTokenPattern.matches(it.methodToken)
+                    it.lineNumber < 0 || !SafeMethodTokenPolicy.allows(it.methodToken)
                 }) return invalid(EventValidationError.INVALID_METHOD_TOKEN)
             }
             is StorageOperationAttributes -> if (payload.durationMs < 0L) return invalid(EventValidationError.INVALID_NUMERIC_VALUE)

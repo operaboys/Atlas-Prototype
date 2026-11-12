@@ -93,6 +93,76 @@ class ThrowableSanitizerTest {
         assertFalse(safe.toString().contains("com.vendor"))
     }
 
+    @Test fun mapsVerifiedAtlasBoundariesToTheirDiagnosticComponents() {
+        val classNames = listOf(
+            "org.atlas.prototype.MainActivity",
+            "org.atlas.prototype.MainActivity\$1",
+            "org.atlas.prototype.TermuxResultReceiver",
+            "org.atlas.prototype.TermuxResultReceiver\$Callback",
+            "org.atlas.prototype.domain.ActionRunner",
+            "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery",
+            "org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery\$RecoveryTask",
+            "org.atlas.prototype.infrastructure.persistence.ExecutionJournalDao",
+            "org.atlas.prototype.infrastructure.PermissionAdapter",
+            "org.atlas.prototype.observability.codec.AtlasEventCodec",
+            "org.atlas.prototype.observability.journal.ExecutionJournalRepository",
+            "org.atlas.prototype.observability.sink.FileDiagnosticSink",
+            "org.atlas.prototype.observability.validation.AtlasEventValidator",
+            "org.atlas.prototype.observability.privacy.EventPrivacyPolicy",
+            "org.atlas.prototype.observability.diagnostics.ThrowableSanitizer",
+            "org.atlas.prototype.ApplicationHelper"
+        )
+        val expected = listOf(
+            org.atlas.prototype.observability.model.ComponentCode.UI,
+            org.atlas.prototype.observability.model.ComponentCode.UI,
+            org.atlas.prototype.observability.model.ComponentCode.RESULT_RECEIVER,
+            org.atlas.prototype.observability.model.ComponentCode.RESULT_RECEIVER,
+            org.atlas.prototype.observability.model.ComponentCode.ACTION_ENGINE,
+            org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+            org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+            org.atlas.prototype.observability.model.ComponentCode.ROOM,
+            org.atlas.prototype.observability.model.ComponentCode.INFRASTRUCTURE,
+            org.atlas.prototype.observability.model.ComponentCode.CODEC,
+            org.atlas.prototype.observability.model.ComponentCode.JOURNAL,
+            org.atlas.prototype.observability.model.ComponentCode.FILE_SINK,
+            org.atlas.prototype.observability.model.ComponentCode.VALIDATOR,
+            org.atlas.prototype.observability.model.ComponentCode.VALIDATOR,
+            org.atlas.prototype.observability.model.ComponentCode.LOGGER,
+            org.atlas.prototype.observability.model.ComponentCode.APPLICATION
+        )
+        val error = IllegalStateException("must-not-escape").apply {
+            stackTrace = classNames.mapIndexed { index, className ->
+                StackTraceElement(className, "method$index", "PrivateSource.kt", index + 1)
+            }.toTypedArray()
+        }
+
+        val safe = ThrowableSanitizer.sanitize(
+            error, DiagnosticCode.EXECUTION_FAILED, retryable = false,
+            limits = SanitizerLimits(maxFrames = 32)
+        )
+
+        assertEquals(expected, safe.sanitizedFrames.map { it.componentCode })
+        assertTrue(safe.sanitizedFrames.all { it.methodToken.startsWith("method") })
+        assertFalse(safe.toString().contains("PrivateSource.kt"))
+    }
+
+    @Test fun dropsNegativeLineNumbersAndCredentialShapedMethodNames() {
+        val error = IllegalStateException("private").apply {
+            stackTrace = arrayOf(
+                StackTraceElement("org.atlas.prototype.domain.ActionRunner", "negativeLine", "A.kt", -1),
+                StackTraceElement("org.atlas.prototype.domain.ActionRunner", "sk_live_private", "B.kt", 20),
+                StackTraceElement("org.atlas.prototype.domain.ActionRunner", "dispatch", "C.kt", 21)
+            )
+        }
+
+        val safe = ThrowableSanitizer.sanitize(error, DiagnosticCode.EXECUTION_FAILED, retryable = false)
+
+        assertEquals(1, safe.sanitizedFrames.size)
+        assertEquals("dispatch", safe.sanitizedFrames.single().methodToken)
+        assertEquals(21, safe.sanitizedFrames.single().lineNumber)
+        assertFalse(safe.toString().contains("sk_live_private"))
+    }
+
     @Test fun unknownExceptionTypeMapsToFixedCode() {
         class PrivateException : RuntimeException("must-not-escape")
         val safe = ThrowableSanitizer.sanitize(PrivateException(), DiagnosticCode.UNKNOWN_EXCEPTION, false)

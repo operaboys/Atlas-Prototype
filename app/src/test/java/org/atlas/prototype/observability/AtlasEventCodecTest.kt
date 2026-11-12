@@ -97,17 +97,63 @@ class AtlasEventCodecTest {
         }
     }
 
+    @Test fun rejectsMalformedOptionalExecutionNumbersButAcceptsAbsentValues() {
+        val event = snapshot().event.copy(
+            eventType = EventType.EXECUTION_PHASE_CHANGED,
+            diagnosticCode = null,
+            phase = null,
+            outcome = null,
+            payload = ExecutionAttributes(
+                AdapterCode.FAKE,
+                ExecutionPhase.RUNNING,
+                DispatchState.DISPATCHED,
+                attempt = 2,
+                timeoutMs = 5_000L,
+                exitCode = 0
+            )
+        )
+        val safe = SafeEventSnapshot.capture(event) as SnapshotResult.Accepted
+        val encoded = AtlasEventCodec.encode(safe.snapshot)
+
+        assertTrue(
+            AtlasEventCodec.decode(encoded.replace("timeoutMs=5000", "timeoutMs=abc")) is DecodeResult.Invalid
+        )
+        assertTrue(
+            AtlasEventCodec.decode(encoded.replace("exitCode=0", "exitCode=abc")) is DecodeResult.Invalid
+        )
+        assertTrue(
+            AtlasEventCodec.decode(encoded.replace("exitCode=0", "exitCode=2147483648")) is DecodeResult.Invalid
+        )
+        assertEquals(event, (AtlasEventCodec.decode(encoded) as DecodeResult.Accepted).snapshot.event)
+
+        val absentEvent = event.copy(
+            payload = (event.payload as ExecutionAttributes).copy(timeoutMs = null, exitCode = null)
+        )
+        val absentSafe = SafeEventSnapshot.capture(absentEvent) as SnapshotResult.Accepted
+        val absentEncoded = AtlasEventCodec.encode(absentSafe.snapshot)
+        assertEquals(
+            absentEvent,
+            (AtlasEventCodec.decode(absentEncoded) as DecodeResult.Accepted).snapshot.event
+        )
+    }
+
     @Test fun rejectsUnknownOptionalAndLegacyEnumValues() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
         assertTrue(AtlasEventCodec.decode(encoded.replace("severity=ERROR", "severity=TRACE")) is DecodeResult.Invalid)
-        assertTrue(AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=P1")) is DecodeResult.Invalid)
+        listOf("P0", "P1", "P2", "P3").forEach { legacyValue ->
+            assertTrue(
+                "legacy recording value $legacyValue must be rejected",
+                AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=$legacyValue")) is DecodeResult.Invalid
+            )
+        }
         assertTrue(AtlasEventCodec.decode(encoded.replace("outcome=FAILURE", "outcome=NOT_AN_OUTCOME")) is DecodeResult.Invalid)
     }
 
     @Test fun rejectsMalformedFrameAndDisallowedPrivacyMetadata() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~bad-token!~42")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~sk_live_private~42")) is DecodeResult.Invalid)
         val unsafe = snapshot().event.copy(
             payload = DiagnosticErrorAttributes(
                 ExceptionKind.ILLEGAL_STATE, emptyList(),
