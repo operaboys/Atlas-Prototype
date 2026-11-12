@@ -1,8 +1,13 @@
 package org.atlas.prototype
 
 import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import org.atlas.prototype.observability.model.AtlasEvent
 import org.atlas.prototype.observability.model.EventType
+import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.atlas.prototype.observability.model.LifecycleAttributes
 import org.atlas.prototype.observability.model.LifecycleKind
 import org.atlas.prototype.observability.producer.AtlasEventEmitter
@@ -10,10 +15,12 @@ import org.atlas.prototype.observability.producer.Experiment5EventProducer
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -27,7 +34,37 @@ class Experiment5MainActivityTelemetryTest {
 
     @After
     fun restoreRuntimeProducer() {
+        Experiment5TimeoutMonitor.detach()
+        Experiment5TimeoutMonitor.cancelPending()
         Experiment5Telemetry.producer = Experiment5EventProducer()
+    }
+
+    @Test
+    fun pendingTimeoutSurvivesMainActivityRecreation() {
+        Experiment5Telemetry.producer = Experiment5EventProducer(
+            emitter = AtlasEventEmitter { events += it },
+            nowEpochMs = { 1_800_000_000_000L }
+        )
+        ApplicationProvider.getApplicationContext<Application>()
+            .getSharedPreferences("termux_result_files", Application.MODE_PRIVATE)
+            .edit().clear().commit()
+        val id = UUID.randomUUID()
+        val first = Robolectric.buildActivity(MainActivity::class.java)
+        first.create().start().resume()
+        Experiment5TimeoutMonitor.schedule(id, 1_000L)
+
+        first.pause().stop().destroy()
+        assertTrue(Experiment5TimeoutMonitor.hasPendingExecution(id))
+
+        val replacement = Robolectric.buildActivity(MainActivity::class.java)
+        replacement.create().start().resume()
+        assertTrue(Experiment5TimeoutMonitor.hasPendingExecution(id))
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+
+        assertTrue(events.any {
+            it.executionId == id && it.diagnosticCode == DiagnosticCode.CALLBACK_TIMEOUT
+        })
+        replacement.pause().stop().destroy()
     }
 
     @Test

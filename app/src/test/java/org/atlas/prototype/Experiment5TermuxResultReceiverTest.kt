@@ -63,7 +63,9 @@ class Experiment5TermuxResultReceiverTest {
     fun rootBundleFieldsPreserveOutputAndAuthoritativeExitCodeForPresentation() {
         val published = mutableListOf<String>()
         PrototypeResultStore.onResult = published::add
-        val intent = callbackIntent(UUID.randomUUID())
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        val intent = callbackIntent(executionId)
             .putExtra("stdout", "Atlas synthetic callback")
             .putExtra("stderr", "synthetic warning")
             .putExtra("exitCode", 23)
@@ -75,17 +77,24 @@ class Experiment5TermuxResultReceiverTest {
         assertTrue(result.contains("stderr:"))
         assertTrue(result.contains("synthetic warning"))
         assertTrue(result.contains("Exit code: 23"))
+        assertEquals(2, events.size)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(EventType.EXECUTION_FAILED, events[1].eventType)
+        assertEquals(EventOutcome.FAILURE, events[1].outcome)
+        assertEquals(executionId, events[1].executionId)
     }
 
     @Test
     fun nestedTermuxResultBundleIsParsed() {
         val published = mutableListOf<String>()
         PrototypeResultStore.onResult = published::add
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
         val nested = Bundle().apply {
             putString("com.termux.plugin_result_bundle_stdout", "Nested Atlas result")
             putInt("com.termux.plugin_result_bundle_exit_code", 0)
         }
-        val intent = callbackIntent(UUID.randomUUID())
+        val intent = callbackIntent(executionId)
             .putExtra("com.termux.plugin_result_bundle", nested)
 
         TermuxResultReceiver().onReceive(context, intent)
@@ -93,6 +102,11 @@ class Experiment5TermuxResultReceiverTest {
         val result = published.single()
         assertTrue(result.contains("Nested Atlas result"))
         assertTrue(result.contains("Exit code: 0"))
+        assertEquals(2, events.size)
+        assertEquals(EventPhase.CALLBACK_RECEIVED, events[0].phase)
+        assertEquals(EventType.EXECUTION_COMPLETED, events[1].eventType)
+        assertEquals(EventOutcome.SUCCESS, events[1].outcome)
+        assertEquals(executionId, events[1].executionId)
     }
 
     @Test
