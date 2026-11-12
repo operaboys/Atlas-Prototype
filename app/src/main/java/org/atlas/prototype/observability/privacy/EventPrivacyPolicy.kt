@@ -12,10 +12,19 @@ import org.atlas.prototype.observability.model.*
  */
 object EventPrivacyPolicy {
     private val allowedFrameComponents = setOf(
-        ComponentCode.APPLICATION, ComponentCode.UI, ComponentCode.ACTION_ENGINE,
-        ComponentCode.INFRASTRUCTURE, ComponentCode.ROOM, ComponentCode.LOGGER
+        ComponentCode.APPLICATION,
+        ComponentCode.UI,
+        ComponentCode.ACTION_ENGINE,
+        ComponentCode.RESULT_RECEIVER,
+        ComponentCode.INFRASTRUCTURE,
+        ComponentCode.ROOM,
+        ComponentCode.RECOVERY,
+        ComponentCode.CODEC,
+        ComponentCode.FILE_SINK,
+        ComponentCode.JOURNAL,
+        ComponentCode.VALIDATOR,
+        ComponentCode.LOGGER
     )
-    private val methodTokenPattern = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
 
     fun allowsP0P1Only(event: AtlasEvent): Boolean = when (val payload = event.payload) {
         is LifecycleAttributes -> true
@@ -25,7 +34,7 @@ object EventPrivacyPolicy {
         is RecoveryAttributes -> true
         is DiagnosticErrorAttributes -> payload.sanitizedFrames.all { frame ->
             frame.componentCode in allowedFrameComponents &&
-                methodTokenPattern.matches(frame.methodToken) && frame.lineNumber >= 0
+                SafeMethodTokenPolicy.allows(frame.methodToken) && frame.lineNumber >= 0
         }
         is StorageOperationAttributes -> true
         is QueueHealthAttributes -> true
