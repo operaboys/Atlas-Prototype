@@ -6,6 +6,7 @@ import java.util.concurrent.Executors
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
+import org.atlas.prototype.observability.producer.Experiment5Telemetry
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
@@ -25,7 +26,7 @@ class AtlasPrototypeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AtlasLogger.initialize(applicationContext)
-        AtlasLogger.log("lifecycle", "Application created; starting durable execution recovery")
+        Experiment5Telemetry.producer.processStarted()
 
         databaseExecutor.execute {
             try {
@@ -36,11 +37,8 @@ class AtlasPrototypeApplication : Application() {
                         "markedUnknown=${report.markedUnknown}; alreadyUnknown=${report.alreadyUnknown}; " +
                         "persistenceFailures=${report.persistenceFailures}"
                 )
-            } catch (error: Exception) {
-                AtlasLogger.log(
-                    "execution_recovery",
-                    "Startup recovery failed; error=${error.javaClass.simpleName}: ${error.message}"
-                )
+            } catch (_: Exception) {
+                // Exception messages are not persisted in diagnostic logs.
             }
         }
     }
