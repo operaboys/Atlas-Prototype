@@ -73,6 +73,22 @@ class AtlasEventValidatorTest {
         assertEquals(EventValidationError.INVALID_EVENT_SEMANTICS, (AtlasEventValidator.validate(falseSuccess) as EventValidationResult.Invalid).reason)
     }
 
+    @Test fun rejectsCredentialShapedDiagnosticMethodTokens() {
+        val invalid = event(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.ACTION_ENGINE, "sk_live_private", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        ).copy(eventType = EventType.DIAGNOSTIC_ERROR, diagnosticCode = DiagnosticCode.EXECUTION_FAILED)
+
+        val result = AtlasEventValidator.validate(invalid)
+        assertEquals(
+            EventValidationError.INVALID_METHOD_TOKEN,
+            (result as EventValidationResult.Invalid).reason
+        )
+    }
+
     @Test fun rejectsInvalidNumericMetadata() {
         val invalid = event(payload = ExecutionAttributes(AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, -1))
         assertEquals(EventValidationError.INVALID_NUMERIC_VALUE, (AtlasEventValidator.validate(invalid) as EventValidationResult.Invalid).reason)
