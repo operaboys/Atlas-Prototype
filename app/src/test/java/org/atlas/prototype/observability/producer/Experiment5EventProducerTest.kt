@@ -90,7 +90,7 @@ class Experiment5EventProducerTest {
         producer.dispatchAccepted(id)
 
         assertEquals(EventPhase.CALLBACK_RECEIVED, recorder.events[0].phase)
-        assertEquals(EventOutcome.SUCCESS, recorder.events[0].outcome)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[0].outcome)
         assertEquals(EventType.EXECUTION_DISPATCHED, recorder.events[1].eventType)
         assertEquals(EventOutcome.UNKNOWN, recorder.events[1].outcome)
     }

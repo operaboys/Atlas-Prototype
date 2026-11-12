@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
         PrototypeResultStore.onResult = { result ->
             runOnUiThread {
                 output = result
-                running = false
+                // A non-terminal callback must not re-enable execution while its timeout/recovery is pending.
+                running = Experiment5TimeoutMonitor.pendingExecutionId() != null
                 // Result text and length are not persisted as diagnostics.
             }
         }
@@ -179,11 +180,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val latestExecutionId = prefs.getString("latest_execution_id", null)
-            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-        if (running && latestExecutionId != null &&
-            !Experiment5TimeoutMonitor.hasPendingExecution(latestExecutionId)
-        ) {
+        val pendingExecutionId = Experiment5TimeoutMonitor.pendingExecutionId()
+        if (pendingExecutionId != null) {
+            // The process-scoped monitor is authoritative across Activity recreation.
+            running = true
+        } else if (running) {
             running = false
             if (output.startsWith("Sending command")) {
                 output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
@@ -247,7 +248,15 @@ class MainActivity : ComponentActivity() {
         // Synthetic rejection only; no Android service call was attempted.
     }
 
+    internal fun hasActiveExperiment5Execution(): Boolean =
+        running || Experiment5TimeoutMonitor.pendingExecutionId() != null
+
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
+        if (hasActiveExperiment5Execution()) {
+            Experiment5Telemetry.producer.alreadyRunningRejected(UUID.randomUUID())
+            output = "An Experiment 5 execution is still pending. Wait for its callback or timeout recovery before starting another."
+            return
+        }
         val executionId = UUID.randomUUID()
         var resultDirectory: String? = null
         var command: Intent? = null
@@ -260,7 +269,6 @@ class MainActivity : ComponentActivity() {
                 override fun termuxInstalled(): Boolean =
                     packageManager.getPackageInfoCompat("com.termux") != null
                 override fun prepareResultDirectory(): Boolean {
-                    Experiment5TimeoutMonitor.cancelPending()
                     running = true
                     prefs.edit().putString("latest_execution_id", executionId.toString()).apply()
                     return try {
