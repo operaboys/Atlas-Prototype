@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.codec
 
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.privacy.SafeMethodTokenPolicy
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import org.atlas.prototype.observability.validation.AtlasEventValidator
 import org.atlas.prototype.observability.validation.EventValidationResult
@@ -125,6 +126,12 @@ object AtlasEventCodec {
             PayloadKind.PERFORMANCE -> setOf("metricCode", "durationMs", "countBucket")
         }
         if (fields.keys != common + payloadKeys) return DecodeResult.Invalid
+        if (payloadKind == PayloadKind.EXECUTION &&
+            (!isValidOptionalLong(fields, "timeoutMs") || !isValidOptionalInt(fields, "exitCode"))
+        ) return DecodeResult.Invalid
+        if (payloadKind == PayloadKind.EXECUTION &&
+            (!isValidOptionalLong(fields, "timeoutMs") || !isValidOptionalInt(fields, "exitCode"))
+        ) return DecodeResult.Invalid
         if (fields["phase"]!!.isNotEmpty() && enumValue<EventPhase>(fields["phase"]) == null) return DecodeResult.Invalid
         if (fields["outcome"]!!.isNotEmpty() && enumValue<EventOutcome>(fields["outcome"]) == null) return DecodeResult.Invalid
         if (fields["diagnosticCode"]!!.isNotEmpty() && enumValue<DiagnosticCode>(fields["diagnosticCode"]) == null) return DecodeResult.Invalid
@@ -235,6 +242,18 @@ object AtlasEventCodec {
     private fun requiredBoolean(fields: Map<String, String>, key: String): Boolean? =
         when (fields[key]) { "true" -> true; "false" -> false; else -> null }
 
+    private fun isValidOptionalLong(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toLongOrNull() != null
+
+    private fun isValidOptionalInt(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toIntOrNull() != null
+
+    private fun isValidOptionalLong(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toLongOrNull() != null
+
+    private fun isValidOptionalInt(fields: Map<String, String>, key: String): Boolean =
+        fields[key].isNullOrEmpty() || fields[key]?.toIntOrNull() != null
+
     private fun optionalLong(fields: Map<String, String>, key: String): Long? =
         if (fields[key].isNullOrEmpty()) null else fields[key]?.toLongOrNull()
 
@@ -251,7 +270,7 @@ object AtlasEventCodec {
             if (parts.size != 3) return null
             val component = enumValue<ComponentCode>(parts[0]) ?: return null
             val method = parts[1]
-            if (!Regex("[A-Za-z][A-Za-z0-9_]{0,63}").matches(method)) return null
+            if (!SafeMethodTokenPolicy.allows(method)) return null
             val line = parts[2].toIntOrNull() ?: return null
             if (line < 0) return null
             SanitizedStackFrame(component, method, line)
