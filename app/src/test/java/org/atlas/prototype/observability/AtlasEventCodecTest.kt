@@ -17,7 +17,7 @@ class AtlasEventCodecTest {
             source = ComponentCode.LOGGER,
             executionId = UUID.fromString("00000000-0000-0000-0000-000000000002"),
             severity = EventSeverity.ERROR,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = EventPhase.FAILED,
             outcome = EventOutcome.FAILURE,
             diagnosticCode = DiagnosticCode.EXECUTION_FAILED,
@@ -78,6 +78,24 @@ class AtlasEventCodecTest {
         }
     }
 
+    @Test fun roundTripsEveryCanonicalSeverityRecordingChannelAndOutcome() {
+        val base = snapshot().event
+        RecordingClass.values().forEach { channel ->
+            EventSeverity.values().forEach { severity ->
+                EventOutcome.values().forEach { outcome ->
+                    val event = base.copy(recordingClass = channel, severity = severity, outcome = outcome)
+                    val captured = SafeEventSnapshot.capture(event)
+                    assertTrue("Expected canonical enum combination to be accepted: $channel/$severity/$outcome",
+                        captured is SnapshotResult.Accepted)
+                    val safe = (captured as SnapshotResult.Accepted).snapshot
+                    val decoded = AtlasEventCodec.decode(AtlasEventCodec.encode(safe))
+                    assertTrue("Expected canonical enum combination to decode: $channel/$severity/$outcome",
+                        decoded is DecodeResult.Accepted)
+                    assertEquals(event, (decoded as DecodeResult.Accepted).snapshot.event)
+                }
+            }
+        }
+    }
 
     @Test fun rejectsMalformedOptionalExecutionNumbersButAcceptsAbsentValues() {
         val event = snapshot().event.copy(
@@ -119,15 +137,30 @@ class AtlasEventCodecTest {
         )
     }
 
-    @Test fun rejectsUnknownOptionalEnumValues() {
+    @Test fun rejectsUnknownOptionalAndLegacyEnumValues() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("phase=FAILED", "phase=NOT_A_PHASE")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("severity=ERROR", "severity=TRACE")) is DecodeResult.Invalid)
+        listOf("P0", "P1", "P2", "P3").forEach { legacyValue ->
+            assertTrue(
+                "legacy recording value $legacyValue must be rejected",
+                AtlasEventCodec.decode(encoded.replace("recordingClass=DIAGNOSTIC", "recordingClass=$legacyValue")) is DecodeResult.Invalid
+            )
+        }
+        assertTrue(AtlasEventCodec.decode(encoded.replace("outcome=FAILURE", "outcome=NOT_AN_OUTCOME")) is DecodeResult.Invalid)
     }
 
-    @Test fun rejectsMalformedFrameAndP2Payload() {
+    @Test fun rejectsMalformedFrameAndDisallowedPrivacyMetadata() {
         val encoded = AtlasEventCodec.encode(snapshot())
         assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~bad-token!~42")) is DecodeResult.Invalid)
-        val p2 = snapshot().event.copy(recordingClass = RecordingClass.P2)
-        assertTrue(SafeEventSnapshot.capture(p2) is SnapshotResult.Rejected)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("ACTION_ENGINE~dispatch~42", "ACTION_ENGINE~sk_live_private~42")) is DecodeResult.Invalid)
+        val unsafe = snapshot().event.copy(
+            payload = DiagnosticErrorAttributes(
+                ExceptionKind.ILLEGAL_STATE, emptyList(),
+                listOf(SanitizedStackFrame(ComponentCode.TERMUX_ADAPTER, "dispatch", 42)),
+                DiagnosticCode.EXECUTION_FAILED, retryable = false
+            )
+        )
+        assertEquals(SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED), SafeEventSnapshot.capture(unsafe))
     }
 }

@@ -34,7 +34,7 @@ class ExecutionJournalMigrationTest {
             source = ComponentCode.TERMUX_ADAPTER,
             executionId = id,
             severity = EventSeverity.INFO,
-            recordingClass = RecordingClass.P1,
+            recordingClass = RecordingClass.DIAGNOSTIC,
             phase = EventPhase.EXECUTING,
             diagnosticCode = DiagnosticCode.NONE,
             payload = ExecutionAttributes(
