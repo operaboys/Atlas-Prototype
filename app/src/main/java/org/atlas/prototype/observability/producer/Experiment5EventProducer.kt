@@ -261,5 +261,8 @@ class Experiment5EventProducer(
 
 /** Shared runtime entry point; persistence and sink composition are intentionally absent. */
 object Experiment5Telemetry {
-    val producer = Experiment5EventProducer()
+    /** Runtime remains no-op by default; internal replacement exists for isolated wiring tests. */
+    @Volatile
+    var producer: Experiment5EventProducer = Experiment5EventProducer()
+        internal set
 }
