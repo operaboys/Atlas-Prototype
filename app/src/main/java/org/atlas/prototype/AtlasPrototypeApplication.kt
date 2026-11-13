@@ -39,7 +39,7 @@ class AtlasPrototypeApplication : Application() {
             } catch (error: Exception) {
                 AtlasLogger.log(
                     "execution_recovery",
-                    "Startup recovery failed; error=${error.javaClass.simpleName}: ${error.message}"
+                    "Startup recovery failed; errorType=${error.javaClass.simpleName}"
                 )
             }
         }
