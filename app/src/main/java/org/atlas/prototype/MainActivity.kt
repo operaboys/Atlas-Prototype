@@ -29,16 +29,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
@@ -46,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private var selectedFolder by mutableStateOf("No result folder selected")
     private var demoDirectoryName by mutableStateOf("AtlasDemo")
     private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
+    private var showFullOutput by mutableStateOf(false)
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val prefs by lazy { getSharedPreferences("termux_result_files", MODE_PRIVATE) }
 
@@ -150,11 +157,48 @@ class MainActivity : ComponentActivity() {
                             shape = MaterialTheme.shapes.medium
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Experiment output", style = MaterialTheme.typography.titleMedium)
-                                Text(output, style = MaterialTheme.typography.bodySmall)
+                                Text("Latest experiment result", style = MaterialTheme.typography.titleMedium)
+                                Text(output, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Button(onClick = { showFullOutput = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("View full output")
+                                }
+                            }
+                        }
+                        if (showFullOutput) {
+                            Dialog(
+                                onDismissRequest = { showFullOutput = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                                    shape = MaterialTheme.shapes.large,
+                                    tonalElevation = 6.dp
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Experiment output", style = MaterialTheme.typography.titleLarge)
+                                            TextButton(onClick = { showFullOutput = false }) { Text("Close") }
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            TextButton(onClick = { copyExperimentOutput() }) { Text("Copy output") }
+                                        }
+                                        Surface(
+                                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                                            tonalElevation = 1.dp,
+                                            shape = MaterialTheme.shapes.medium
+                                        ) {
+                                            SelectionContainer {
+                                                Text(output, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -228,6 +272,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun copyExperimentOutput() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas experiment output", output))
+        Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
+        AtlasLogger.log("diagnostics", "User copied experiment output; textLength=${output.length}")
+    }
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
