@@ -32,7 +32,7 @@ class PrototypeObservabilityRuntimeTest {
                 while (true) {
                     val result = runtime.readExecution(executionId)
                     if (result is JournalReadResult.Success && result.records.isNotEmpty()) {
-                        break
+                        return@withTimeout result.records
                     }
                     delay(20L)
                 }
@@ -43,7 +43,7 @@ class PrototypeObservabilityRuntimeTest {
             val fileExport = withTimeout(5_000L) {
                 while (true) {
                     val current = runtime.readAll()
-                    if (current.contains(executionId.toString())) break
+                    if (current.contains(executionId.toString())) return@withTimeout current
                     delay(20L)
                 }
             }
