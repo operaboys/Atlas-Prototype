@@ -109,9 +109,9 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     val result = createDirectoryPresenter.createDemoDirectory(demoDirectoryName)
-                                    demoActionResult = "Status: ${result.status}\\nAction: ${result.actionType.value} v${result.actionVersion.value}\\nExecution: ${result.executionId.value}\\nSummary: ${result.summary}" +
-                                        (result.error?.let { "\\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
-                                        (result.createdLocation?.let { "\\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
+                                    demoActionResult = "Status: ${result.status}\nAction: ${result.actionType.value} v${result.actionVersion.value}\nExecution: ${result.executionId.value}\nSummary: ${result.summary}" +
+                                        (result.error?.let { "\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
+                                        (result.createdLocation?.let { "\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Run CreateDirectory (Fake)") }
