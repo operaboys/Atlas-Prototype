@@ -9,19 +9,20 @@ import java.util.Locale
 object AtlasLogger {
     private const val FILE_NAME = "atlas-debug.log"
     private val sensitiveAssignment = Regex(
-        """(?i)\\b(stdout|stderr|errmsg|errValue|errorMessage|error|exception|uri|path|candidatePath|resultDirectory|workdir|arguments|args|command|stdin|payload|token|password|secret|credential)\\s*=\\s*[^;\\r\\n]*"""
+        """(?i)\b(stdout|stderr|errmsg|errValue|errorMessage|error|exception|uri|path|candidatePath|resultDirectory|workdir|arguments|args|command|stdin|payload|token|password|secret|credential)\s*=\s*[^;\r\n]*"""
     )
     private val privatePath = Regex(
-        """(?i)(?:content://|file://|/data/(?:data|user/\\d+)|/storage/emulated/)[^\\s;]*"""
+        """(?i)(?:content://|file://|/data/(?:data|user/\d+)|/storage/emulated/)[^\s;]*"""
     )
 
     internal fun sanitizeMessage(message: String): String {
-        val singleLine = message.replace('\\n', ' ').replace('\\r', ' ')
+        val singleLine = message.replace('\n', ' ').replace('\r', ' ')
         val assignmentsRedacted = sensitiveAssignment.replace(singleLine) { match ->
-            "${match.groupValues[1]}=<redacted>"
+            "\${match.groupValues[1]}=<redacted>"
         }
         return privatePath.replace(assignmentsRedacted, "<redacted-path>")
     }
+
     @Volatile private var appContext: Context? = null
 
     fun initialize(context: Context) {
@@ -44,7 +45,7 @@ object AtlasLogger {
     fun log(stage: String, message: String) {
         val context = appContext ?: return
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-        val safeMessage = message.replace('\n', ' ').replace('\r', ' ')
+        val safeMessage = sanitizeMessage(message)
         runCatching {
             File(context.filesDir, FILE_NAME).appendText("[$timestamp] [$stage] $safeMessage\n")
         }
