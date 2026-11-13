@@ -29,7 +29,11 @@ import java.util.UUID
  * This class owns a dedicated Room journal and bounded file sink. It has no reference to
  * AtlasExecutionDatabase and performs all sink work away from Android lifecycle callbacks.
  */
-class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
+class PrototypeObservabilityRuntime(
+    context: Context,
+    private val processIdProvider: () -> Int = { Process.myPid() },
+    private val processInstanceIdProvider: () -> UUID = { UUID.randomUUID() }
+) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecyclePrefs: SharedPreferences =
@@ -56,13 +60,15 @@ class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
         )
         journalRepository = ExecutionJournalRepository(journalDatabase)
         dispatcher = ObservabilitySinkDispatcher(fileSink, journalRepository)
+        val processId = processIdProvider().takeIf { it > 0 }
+        val processInstanceId = processId?.let { processInstanceIdProvider() }
         producer = Experiment5EventProducer(
             emitter = AtlasEventEmitter { event ->
                 // A producer call only enqueues work; it never blocks Termux or UI callbacks.
                 scope.launch { dispatcher.dispatch(event) }
             },
-            processId = Process.myPid(),
-            processInstanceId = UUID.randomUUID()
+            processId = processId,
+            processInstanceId = processInstanceId
         )
     }
 
