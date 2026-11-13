@@ -29,28 +29,36 @@ class PrototypeObservabilityRuntimeTest {
         try {
             runtime.producer.requestStarted(executionId)
 
-            val journalRecords = withTimeout<List<JournalRecord>>(5_000L) {
-                while (true) {
+            var journalRecords: List<JournalRecord>? = null
+            withTimeout(5_000L) {
+                while (journalRecords == null) {
                     val result = runtime.readExecution(executionId)
                     if (result is JournalReadResult.Success && result.records.isNotEmpty()) {
-                        return@withTimeout result.records
+                        journalRecords = result.records
+                    } else {
+                        delay(20L)
                     }
-                    delay(20L)
                 }
             }
-            assertEquals(1, journalRecords.size)
-            assertEquals(executionId, journalRecords.single().snapshot.event.executionId)
+            val capturedJournalRecords = checkNotNull(journalRecords)
+            assertEquals(1, capturedJournalRecords.size)
+            assertEquals(executionId, capturedJournalRecords.single().snapshot.event.executionId)
 
-            val fileExport = withTimeout<String>(5_000L) {
-                while (true) {
+            var fileExport: String? = null
+            withTimeout(5_000L) {
+                while (fileExport == null) {
                     val current = runtime.readAll()
-                    if (current.contains(executionId.toString())) return@withTimeout current
-                    delay(20L)
+                    if (current.contains(executionId.toString())) {
+                        fileExport = current
+                    } else {
+                        delay(20L)
+                    }
                 }
             }
-            assertTrue(fileExport.contains(executionId.toString()))
-            assertTrue(fileExport.contains("-- Diagnostic sink health --"))
-            assertTrue(fileExport.contains("state=HEALTHY"))
+            val capturedFileExport = checkNotNull(fileExport)
+            assertTrue(capturedFileExport.contains(executionId.toString()))
+            assertTrue(capturedFileExport.contains("-- Diagnostic sink health --"))
+            assertTrue(capturedFileExport.contains("state=HEALTHY"))
         } finally {
             runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
@@ -64,14 +72,18 @@ class PrototypeObservabilityRuntimeTest {
         val runtime = PrototypeObservabilityRuntime(context)
         runtime.start()
         try {
-            val export = withTimeout<String>(5_000L) {
-                while (true) {
+            var export: String? = null
+            withTimeout(5_000L) {
+                while (export == null) {
                     val current = runtime.readAll()
-                    if (current.contains("PROCESS_RECREATED")) return@withTimeout current
-                    delay(20L)
+                    if (current.contains("PROCESS_RECREATED")) {
+                        export = current
+                    } else {
+                        delay(20L)
+                    }
                 }
             }
-            assertTrue(export.contains("PROCESS_RECREATED"))
+            assertTrue(checkNotNull(export).contains("PROCESS_RECREATED"))
             assertEquals(false, prefs.getBoolean("last_foreground", true))
         } finally {
             runtime.close()
