@@ -171,12 +171,12 @@ class ExecutionJournalMigrationTest {
 
             val db = openDatabase(file)
             try {
+                val firstRow = db.executionJournalDao().findByEventId(first.event.eventId.toString())!!
+                val secondRow = db.executionJournalDao().findByEventId(second.event.eventId.toString())!!
                 val migratedAt = firstRow.storedAtEpochMs
                 val repository = ExecutionJournalRepository(db, clock = { migratedAt })
                 val rows = (repository.readExecution(id) as JournalReadResult.Success).records
                 assertEquals(listOf(2L, 5L), rows.map { it.sequence })
-                val firstRow = db.executionJournalDao().findByEventId(first.event.eventId.toString())!!
-                val secondRow = db.executionJournalDao().findByEventId(second.event.eventId.toString())!!
                 assertEquals(JournalStreamType.EXECUTION, firstRow.streamType)
                 assertEquals(id.toString(), firstRow.streamId)
                 assertNull(firstRow.actionId)
