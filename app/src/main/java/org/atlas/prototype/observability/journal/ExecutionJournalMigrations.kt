@@ -60,11 +60,15 @@ object ExecutionJournalMigrations {
                 ADD COLUMN storedAtEpochMs INTEGER NOT NULL DEFAULT 0
                 """.trimIndent()
             )
+            // Legacy rows have no trustworthy append timestamp. Give every row and
+            // stream checkpoint one shared, full retention window starting at migration.
+            val migratedAtEpochMs = System.currentTimeMillis().coerceAtLeast(0L)
             database.execSQL(
                 """
                 UPDATE observability_journal_events
-                SET storedAtEpochMs = occurredAtEpochMs
-                """.trimIndent()
+                SET storedAtEpochMs = ?
+                """.trimIndent(),
+                arrayOf(migratedAtEpochMs)
             )
             database.execSQL(
                 """
@@ -88,7 +92,7 @@ object ExecutionJournalMigrations {
                 INSERT INTO observability_journal_stream_state (
                     streamType, streamId, lastSequence, lastAppendedAtEpochMs
                 )
-                SELECT latest.streamType, latest.streamId, latest.sequence, latest.storedAtEpochMs
+                SELECT latest.streamType, latest.streamId, latest.sequence, ?
                 FROM observability_journal_events AS latest
                 WHERE latest.sequence = (
                     SELECT MAX(candidate.sequence)
@@ -96,7 +100,8 @@ object ExecutionJournalMigrations {
                     WHERE candidate.streamType = latest.streamType
                       AND candidate.streamId = latest.streamId
                 )
-                """.trimIndent()
+                """.trimIndent(),
+                arrayOf(migratedAtEpochMs)
             )
         }
     }
