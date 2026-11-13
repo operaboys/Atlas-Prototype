@@ -162,4 +162,23 @@ class Experiment5EventProducerTest {
         producer.processStarted()
     }
 
+    @Test fun diagnosticErrorsPersistOnlySanitizedExceptionMetadata() {
+        val recorder = RecordingEmitter()
+        val secret = "PRIVATE_PATH_/data/user/0/secret-token"
+        producer(recorder).diagnosticError(
+            UUID.randomUUID(),
+            ComponentCode.UI,
+            IllegalStateException(secret, IllegalArgumentException("COMMAND=private")),
+            DiagnosticCode.DISPATCH_REJECTED,
+            retryable = false
+        )
+        val event = recorder.events.single()
+        assertEquals(EventType.DIAGNOSTIC_ERROR, event.eventType)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        val payload = event.payload as DiagnosticErrorAttributes
+        assertEquals(ExceptionKind.ILLEGAL_STATE, payload.exceptionKind)
+        assertEquals(listOf(ExceptionKind.ILLEGAL_ARGUMENT), payload.causeKinds)
+        assertFalse(payload.toString().contains(secret))
+        assertFalse(payload.toString().contains("COMMAND=private"))
+    }
 }

@@ -265,6 +265,13 @@ class MainActivity : ComponentActivity() {
             Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
         } catch (e: Exception) {
+            Experiment5Telemetry.producer.diagnosticError(
+                executionId,
+                org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                e,
+                org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
+                retryable = true
+            )
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
             Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
@@ -324,6 +331,13 @@ class MainActivity : ComponentActivity() {
                         PrototypeResultStore.requestStartedAtMs = SystemClock.elapsedRealtime()
                         true
                     } catch (e: Exception) {
+                        Experiment5Telemetry.producer.diagnosticError(
+                            executionId,
+                            org.atlas.prototype.observability.model.ComponentCode.INFRASTRUCTURE,
+                            e,
+                            org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED,
+                            retryable = false
+                        )
                         output = "Could not prepare result folder: " + (e.message ?: e.javaClass.simpleName)
                         running = false
                         false
@@ -375,6 +389,14 @@ class MainActivity : ComponentActivity() {
                         Experiment5DispatchResult.Accepted
                     } catch (e: Exception) {
                         dispatchException = e
+                        Experiment5Telemetry.producer.diagnosticError(
+                            executionId,
+                            org.atlas.prototype.observability.model.ComponentCode.TERMUX_IPC,
+                            e,
+                            if (e is SecurityException) org.atlas.prototype.observability.taxonomy.DiagnosticCode.PERMISSION_DENIED
+                            else org.atlas.prototype.observability.taxonomy.DiagnosticCode.DISPATCH_REJECTED,
+                            retryable = e !is SecurityException
+                        )
                         Experiment5TimeoutMonitor.cancel(executionId)
                         Experiment5DispatchResult.Rejected(e is SecurityException)
                     }

@@ -36,8 +36,14 @@ class AtlasPrototypeApplication : Application() {
         databaseExecutor.execute {
             try {
                 ExecutionStartupRecovery(executionRepository).recover()
-            } catch (_: Exception) {
-                // Recovery failure must not prevent the prototype app from starting.
+            } catch (error: Exception) {
+                // Persist only sanitized exception metadata; never its message or raw stack.
+                observabilityRuntime.producer.applicationDiagnosticError(
+                    org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                    error,
+                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
+                    retryable = true
+                )
             }
         }
     }
