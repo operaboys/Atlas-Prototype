@@ -23,22 +23,26 @@ class AtlasPrototypeApplication : Application() {
         RoomDirectoryExecutionRepository(executionDatabase)
     }
 
-    val observabilityRuntime: PrototypeObservabilityRuntime by lazy {
-        PrototypeObservabilityRuntime(applicationContext)
+    val observabilityRuntime: PrototypeObservabilityRuntime? by lazy {
+        runCatching { PrototypeObservabilityRuntime(applicationContext) }.getOrNull()
     }
 
     override fun onCreate() {
         super.onCreate()
         // Install the prototype logger before any component can emit telemetry.
-        observabilityRuntime.start()
-        observabilityRuntime.producer.processStarted()
+        observabilityRuntime?.let { runtime ->
+            runCatching {
+                runtime.start()
+                runtime.producer.processStarted()
+            }
+        }
 
         databaseExecutor.execute {
             try {
                 ExecutionStartupRecovery(executionRepository).recover()
             } catch (error: Exception) {
                 // Persist only sanitized exception metadata; never its message or raw stack.
-                observabilityRuntime.producer.applicationDiagnosticError(
+                observabilityRuntime?.producer?.applicationDiagnosticError(
                     org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
                     error,
                     org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
@@ -50,7 +54,7 @@ class AtlasPrototypeApplication : Application() {
 
     override fun onTerminate() {
         databaseExecutor.shutdown()
-        observabilityRuntime.close()
+        observabilityRuntime?.close()
         executionDatabase.close()
         super.onTerminate()
     }

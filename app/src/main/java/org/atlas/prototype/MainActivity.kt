@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
             }
             recovered
         }
-        (application as AtlasPrototypeApplication).observabilityRuntime.foregroundObserved()
+        (application as AtlasPrototypeApplication).observabilityRuntime?.foregroundObserved()
     }
 
     override fun onResume() {
@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Experiment5TimeoutMonitor.detach()
-        if (!isChangingConfigurations) (application as AtlasPrototypeApplication).observabilityRuntime.backgroundObserved()
+        if (!isChangingConfigurations) (application as AtlasPrototypeApplication).observabilityRuntime?.backgroundObserved()
         super.onStop()
     }
 
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", (application as AtlasPrototypeApplication).observabilityRuntime.readAll()))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", (application as AtlasPrototypeApplication).observabilityRuntime?.readAll() ?: "Prototype diagnostic logger unavailable."))
         Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
