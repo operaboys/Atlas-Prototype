@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.producer
 
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.diagnostics.ThrowableSanitizer
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import java.util.UUID
 
@@ -41,6 +42,49 @@ class Experiment5EventProducer(
         emitLifecycle(LifecycleKind.BACKGROUND, ProcessState.ACTIVE)
     }
 
+    fun diagnosticError(
+        executionId: UUID,
+        source: ComponentCode,
+        throwable: Throwable,
+        diagnosticCode: DiagnosticCode,
+        retryable: Boolean
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.EXECUTION,
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            source = source,
+            executionId = executionId,
+            severity = EventSeverity.ERROR,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.FAILED,
+            outcome = EventOutcome.FAILURE,
+            diagnosticCode = diagnosticCode,
+            payload = ThrowableSanitizer.sanitize(throwable, diagnosticCode, retryable)
+        )
+    )
+
+    fun applicationDiagnosticError(
+        source: ComponentCode,
+        throwable: Throwable,
+        diagnosticCode: DiagnosticCode,
+        retryable: Boolean
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.APPLICATION,
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            source = source,
+            severity = EventSeverity.ERROR,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.FAILED,
+            outcome = EventOutcome.FAILURE,
+            diagnosticCode = diagnosticCode,
+            payload = ThrowableSanitizer.sanitize(throwable, diagnosticCode, retryable)
+        )
+    )
     fun requestStarted(executionId: UUID) = emitExecution(
         executionId = executionId,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
