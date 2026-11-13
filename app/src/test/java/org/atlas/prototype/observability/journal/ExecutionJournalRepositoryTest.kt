@@ -258,7 +258,19 @@ class ExecutionJournalRepositoryTest {
         assertEquals(2, database.executionJournalDao().countAll())
     }
 
-    @Test fun ageRetentionRemovesExpiredRowsAndInactiveStreamCheckpoint() = runBlocking {
+    @Test fun returningAfterAgeExpiryStartsANewStreamEpoch() = runBlocking {
+        val id = UUID.randomUUID()
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
+        clockNow += JournalRetentionPolicy.DEFAULT_MAX_AGE_MS + 1L
+
+        // Expiry must happen before sequence allocation; callers need not remember to prune first.
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
+        val records = (repository.readExecution(id) as JournalReadResult.Success).records
+        assertEquals(listOf(1L), records.map { it.sequence })
+        assertEquals(1, repository.countForExecution(id))
+    }
+
+    @Test fun explicitPruneRemovesExpiredRowsAndInactiveStreamCheckpoint() = runBlocking {
         val id = UUID.randomUUID()
         assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
         clockNow += JournalRetentionPolicy.DEFAULT_MAX_AGE_MS + 1L
@@ -268,7 +280,6 @@ class ExecutionJournalRepositoryTest {
             database.executionJournalDao()
                 .findStreamState(JournalStreamType.EXECUTION, id.toString())
         )
-        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
     }
 
     @Test fun readLimitRemainsBounded() = runBlocking {

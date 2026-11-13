@@ -127,6 +127,8 @@ class ExecutionJournalRepository(
                 }
 
                 val now = clock().coerceAtLeast(0L)
+                // Expire stale checkpoints before allocating a sequence for a returning stream.
+                enforceRetentionInTransaction(now)
                 val previousState = dao.findStreamState(stream.first, stream.second)
                 val storedAt = maxOf(now, previousState?.lastAppendedAtEpochMs ?: now)
                 val previousSequence = maxOf(
