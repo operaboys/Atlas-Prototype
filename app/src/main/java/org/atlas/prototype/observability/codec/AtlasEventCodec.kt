@@ -39,6 +39,8 @@ object AtlasEventCodec {
             is LifecycleAttributes -> {
                 fields["lifecycleKind"] = p.lifecycleKind.name
                 fields["processState"] = p.processState.name
+                fields["processId"] = p.processId?.toString() ?: ""
+                fields["processInstanceId"] = p.processInstanceId?.toString() ?: ""
             }
             is ActionAttributes -> {
                 fields["actionKind"] = p.actionKind.name
@@ -115,7 +117,7 @@ object AtlasEventCodec {
             "phase", "outcome", "diagnosticCode", "payloadKind"
         )
         val payloadKeys = when (payloadKind) {
-            PayloadKind.LIFECYCLE -> setOf("lifecycleKind", "processState")
+            PayloadKind.LIFECYCLE -> setOf("lifecycleKind", "processState", "processId", "processInstanceId")
             PayloadKind.ACTION -> setOf("actionKind", "validationResult", "rejectionCode")
             PayloadKind.EXECUTION -> setOf("adapterCode", "executionPhase", "dispatchState", "attempt", "timeoutMs", "exitCode")
             PayloadKind.INTEGRATION_CHECK -> setOf("checkCode", "checkOutcome", "capabilityCode")
@@ -125,7 +127,25 @@ object AtlasEventCodec {
             PayloadKind.QUEUE_HEALTH -> setOf("queueCode", "queueState", "depthBucket", "droppedCount")
             PayloadKind.PERFORMANCE -> setOf("metricCode", "durationMs", "countBucket")
         }
-        if (fields.keys != common + payloadKeys) return DecodeResult.Invalid
+        val expectedKeys = common + payloadKeys
+        val legacyLifecycleKeys = common + setOf("lifecycleKind", "processState")
+        if (fields.keys != expectedKeys &&
+            !(payloadKind == PayloadKind.LIFECYCLE && fields.keys == legacyLifecycleKeys)
+        ) return DecodeResult.Invalid
+        if (payloadKind == PayloadKind.LIFECYCLE) {
+            val hasProcessId = fields.containsKey("processId")
+            val hasProcessInstanceId = fields.containsKey("processInstanceId")
+            if (hasProcessId != hasProcessInstanceId) return DecodeResult.Invalid
+            if (hasProcessId) {
+                val rawPid = fields["processId"]!!
+                val rawInstanceId = fields["processInstanceId"]!!
+                if (rawPid.isEmpty() != rawInstanceId.isEmpty()) return DecodeResult.Invalid
+                if (rawPid.isNotEmpty() && rawPid.toIntOrNull() == null) return DecodeResult.Invalid
+                if (rawInstanceId.isNotEmpty() && runCatching { UUID.fromString(rawInstanceId) }.getOrNull() == null) {
+                    return DecodeResult.Invalid
+                }
+            }
+        }
         if (payloadKind == PayloadKind.EXECUTION &&
             (!isValidOptionalLong(fields, "timeoutMs") || !isValidOptionalInt(fields, "exitCode"))
         ) return DecodeResult.Invalid
@@ -137,7 +157,11 @@ object AtlasEventCodec {
         val payload: EventPayload = when (payloadKind) {
             PayloadKind.LIFECYCLE -> LifecycleAttributes(
                 requiredEnum<LifecycleKind>(fields, "lifecycleKind") ?: return DecodeResult.Invalid,
-                requiredEnum<ProcessState>(fields, "processState") ?: return DecodeResult.Invalid
+                requiredEnum<ProcessState>(fields, "processState") ?: return DecodeResult.Invalid,
+                fields["processId"]?.takeIf { it.isNotEmpty() }?.toIntOrNull(),
+                fields["processInstanceId"]?.takeIf { it.isNotEmpty() }?.let {
+                    runCatching { UUID.fromString(it) }.getOrNull()
+                }
             )
             PayloadKind.ACTION -> ActionAttributes(
                 requiredEnum<ActionKind>(fields, "actionKind") ?: return DecodeResult.Invalid,
