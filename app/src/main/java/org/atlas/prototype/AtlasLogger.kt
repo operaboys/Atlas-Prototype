@@ -8,6 +8,20 @@ import java.util.Locale
 
 object AtlasLogger {
     private const val FILE_NAME = "atlas-debug.log"
+    private val sensitiveAssignment = Regex(
+        """(?i)\\b(stdout|stderr|errmsg|errValue|errorMessage|error|exception|uri|path|candidatePath|resultDirectory|workdir|arguments|args|command|stdin|payload|token|password|secret|credential)\\s*=\\s*[^;\\r\\n]*"""
+    )
+    private val privatePath = Regex(
+        """(?i)(?:content://|file://|/data/(?:data|user/\\d+)|/storage/emulated/)[^\\s;]*"""
+    )
+
+    internal fun sanitizeMessage(message: String): String {
+        val singleLine = message.replace('\\n', ' ').replace('\\r', ' ')
+        val assignmentsRedacted = sensitiveAssignment.replace(singleLine) { match ->
+            "${match.groupValues[1]}=<redacted>"
+        }
+        return privatePath.replace(assignmentsRedacted, "<redacted-path>")
+    }
     @Volatile private var appContext: Context? = null
 
     fun initialize(context: Context) {
