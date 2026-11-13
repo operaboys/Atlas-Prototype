@@ -24,7 +24,9 @@ object NoOpAtlasEventEmitter : AtlasEventEmitter {
 class Experiment5EventProducer(
     private val emitter: AtlasEventEmitter = NoOpAtlasEventEmitter,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
-    private val newEventId: () -> UUID = UUID::randomUUID
+    private val newEventId: () -> UUID = UUID::randomUUID,
+    private val processId: Int? = null,
+    private val processInstanceId: UUID? = null
 ) {
     /** Previous foreground process ended without an observed background transition. */
     fun previousTerminationUnobserved() =
@@ -277,7 +279,7 @@ class Experiment5EventProducer(
             recordingClass = RecordingClass.DIAGNOSTIC,
             phase = null,
             outcome = EventOutcome.NOT_APPLICABLE,
-            payload = LifecycleAttributes(kind, state)
+            payload = LifecycleAttributes(kind, state, processId, processInstanceId)
         )
     )
 
