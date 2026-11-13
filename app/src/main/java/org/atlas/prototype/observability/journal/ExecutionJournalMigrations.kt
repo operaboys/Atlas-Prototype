@@ -88,9 +88,14 @@ object ExecutionJournalMigrations {
                 INSERT INTO observability_journal_stream_state (
                     streamType, streamId, lastSequence, lastAppendedAtEpochMs
                 )
-                SELECT streamType, streamId, MAX(sequence), MAX(storedAtEpochMs)
-                FROM observability_journal_events
-                GROUP BY streamType, streamId
+                SELECT latest.streamType, latest.streamId, latest.sequence, latest.storedAtEpochMs
+                FROM observability_journal_events AS latest
+                WHERE latest.sequence = (
+                    SELECT MAX(candidate.sequence)
+                    FROM observability_journal_events AS candidate
+                    WHERE candidate.streamType = latest.streamType
+                      AND candidate.streamId = latest.streamId
+                )
                 """.trimIndent()
             )
         }

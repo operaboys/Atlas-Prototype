@@ -201,7 +201,7 @@ class ExecutionJournalMigrationTest {
             val file = File(dir, "isolated-journal-test.db")
             val id = UUID.randomUUID()
             val first = execution(id, 1_700_000_000_010L)
-            val second = execution(id, 1_700_000_000_020L)
+            val second = execution(id, 1_700_000_000_005L)
             createV2(file, listOf(first to 2L, second to 5L))
 
             val db = openDatabase(file)
