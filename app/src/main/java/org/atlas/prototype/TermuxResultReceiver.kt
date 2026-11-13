@@ -56,7 +56,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
 
         AtlasLogger.log(
             "callback",
-            "Parsed result; executionId=$executionId; stdout=${stdout?.take(1200) ?: "<null>"}; stderr=${stderr?.take(1200) ?: "<null>"}; exitCode=${exitCode ?: "missing"}; errmsg=${errorMessage?.take(1200) ?: "<null>"}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValue=${errorCodeValue ?: "missing"}"
+            "Parsed result; executionId=$executionId; stdoutPresent=${!stdout.isNullOrBlank()}; stdoutLength=${stdout?.length ?: 0}; stderrPresent=${!stderr.isNullOrBlank()}; stderrLength=${stderr?.length ?: 0}; exitCode=${exitCode ?: "missing"}; errmsgPresent=${!errorMessage.isNullOrBlank()}; errType=${errorCodeValue?.javaClass?.simpleName ?: "missing"}; errValuePresent=${errorCodeValue != null}"
         )
 
         val display = buildString {
