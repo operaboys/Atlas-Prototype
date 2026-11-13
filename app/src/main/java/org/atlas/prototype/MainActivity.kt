@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
                             shape = MaterialTheme.shapes.medium
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text("Latest experiment result", style = MaterialTheme.typography.titleMedium)
@@ -263,6 +263,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelPendingTimeout() { pendingTimeout?.let(mainHandler::removeCallbacks); pendingTimeout = null }
+
+    private fun copyExperimentOutput() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas experiment output", output))
+        Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
+        AtlasLogger.log("diagnostics", "User copied experiment output; textLength=\${output.length}")
+    }
 
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
