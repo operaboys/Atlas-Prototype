@@ -160,8 +160,10 @@ class PrototypeObservabilityRuntimeTest {
                 }
             }
             val captured = checkNotNull(export)
-            assertTrue(captured.contains("processId=null"))
-            assertTrue(captured.contains("processInstanceId=null"))
+            // The codec represents absent optional lifecycle identity fields as empty values.
+            assertTrue(captured.contains("processId=\nprocessInstanceId=\n"))
+            assertTrue(!captured.contains("processId=null"))
+            assertTrue(!captured.contains("processInstanceId=null"))
         } finally {
             runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
