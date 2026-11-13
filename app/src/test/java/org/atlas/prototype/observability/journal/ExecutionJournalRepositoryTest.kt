@@ -29,19 +29,23 @@ class ExecutionJournalRepositoryTest {
     private lateinit var database: ExecutionJournalDatabase
     private lateinit var repository: ExecutionJournalRepository
     private var ownedDirectory: File? = null
+    private var clockNow = 1_700_000_000_000L
 
     private fun openInMemory() {
         database = Room.inMemoryDatabaseBuilder(context, ExecutionJournalDatabase::class.java)
             .allowMainThreadQueries().build()
-        repository = ExecutionJournalRepository(database)
+        repository = ExecutionJournalRepository(database, clock = { clockNow })
     }
 
     private fun openFile(file: File) {
         require(JournalDatabaseNameGuard.isAllowed(file.name))
         database = Room.databaseBuilder(context, ExecutionJournalDatabase::class.java, file.absolutePath)
-            .addMigrations(ExecutionJournalMigrations.MIGRATION_1_2)
+            .addMigrations(
+                ExecutionJournalMigrations.MIGRATION_1_2,
+                ExecutionJournalMigrations.MIGRATION_2_3
+            )
             .allowMainThreadQueries().build()
-        repository = ExecutionJournalRepository(database)
+        repository = ExecutionJournalRepository(database, clock = { clockNow })
     }
 
     private fun execution(
@@ -50,7 +54,7 @@ class ExecutionJournalRepositoryTest {
         actionId: UUID? = null
     ) = snapshot(AtlasEvent(
         eventId = eventId,
-        occurredAtEpochMs = 1_700_000_000_000L,
+        occurredAtEpochMs = clockNow,
         scope = EventScope.EXECUTION,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         source = ComponentCode.TERMUX_ADAPTER,
@@ -70,7 +74,7 @@ class ExecutionJournalRepositoryTest {
         eventId: UUID = UUID.randomUUID()
     ) = snapshot(AtlasEvent(
         eventId = eventId,
-        occurredAtEpochMs = 1_700_000_000_000L,
+        occurredAtEpochMs = clockNow,
         scope = EventScope.ACTION,
         eventType = EventType.ACTION_REQUESTED,
         source = ComponentCode.ACTION_ENGINE,
@@ -117,6 +121,7 @@ class ExecutionJournalRepositoryTest {
         assertEquals(JournalStreamType.EXECUTION, row.streamType)
         assertEquals(executionId.toString(), row.streamId)
         assertEquals(actionId.toString(), row.actionId)
+        assertEquals(clockNow, row.storedAtEpochMs)
     }
 
     @Test fun eventIdIsGlobalAcrossStreamsAndSameStreamReplayIsIdempotent() = runBlocking {
@@ -138,7 +143,7 @@ class ExecutionJournalRepositoryTest {
         val executionId = UUID.randomUUID()
         val eventId = UUID.randomUUID()
         val original = execution(executionId, eventId)
-        val changed = snapshot(original.event.copy(occurredAtEpochMs = 1_700_000_000_123L))
+        val changed = snapshot(original.event.copy(occurredAtEpochMs = clockNow + 123L))
         assertEquals(JournalAppendResult.Appended(1L), repository.append(original))
         assertEquals(JournalAppendResult.Conflict, repository.append(changed))
         assertEquals(1, repository.countForExecution(executionId))
@@ -147,7 +152,7 @@ class ExecutionJournalRepositoryTest {
     @Test fun applicationScopeIsRejectedAndDoesNotPersist() = runBlocking {
         val app = snapshot(AtlasEvent(
             eventId = UUID.randomUUID(),
-            occurredAtEpochMs = 1_700_000_000_000L,
+            occurredAtEpochMs = clockNow,
             scope = EventScope.APPLICATION,
             eventType = EventType.APP_LIFECYCLE,
             source = ComponentCode.APPLICATION,
@@ -225,6 +230,45 @@ class ExecutionJournalRepositoryTest {
         assertFalse(JournalDatabaseNameGuard.isAllowed("atlas-executions.db"))
         assertFalse(JournalDatabaseNameGuard.isAllowed("../atlas-executions.db"))
         assertTrue(JournalDatabaseNameGuard.isAllowed("isolated-journal-test.db"))
+    }
+
+    @Test fun rowCapEvictionKeepsSequenceCheckpointForAnActiveStream() = runBlocking {
+        val bounded = ExecutionJournalRepository(
+            database,
+            clock = { clockNow },
+            retentionPolicy = JournalRetentionPolicy(maxRows = 2, maxAgeMs = 30L * 24L * 60L * 60L * 1000L)
+        )
+        val evictedStream = UUID.randomUUID()
+        assertEquals(JournalAppendResult.Appended(1L), bounded.append(execution(evictedStream)))
+        clockNow += 1L
+        assertEquals(JournalAppendResult.Appended(1L), bounded.append(execution()))
+        clockNow += 1L
+        assertEquals(JournalAppendResult.Appended(1L), bounded.append(execution()))
+        assertEquals(0, bounded.countForExecution(evictedStream))
+        assertEquals(
+            1L,
+            database.executionJournalDao()
+                .findStreamState(JournalStreamType.EXECUTION, evictedStream.toString())!!.lastSequence
+        )
+
+        clockNow += 1L
+        assertEquals(JournalAppendResult.Appended(2L), bounded.append(execution(evictedStream)))
+        val records = (bounded.readExecution(evictedStream) as JournalReadResult.Success).records
+        assertEquals(listOf(2L), records.map { it.sequence })
+        assertEquals(2, database.executionJournalDao().countAll())
+    }
+
+    @Test fun ageRetentionRemovesExpiredRowsAndInactiveStreamCheckpoint() = runBlocking {
+        val id = UUID.randomUUID()
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
+        clockNow += JournalRetentionPolicy.DEFAULT_MAX_AGE_MS + 1L
+        repository.pruneExpired()
+        assertEquals(0, repository.countForExecution(id))
+        assertNull(
+            database.executionJournalDao()
+                .findStreamState(JournalStreamType.EXECUTION, id.toString())
+        )
+        assertEquals(JournalAppendResult.Appended(1L), repository.append(execution(id)))
     }
 
     @Test fun readLimitRemainsBounded() = runBlocking {

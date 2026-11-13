@@ -46,4 +46,53 @@ object ExecutionJournalMigrations {
             database.execSQL("DROP TABLE observability_execution_events")
         }
     }
+
+    /**
+     * Adds append-time metadata and a compact per-stream sequence checkpoint.
+     * Existing event rows and their sequence values are retained unchanged.
+     * Retention is enforced on subsequent repository writes, not destructively in migration.
+     */
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL(
+                """
+                ALTER TABLE observability_journal_events
+                ADD COLUMN storedAtEpochMs INTEGER NOT NULL DEFAULT 0
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                UPDATE observability_journal_events
+                SET storedAtEpochMs = occurredAtEpochMs
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                CREATE INDEX index_observability_journal_events_storedAtEpochMs
+                ON observability_journal_events (storedAtEpochMs)
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                CREATE TABLE observability_journal_stream_state (
+                    streamType TEXT NOT NULL,
+                    streamId TEXT NOT NULL,
+                    lastSequence INTEGER NOT NULL,
+                    lastAppendedAtEpochMs INTEGER NOT NULL,
+                    PRIMARY KEY(streamType, streamId)
+                )
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                INSERT INTO observability_journal_stream_state (
+                    streamType, streamId, lastSequence, lastAppendedAtEpochMs
+                )
+                SELECT streamType, streamId, MAX(sequence), MAX(storedAtEpochMs)
+                FROM observability_journal_events
+                GROUP BY streamType, streamId
+                """.trimIndent()
+            )
+        }
+    }
 }

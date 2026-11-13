@@ -16,6 +16,18 @@ interface ExecutionJournalDao {
     """)
     suspend fun maxSequence(streamType: JournalStreamType, streamId: String): Long?
 
+    @Query("""
+        SELECT * FROM observability_journal_stream_state
+        WHERE streamType = :streamType AND streamId = :streamId LIMIT 1
+    """)
+    suspend fun findStreamState(
+        streamType: JournalStreamType,
+        streamId: String
+    ): JournalStreamStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStreamState(state: JournalStreamStateEntity)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: ExecutionJournalEntity)
 
@@ -33,6 +45,33 @@ interface ExecutionJournalDao {
 
     @Query("SELECT COUNT(*) FROM observability_journal_events")
     suspend fun countAll(): Int
+
+    @Query("""
+        DELETE FROM observability_journal_events
+        WHERE storedAtEpochMs < :cutoffEpochMs
+    """)
+    suspend fun deleteExpiredEvents(cutoffEpochMs: Long): Int
+
+    @Query("""
+        DELETE FROM observability_journal_events
+        WHERE eventId IN (
+            SELECT eventId FROM observability_journal_events
+            ORDER BY storedAtEpochMs ASC, eventId ASC
+            LIMIT :limit
+        )
+    """)
+    suspend fun deleteOldestEvents(limit: Int): Int
+
+    @Query("""
+        DELETE FROM observability_journal_stream_state
+        WHERE lastAppendedAtEpochMs < :cutoffEpochMs
+          AND NOT EXISTS (
+              SELECT 1 FROM observability_journal_events AS events
+              WHERE events.streamType = observability_journal_stream_state.streamType
+                AND events.streamId = observability_journal_stream_state.streamId
+          )
+    """)
+    suspend fun deleteInactiveStreamStates(cutoffEpochMs: Long): Int
 
     @Query("""
         SELECT COUNT(*) FROM observability_journal_events
