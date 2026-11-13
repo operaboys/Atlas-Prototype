@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.atlas.prototype.observability.journal.JournalReadResult
+import org.atlas.prototype.observability.journal.JournalRecord
 import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,7 +29,7 @@ class PrototypeObservabilityRuntimeTest {
         try {
             runtime.producer.requestStarted(executionId)
 
-            val journalRecords = withTimeout(5_000L) {
+            val journalRecords = withTimeout<List<JournalRecord>>(5_000L) {
                 while (true) {
                     val result = runtime.readExecution(executionId)
                     if (result is JournalReadResult.Success && result.records.isNotEmpty()) {
@@ -40,7 +41,7 @@ class PrototypeObservabilityRuntimeTest {
             assertEquals(1, journalRecords.size)
             assertEquals(executionId, journalRecords.single().snapshot.event.executionId)
 
-            val fileExport = withTimeout(5_000L) {
+            val fileExport = withTimeout<String>(5_000L) {
                 while (true) {
                     val current = runtime.readAll()
                     if (current.contains(executionId.toString())) return@withTimeout current
@@ -63,7 +64,7 @@ class PrototypeObservabilityRuntimeTest {
         val runtime = PrototypeObservabilityRuntime(context)
         runtime.start()
         try {
-            val export = withTimeout(5_000L) {
+            val export = withTimeout<String>(5_000L) {
                 while (true) {
                     val current = runtime.readAll()
                     if (current.contains("PROCESS_RECREATED")) return@withTimeout current
