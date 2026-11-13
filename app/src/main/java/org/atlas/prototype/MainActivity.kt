@@ -218,7 +218,9 @@ class MainActivity : ComponentActivity() {
             }
             recovered
         }
-        (application as? AtlasPrototypeApplication)?.observabilityRuntime?.foregroundObserved()
+        val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+        if (observabilityRuntime != null) observabilityRuntime.foregroundObserved()
+        else Experiment5Telemetry.producer.foregroundObserved()
     }
 
     override fun onResume() {
@@ -238,7 +240,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Experiment5TimeoutMonitor.detach()
-        if (!isChangingConfigurations) (application as? AtlasPrototypeApplication)?.observabilityRuntime?.backgroundObserved()
+        if (!isChangingConfigurations) {
+            val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+            if (observabilityRuntime != null) observabilityRuntime.backgroundObserved()
+            else Experiment5Telemetry.producer.backgroundObserved()
+        }
         super.onStop()
     }
 
