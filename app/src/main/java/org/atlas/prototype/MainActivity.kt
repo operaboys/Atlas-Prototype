@@ -69,10 +69,10 @@ class MainActivity : ComponentActivity() {
             val directory = TermuxResultFiles.persistSelection(this, uri, flags)
             selectedFolder = directory.filesystemPath
             output = "Result folder selected. Next, run a test and verify Termux can write there."
-            AtlasLogger.log("result_files", "SAF folder selected; uri=$uri; candidatePath=${directory.filesystemPath}")
+            AtlasLogger.log("result_files", "SAF folder selected; authority=${uri.authority}; pathValidated=true")
         } catch (e: Exception) {
             output = "Folder not accepted: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "SAF folder selection rejected: ${e.message}")
+            AtlasLogger.log("result_files", "SAF folder selection rejected; errorType=${e.javaClass.simpleName}")
         }
     }
 
@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity() {
             }
         } catch (e: Exception) {
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Recovery failed; executionId=$id; error=${e.message}")
+            AtlasLogger.log("result_files", "Recovery failed; executionId=$id; errorType=${e.javaClass.simpleName}")
         }
     }
 
@@ -310,7 +310,7 @@ class MainActivity : ComponentActivity() {
         val resultDirectory = try { TermuxResultFiles.createExecutionDirectory(this, executionId) } catch (e: Exception) {
             running = false
             output = "Could not prepare result folder: ${e.message ?: e.javaClass.simpleName}"
-            AtlasLogger.log("result_files", "Could not create execution directory; executionId=$executionId; error=${e.message}")
+            AtlasLogger.log("result_files", "Could not create execution directory; executionId=$executionId; errorType=${e.javaClass.simpleName}")
             return
         }
         val callbackIntent = Intent(this, TermuxResultReceiver::class.java)
@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
             running = false; output = "Atlas lacks com.termux.permission.RUN_COMMAND. No command sent."; return
         }
         output = "Sending command. Result files will be written to: $resultDirectory"
-        AtlasLogger.log("command", "Dispatching; executionId=$executionId; resultDirectory=$resultDirectory; background=$background")
+        AtlasLogger.log("command", "Dispatching; executionId=$executionId; resultDirectoryConfigured=true; background=$background")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(command) else startService(command)
             val timeout = Runnable {
@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             running = false
             output = "Dispatch failed (${e.javaClass.simpleName}): ${e.message ?: "no details"}"
-            AtlasLogger.log("dispatch_error", "${e.javaClass.simpleName}: ${e.message}")
+            AtlasLogger.log("dispatch_error", "Dispatch failed; errorType=${e.javaClass.simpleName}")
         }
     }
 
