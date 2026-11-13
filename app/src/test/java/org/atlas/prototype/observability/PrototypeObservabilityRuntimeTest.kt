@@ -1,7 +1,6 @@
 package org.atlas.prototype.observability
 
 import android.content.Context
-import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -97,7 +96,13 @@ class PrototypeObservabilityRuntimeTest {
     @Test
     fun lifecycleEventsExportStableAndroidProcessIdentity() = runBlocking {
         context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
-        val runtime = PrototypeObservabilityRuntime(context)
+        val expectedProcessId = 4242
+        val expectedProcessInstanceId = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+        val runtime = PrototypeObservabilityRuntime(
+            context = context,
+            processIdProvider = { expectedProcessId },
+            processInstanceIdProvider = { expectedProcessInstanceId }
+        )
         runtime.start()
         try {
             runtime.producer.processStarted()
@@ -107,7 +112,9 @@ class PrototypeObservabilityRuntimeTest {
             withTimeout(5_000L) {
                 while (export == null) {
                     val current = runtime.readAll()
-                    if (current.contains("processId=${Process.myPid()}") && current.contains("processInstanceId=")) {
+                    if (current.contains("processId=$expectedProcessId") &&
+                        current.contains("processInstanceId=$expectedProcessInstanceId")
+                    ) {
                         export = current
                     } else {
                         delay(20L)
@@ -115,12 +122,46 @@ class PrototypeObservabilityRuntimeTest {
                 }
             }
             val captured = checkNotNull(export)
-            assertTrue(captured.contains("processId=${Process.myPid()}"))
+            assertTrue(captured.contains("processId=$expectedProcessId"))
+            assertTrue(captured.contains("processInstanceId=$expectedProcessInstanceId"))
             val instanceIds = Regex("processInstanceId=([0-9a-fA-F-]{36})")
                 .findAll(captured)
                 .map { it.groupValues[1] }
                 .toSet()
-            assertEquals(1, instanceIds.size)
+            assertEquals(setOf(expectedProcessInstanceId.toString()), instanceIds)
+        } finally {
+            runtime.close()
+            context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+            context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unavailableProcessIdOmitsTheEntireIdentityPair() = runBlocking {
+        context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        val runtime = PrototypeObservabilityRuntime(
+            context = context,
+            processIdProvider = { 0 },
+            processInstanceIdProvider = { throw AssertionError("UUID must not be requested without a valid PID") }
+        )
+        runtime.start()
+        try {
+            runtime.producer.processStarted()
+
+            var export: String? = null
+            withTimeout(5_000L) {
+                while (export == null) {
+                    val current = runtime.readAll()
+                    if (current.contains("PROCESS_STARTED")) {
+                        export = current
+                    } else {
+                        delay(20L)
+                    }
+                }
+            }
+            val captured = checkNotNull(export)
+            assertTrue(captured.contains("processId=null"))
+            assertTrue(captured.contains("processInstanceId=null"))
         } finally {
             runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
