@@ -18,7 +18,7 @@ object AtlasLogger {
     internal fun sanitizeMessage(message: String): String {
         val singleLine = message.replace('\n', ' ').replace('\r', ' ')
         val assignmentsRedacted = sensitiveAssignment.replace(singleLine) { match ->
-            "\${match.groupValues[1]}=<redacted>"
+            "${match.groupValues[1]}=<redacted>"
         }
         return privatePath.replace(assignmentsRedacted, "<redacted-path>")
     }
