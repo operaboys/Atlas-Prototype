@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas experiment output", output))
         Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
-        AtlasLogger.log("diagnostics", "User copied experiment output; textLength=\${output.length}")
+        AtlasLogger.log("diagnostics", "User copied experiment output; textLength=${output.length}")
     }
 
     private fun copyDebugLog() {
