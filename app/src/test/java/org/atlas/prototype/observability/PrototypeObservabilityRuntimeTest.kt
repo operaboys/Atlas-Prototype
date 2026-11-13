@@ -56,4 +56,28 @@ class PrototypeObservabilityRuntimeTest {
             context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         }
     }
+    @Test
+    fun foregroundProcessTerminationIsReportedAsUnobservedNotAsForceStopFact() = runBlocking {
+        val prefs = context.getSharedPreferences("atlas-observability-lifecycle", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("last_foreground", true).commit()
+        val runtime = PrototypeObservabilityRuntime(context)
+        runtime.start()
+        try {
+            val export = withTimeout(5_000L) {
+                while (true) {
+                    val current = runtime.readAll()
+                    if (current.contains("PROCESS_RECREATED")) return@withTimeout current
+                    delay(20L)
+                }
+            }
+            assertTrue(export.contains("PROCESS_RECREATED"))
+            assertEquals(false, prefs.getBoolean("last_foreground", true))
+        } finally {
+            runtime.close()
+            prefs.edit().clear().commit()
+            context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+            context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        }
+    }
+
 }

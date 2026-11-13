@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import android.content.SharedPreferences
 import org.atlas.prototype.observability.ObservabilitySinkDispatcher
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
@@ -30,6 +31,8 @@ import java.util.UUID
 class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecyclePrefs: SharedPreferences =
+        appContext.getSharedPreferences(LIFECYCLE_PREFS_NAME, Context.MODE_PRIVATE)
     private val journalDatabase: ExecutionJournalDatabase
     private val journalRepository: ExecutionJournalRepository
     private val fileSink: FileDiagnosticSink
@@ -62,7 +65,20 @@ class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
 
     fun start() {
         Experiment5Telemetry.producer = producer
+        val previousForegroundWasUnobserved = lifecyclePrefs.getBoolean(KEY_LAST_FOREGROUND, false)
+        lifecyclePrefs.edit().putBoolean(KEY_LAST_FOREGROUND, false).apply()
+        if (previousForegroundWasUnobserved) producer.previousTerminationUnobserved()
         scope.launch { journalRepository.pruneExpired() }
+    }
+
+    fun foregroundObserved() {
+        lifecyclePrefs.edit().putBoolean(KEY_LAST_FOREGROUND, true).apply()
+        producer.foregroundObserved()
+    }
+
+    fun backgroundObserved() {
+        lifecyclePrefs.edit().putBoolean(KEY_LAST_FOREGROUND, false).apply()
+        producer.backgroundObserved()
     }
 
     /**
@@ -108,5 +124,7 @@ class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
     companion object {
         const val JOURNAL_DATABASE_NAME = "atlas-observability-journal.db"
         const val DIAGNOSTIC_DIRECTORY = "atlas-diagnostics"
+        private const val LIFECYCLE_PREFS_NAME = "atlas-observability-lifecycle"
+        private const val KEY_LAST_FOREGROUND = "last_foreground"
     }
 }

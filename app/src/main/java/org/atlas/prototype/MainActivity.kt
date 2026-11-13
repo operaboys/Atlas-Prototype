@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
             }
             recovered
         }
-        Experiment5Telemetry.producer.foregroundObserved()
+        (application as AtlasPrototypeApplication).observabilityRuntime.foregroundObserved()
     }
 
     override fun onResume() {
@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Experiment5TimeoutMonitor.detach()
-        if (!isChangingConfigurations) Experiment5Telemetry.producer.backgroundObserved()
+        if (!isChangingConfigurations) (application as AtlasPrototypeApplication).observabilityRuntime.backgroundObserved()
         super.onStop()
     }
 

@@ -25,6 +25,10 @@ class Experiment5EventProducer(
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
     private val newEventId: () -> UUID = UUID::randomUUID
 ) {
+    /** Previous foreground process ended without an observed background transition. */
+    fun previousTerminationUnobserved() =
+        emitLifecycle(LifecycleKind.PROCESS_RECREATED, ProcessState.CREATED)
+
     fun processStarted() {
         emitLifecycle(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
     }
