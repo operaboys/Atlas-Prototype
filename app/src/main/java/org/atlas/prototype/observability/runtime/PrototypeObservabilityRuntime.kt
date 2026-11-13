@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.runtime
 
 import android.content.Context
+import android.os.Process
 import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,9 @@ class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
             emitter = AtlasEventEmitter { event ->
                 // A producer call only enqueues work; it never blocks Termux or UI callbacks.
                 scope.launch { dispatcher.dispatch(event) }
-            }
+            },
+            processId = Process.myPid(),
+            processInstanceId = UUID.randomUUID()
         )
     }
 
