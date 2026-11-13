@@ -171,7 +171,8 @@ class ExecutionJournalMigrationTest {
 
             val db = openDatabase(file)
             try {
-                val repository = ExecutionJournalRepository(db, clock = { 1_700_000_000_200L })
+                val migratedAt = firstRow.storedAtEpochMs
+                val repository = ExecutionJournalRepository(db, clock = { migratedAt })
                 val rows = (repository.readExecution(id) as JournalReadResult.Success).records
                 assertEquals(listOf(2L, 5L), rows.map { it.sequence })
                 val firstRow = db.executionJournalDao().findByEventId(first.event.eventId.toString())!!
@@ -181,11 +182,11 @@ class ExecutionJournalMigrationTest {
                 assertNull(firstRow.actionId)
                 assertEquals(firstPayload, firstRow.encodedEvent)
                 assertEquals(secondPayload, secondRow.encodedEvent)
-                assertEquals(first.event.occurredAtEpochMs, firstRow.storedAtEpochMs)
+                assertEquals(firstRow.storedAtEpochMs, secondRow.storedAtEpochMs)
                 val state = db.executionJournalDao()
                     .findStreamState(JournalStreamType.EXECUTION, id.toString())!!
                 assertEquals(5L, state.lastSequence)
-                assertEquals(second.event.occurredAtEpochMs, state.lastAppendedAtEpochMs)
+                assertEquals(migratedAt, state.lastAppendedAtEpochMs)
                 assertEquals(JournalAppendResult.Appended(6L), repository.append(execution(id)))
             } finally {
                 db.close()
@@ -200,8 +201,8 @@ class ExecutionJournalMigrationTest {
         try {
             val file = File(dir, "isolated-journal-test.db")
             val id = UUID.randomUUID()
-            val first = execution(id, 1_700_000_000_010L)
-            val second = execution(id, 1_700_000_000_005L)
+            val first = execution(id, 1_600_000_000_010L)
+            val second = execution(id, 1_600_000_000_005L)
             createV2(file, listOf(first to 2L, second to 5L))
 
             val db = openDatabase(file)
@@ -209,14 +210,26 @@ class ExecutionJournalMigrationTest {
                 assertEquals(3, db.openHelper.writableDatabase.version)
                 assertEquals(2, db.executionJournalDao().countAll())
                 val firstRow = db.executionJournalDao().findByEventId(first.event.eventId.toString())!!
-                assertEquals(first.event.occurredAtEpochMs, firstRow.storedAtEpochMs)
+                val secondRow = db.executionJournalDao().findByEventId(second.event.eventId.toString())!!
+                val migratedAt = firstRow.storedAtEpochMs
+                assertTrue(migratedAt > first.event.occurredAtEpochMs)
+                assertEquals(migratedAt, secondRow.storedAtEpochMs)
                 val state = db.executionJournalDao()
                     .findStreamState(JournalStreamType.EXECUTION, id.toString())!!
                 assertEquals(5L, state.lastSequence)
-                assertEquals(second.event.occurredAtEpochMs, state.lastAppendedAtEpochMs)
-                val repository = ExecutionJournalRepository(db, clock = { 1_700_000_000_030L })
+                assertEquals(migratedAt, state.lastAppendedAtEpochMs)
+
+                var now = migratedAt
+                val repository = ExecutionJournalRepository(db, clock = { now })
+                repository.pruneExpired()
+                assertEquals("Legacy rows receive a full post-migration retention window", 2, db.executionJournalDao().countAll())
+
                 assertEquals(JournalAppendResult.Appended(6L), repository.append(execution(id)))
                 assertEquals(3, db.executionJournalDao().countAll())
+
+                now += JournalRetentionPolicy.DEFAULT_MAX_AGE_MS + 1L
+                repository.pruneExpired()
+                assertEquals("Migrated rows expire after the full 30-day window", 0, db.executionJournalDao().countAll())
             } finally {
                 db.close()
             }
