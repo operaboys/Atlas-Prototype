@@ -11,14 +11,15 @@ import org.atlas.prototype.observability.ObservabilitySinkDispatcher
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
+import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.journal.JournalDatabaseNameGuard
-import org.atlas.prototype.observability.model.AtlasEvent
 import org.atlas.prototype.observability.producer.AtlasEventEmitter
 import org.atlas.prototype.observability.producer.Experiment5EventProducer
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import java.io.File
 import java.util.Base64
+import java.util.UUID
 
 /**
  * Runtime composition for the prototype diagnostic logger.
@@ -83,9 +84,19 @@ class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
                 }.getOrNull()
             }
         }
-        return if (records.isEmpty()) "No structured diagnostic events have been written yet."
+        val health = fileSink.healthSnapshot()
+        val eventText = if (records.isEmpty()) "No structured diagnostic events have been written yet."
         else records.joinToString(separator = "\n")
+        return eventText + "\n\n-- Diagnostic sink health --\n" +
+            "state=${health.state}; queue=${health.queueSize}/${health.queueCapacity}; " +
+            "highWater=${health.queueHighWaterMark}; writeFailures=${health.writeFailures}; " +
+            "overflowDrops=${health.overflowDrops}; contentionDrops=${health.contentionDrops}; " +
+            "coalesced=${health.coalescedEvents}; degradedDrops=${health.degradedQueueDrops}; " +
+            "policyRejections=${health.policyRejections}; invalidRejections=${health.invalidRejections}"
     }
+
+    suspend fun readExecution(executionId: UUID): JournalReadResult =
+        journalRepository.readExecution(executionId)
 
     override fun close() {
         Experiment5Telemetry.producer = Experiment5EventProducer()
