@@ -182,4 +182,26 @@ class Experiment5EventProducerTest {
         assertFalse(payload.toString().contains(secret))
         assertFalse(payload.toString().contains("COMMAND=private"))
     }
+    @Test fun lifecycleEventsShareOneStableProcessIdentity() {
+        val recorder = RecordingEmitter()
+        val processInstanceId = UUID.randomUUID()
+        val producer = Experiment5EventProducer(
+            emitter = recorder,
+            nowEpochMs = { 1_800_000_000_000L },
+            processId = 4242,
+            processInstanceId = processInstanceId
+        )
+
+        producer.processStarted()
+        producer.foregroundObserved()
+        producer.backgroundObserved()
+        producer.previousTerminationUnobserved()
+
+        assertEquals(4, recorder.events.size)
+        val lifecyclePayloads = recorder.events.map { it.payload as LifecycleAttributes }
+        assertTrue(lifecyclePayloads.all { it.processId == 4242 })
+        assertTrue(lifecyclePayloads.all { it.processInstanceId == processInstanceId })
+        recorder.events.forEach { assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(it)) }
+    }
+
 }
