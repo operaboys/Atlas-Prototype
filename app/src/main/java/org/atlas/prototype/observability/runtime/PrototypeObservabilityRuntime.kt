@@ -1,0 +1,101 @@
+package org.atlas.prototype.observability.runtime
+
+import android.content.Context
+import androidx.room.Room
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.atlas.prototype.observability.ObservabilitySinkDispatcher
+import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
+import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
+import org.atlas.prototype.observability.journal.ExecutionJournalRepository
+import org.atlas.prototype.observability.journal.JournalDatabaseNameGuard
+import org.atlas.prototype.observability.model.AtlasEvent
+import org.atlas.prototype.observability.producer.AtlasEventEmitter
+import org.atlas.prototype.observability.producer.Experiment5EventProducer
+import org.atlas.prototype.observability.producer.Experiment5Telemetry
+import org.atlas.prototype.observability.sink.FileDiagnosticSink
+import java.io.File
+import java.util.Base64
+
+/**
+ * Runtime composition for the prototype diagnostic logger.
+ *
+ * This class owns a dedicated Room journal and bounded file sink. It has no reference to
+ * AtlasExecutionDatabase and performs all sink work away from Android lifecycle callbacks.
+ */
+class PrototypeObservabilityRuntime(context: Context) : AutoCloseable {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val journalDatabase: ExecutionJournalDatabase
+    private val journalRepository: ExecutionJournalRepository
+    private val fileSink: FileDiagnosticSink
+    private val dispatcher: ObservabilitySinkDispatcher
+
+    val producer: Experiment5EventProducer
+
+    init {
+        check(JournalDatabaseNameGuard.isAllowed(JOURNAL_DATABASE_NAME))
+        journalDatabase = Room.databaseBuilder(
+            appContext,
+            ExecutionJournalDatabase::class.java,
+            JOURNAL_DATABASE_NAME
+        ).addMigrations(
+            ExecutionJournalMigrations.MIGRATION_1_2,
+            ExecutionJournalMigrations.MIGRATION_2_3
+        ).build()
+        fileSink = FileDiagnosticSink(
+            File(appContext.noBackupFilesDir, DIAGNOSTIC_DIRECTORY)
+        )
+        journalRepository = ExecutionJournalRepository(journalDatabase)
+        dispatcher = ObservabilitySinkDispatcher(fileSink, journalRepository)
+        producer = Experiment5EventProducer(
+            emitter = AtlasEventEmitter { event ->
+                // A producer call only enqueues work; it never blocks Termux or UI callbacks.
+                scope.launch { dispatcher.dispatch(event) }
+            }
+        )
+    }
+
+    fun start() {
+        Experiment5Telemetry.producer = producer
+        scope.launch { journalRepository.pruneExpired() }
+    }
+
+    /**
+     * Human-readable export of the file sink's canonical JSON event records.
+     * Files are bounded/rotated by FileDiagnosticSink; no raw command output is included.
+     */
+    fun readAll(): String {
+        val files = File(appContext.noBackupFilesDir, DIAGNOSTIC_DIRECTORY)
+            .listFiles()
+            ?.filter { it.isFile && it.name.matches(Regex("atlas-diagnostic-[0-9]+\\.log")) }
+            ?.sortedByDescending {
+                it.name.substringAfterLast('-').substringBefore('.').toIntOrNull() ?: -1
+            }
+            ?: emptyList()
+        val records = files.flatMap { file ->
+            runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
+                runCatching {
+                    String(Base64.getDecoder().decode(line), Charsets.UTF_8)
+                }.getOrNull()
+            }
+        }
+        return if (records.isEmpty()) "No structured diagnostic events have been written yet."
+        else records.joinToString(separator = "\n")
+    }
+
+    override fun close() {
+        Experiment5Telemetry.producer = Experiment5EventProducer()
+        scope.cancel()
+        fileSink.close()
+        journalDatabase.close()
+    }
+
+    companion object {
+        const val JOURNAL_DATABASE_NAME = "atlas-observability-journal.db"
+        const val DIAGNOSTIC_DIRECTORY = "atlas-diagnostics"
+    }
+}

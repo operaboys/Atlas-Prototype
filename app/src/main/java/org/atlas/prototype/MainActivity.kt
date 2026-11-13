@@ -77,7 +77,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        AtlasLogger.initialize(applicationContext)
         // Canonical lifecycle observations are emitted from onStart/onStop.
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
@@ -276,11 +275,10 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Atlas experiment output", output))
         Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
-        AtlasLogger.log("diagnostics", "User copied experiment output; textLength=${output.length}")
     }
     private fun copyDebugLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", (application as AtlasPrototypeApplication).observabilityRuntime.readAll()))
         Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 

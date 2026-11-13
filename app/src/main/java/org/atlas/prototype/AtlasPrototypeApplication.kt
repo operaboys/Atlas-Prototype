@@ -6,7 +6,7 @@ import java.util.concurrent.Executors
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
-import org.atlas.prototype.observability.producer.Experiment5Telemetry
+import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
@@ -23,28 +23,28 @@ class AtlasPrototypeApplication : Application() {
         RoomDirectoryExecutionRepository(executionDatabase)
     }
 
+    val observabilityRuntime: PrototypeObservabilityRuntime by lazy {
+        PrototypeObservabilityRuntime(applicationContext)
+    }
+
     override fun onCreate() {
         super.onCreate()
-        AtlasLogger.initialize(applicationContext)
-        Experiment5Telemetry.producer.processStarted()
+        // Install the prototype logger before any component can emit telemetry.
+        observabilityRuntime.start()
+        observabilityRuntime.producer.processStarted()
 
         databaseExecutor.execute {
             try {
-                val report = ExecutionStartupRecovery(executionRepository).recover()
-                AtlasLogger.log(
-                    "execution_recovery",
-                    "Startup recovery complete; inspected=${report.inspected}; " +
-                        "markedUnknown=${report.markedUnknown}; alreadyUnknown=${report.alreadyUnknown}; " +
-                        "persistenceFailures=${report.persistenceFailures}"
-                )
+                ExecutionStartupRecovery(executionRepository).recover()
             } catch (_: Exception) {
-                // Exception messages are not persisted in diagnostic logs.
+                // Recovery failure must not prevent the prototype app from starting.
             }
         }
     }
 
     override fun onTerminate() {
         databaseExecutor.shutdown()
+        observabilityRuntime.close()
         executionDatabase.close()
         super.onTerminate()
     }
