@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability
 
 import android.content.Context
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -88,6 +89,40 @@ class PrototypeObservabilityRuntimeTest {
         } finally {
             runtime.close()
             prefs.edit().clear().commit()
+            context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+            context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lifecycleEventsExportStableAndroidProcessIdentity() = runBlocking {
+        context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        val runtime = PrototypeObservabilityRuntime(context)
+        runtime.start()
+        try {
+            runtime.producer.processStarted()
+            runtime.foregroundObserved()
+
+            var export: String? = null
+            withTimeout(5_000L) {
+                while (export == null) {
+                    val current = runtime.readAll()
+                    if (current.contains("processId=${Process.myPid()}") && current.contains("processInstanceId=")) {
+                        export = current
+                    } else {
+                        delay(20L)
+                    }
+                }
+            }
+            val captured = checkNotNull(export)
+            assertTrue(captured.contains("processId=${Process.myPid()}"))
+            val instanceIds = Regex("processInstanceId=([0-9a-fA-F-]{36})")
+                .findAll(captured)
+                .map { it.groupValues[1] }
+                .toSet()
+            assertEquals(1, instanceIds.size)
+        } finally {
+            runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
             context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         }
