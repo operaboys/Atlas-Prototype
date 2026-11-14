@@ -204,11 +204,11 @@ class PrototypeObservabilityRuntime(
         if (journalTotal == null) reasons += "journal_count_unavailable"
         if (journalTotal != null && journalTotal > MAX_EXPORT_JOURNAL_ROWS) reasons += "journal_export_truncated"
         if (dispatchGeneration.get() != generationAtBarrier) reasons += "new_events_arrived_during_export"
-        if (counters.any { (key, value) -> value > 0L && (key.startsWith("dispatch.rejected") || key.startsWith("dispatch.cancelled") || key.startsWith("dispatch.unexpected_failure") || key.startsWith("file.DROPPED") || key.startsWith("file.REJECTED") || key == "file.ADMISSION_FAILED" || key.startsWith("journal.REJECTED") || key == "journal.FAILED" || key == "journal.CONFLICT") }) reasons += "dispatch_outcome_loss_or_rejection_counters"
+        if (counters.any { (key, value) -> value > 0L && isLossOrRejectionCounter(key) }) reasons += "dispatch_outcome_loss_or_rejection_counters"
         val complete = reasons.isEmpty()
-        val dispatchText = counters.entries.joinToString("\\n") { "${it.key}=${it.value}" }.ifEmpty { "No dispatch outcomes completed." }
-        val fileText = fileRecords.joinToString("\\n")
-        val journalText = journalRecords.orEmpty().joinToString("\\n") { org.atlas.prototype.observability.codec.AtlasEventCodec.encode(it.snapshot) }
+        val dispatchText = counters.entries.joinToString("\n") { "${it.key}=${it.value}" }.ifEmpty { "No dispatch outcomes completed." }
+        val fileText = fileRecords.joinToString("\n")
+        val journalText = journalRecords.orEmpty().joinToString("\n") { org.atlas.prototype.observability.codec.AtlasEventCodec.encode(it.snapshot) }
         val text = buildString {
             appendLine("ATLAS DIAGNOSTIC EXPORT")
             appendLine("export.complete=$complete")
@@ -252,6 +252,17 @@ class PrototypeObservabilityRuntime(
     }
 
     companion object {
+        internal fun isLossOrRejectionCounter(key: String): Boolean =
+            key.startsWith("dispatch.rejected") ||
+                key.startsWith("dispatch.cancelled") ||
+                key.startsWith("dispatch.unexpected_failure") ||
+                key.startsWith("file.DROPPED") ||
+                key.startsWith("file.REJECTED") ||
+                key == "file.ADMISSION_FAILED" ||
+                (key.startsWith("journal.REJECTED") && key != "journal.REJECTED.NON_JOURNAL_SCOPE") ||
+                key == "journal.FAILED" ||
+                key == "journal.CONFLICT"
+
         const val JOURNAL_DATABASE_NAME = "atlas-observability-journal.db"
         const val DIAGNOSTIC_DIRECTORY = "atlas-diagnostics"
         private const val LIFECYCLE_PREFS_NAME = "atlas-observability-lifecycle"
