@@ -183,8 +183,14 @@ class PrototypeObservabilityRuntime(
         val fileFlushed = drained && remainingMs() > 0L && kotlinx.coroutines.withContext(Dispatchers.IO) { fileSink.flush(remainingMs()) }
         val stable = dispatchGeneration.get() == generationAtBarrier
         val fileRecords = kotlinx.coroutines.withContext(Dispatchers.IO) { readFileRecords() }
-        val journalResult = if (drained && stable) journalRepository.readRecent(MAX_EXPORT_JOURNAL_ROWS) else JournalReadResult.Failed
-        val journalTotal = journalRepository.countAll()
+        val journalResult = if (drained && stable) {
+            kotlinx.coroutines.withTimeoutOrNull(remainingMs().coerceAtLeast(1L)) {
+                journalRepository.readRecent(MAX_EXPORT_JOURNAL_ROWS)
+            } ?: JournalReadResult.Failed
+        } else JournalReadResult.Failed
+        val journalTotal = kotlinx.coroutines.withTimeoutOrNull(remainingMs().coerceAtLeast(1L)) {
+            journalRepository.countAll()
+        }
         val journalRecords = (journalResult as? JournalReadResult.Success)?.records
         val health = fileSink.healthSnapshot()
         val counters = dispatchHealthSnapshot()
@@ -209,6 +215,7 @@ class PrototypeObservabilityRuntime(
             appendLine("export.reasons=${reasons.joinToString(",").ifEmpty { "none" }}")
             appendLine("export.dispatch_drained=$drained")
             appendLine("export.file_flush_completed=$fileFlushed")
+            appendLine("export.file_flush_semantics=queue_drained_and_file_handles_closed_not_fsync")
             appendLine("export.file_records=${fileRecords.size}")
             appendLine("export.journal_records=${journalRecords?.size ?: 0}")
             appendLine("export.journal_total_rows=${journalTotal ?: "unknown"}")
