@@ -308,7 +308,7 @@ class MainActivity : ComponentActivity() {
         diagnosticExportScope.launch {
             val export = runCatching { runtime.exportAll() }.getOrElse {
                 org.atlas.prototype.observability.runtime.DiagnosticExport(false,
-                    "ATLAS DIAGNOSTIC EXPORT\\nexport.complete=false\\nexport.reasons=export_exception")
+                    "ATLAS DIAGNOSTIC EXPORT\nexport.complete=false\nexport.reasons=export_exception")
             }
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", export.text))
