@@ -9,6 +9,7 @@ import org.atlas.prototype.observability.journal.JournalReadResult
 import org.atlas.prototype.observability.journal.JournalRecord
 import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +93,44 @@ class PrototypeObservabilityRuntimeTest {
             assertTrue(export.text.contains("export.journal_records=1"))
         } finally {
             runtime.close()
+            context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+            context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun expectedApplicationScopeJournalRejectionsDoNotMakeExportIncompleteAndRecordsUseRealLineBreaks() = runBlocking {
+        context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+        context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        val prefs = context.getSharedPreferences("atlas-observability-lifecycle", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("last_foreground", false).commit()
+        val runtime = PrototypeObservabilityRuntime(context)
+        val firstExecutionId = UUID.randomUUID()
+        val secondExecutionId = UUID.randomUUID()
+        runtime.start()
+        try {
+            runtime.producer.processStarted()
+            runtime.foregroundObserved()
+            runtime.producer.requestStarted(firstExecutionId)
+            runtime.producer.requestStarted(secondExecutionId)
+
+            val export = runtime.exportAll(timeoutMs = 5_000L)
+
+            assertTrue(export.complete)
+            assertTrue(export.text.contains("export.reasons=none"))
+            assertTrue(export.text.contains("export.file_records=4"))
+            assertTrue(export.text.contains("export.journal_records=2"))
+            assertTrue(export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
+            assertTrue(export.text.contains("}\n{"))
+            assertFalse(export.text.contains("}\\n{"))
+
+            assertFalse(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.NON_JOURNAL_SCOPE"))
+            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.INVALID_EVENT"))
+            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.FAILED"))
+            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.CONFLICT"))
+        } finally {
+            runtime.close()
+            prefs.edit().clear().commit()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
             context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         }
