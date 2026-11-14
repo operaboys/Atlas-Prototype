@@ -10,6 +10,11 @@ import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.atlas.prototype.observability.producer.Experiment5ExecutionCoordinator
@@ -47,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
+    private val diagnosticExportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
     private var selectedFolder by mutableStateOf("No result folder selected")
@@ -250,6 +256,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // Pending execution observation belongs to the process-scoped monitor.
+        diagnosticExportScope.cancel()
         super.onDestroy()
     }
 
@@ -290,9 +297,25 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
     }
     private fun copyDebugLog() {
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", (application as? AtlasPrototypeApplication)?.observabilityRuntime?.readAll() ?: "Prototype diagnostic logger unavailable."))
-        Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
+        val runtime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+        if (runtime == null) {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", "Prototype diagnostic logger unavailable."))
+            Toast.makeText(this, "Diagnostic logger unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Preparing diagnostic export…", Toast.LENGTH_SHORT).show()
+        diagnosticExportScope.launch {
+            val export = runCatching { runtime.exportAll() }.getOrElse {
+                org.atlas.prototype.observability.runtime.DiagnosticExport(false,
+                    "ATLAS DIAGNOSTIC EXPORT\\nexport.complete=false\\nexport.reasons=export_exception")
+            }
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", export.text))
+            val message = if (export.complete) "Complete diagnostic export copied"
+                else "Incomplete diagnostic export copied — see export.reasons"
+            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun runStdinTest() = runTestCommand(background = true, useStdin = true)

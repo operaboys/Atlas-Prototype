@@ -74,6 +74,29 @@ class PrototypeObservabilityRuntimeTest {
         }
     }
     @Test
+    fun immediateExportDrainsFileSinkAndIncludesCorrelatedJournalRecords() = runBlocking {
+        context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        val runtime = PrototypeObservabilityRuntime(context)
+        val executionId = UUID.randomUUID()
+        runtime.start()
+        try {
+            runtime.producer.requestStarted(executionId)
+            val export = runtime.exportAll(timeoutMs = 5_000L)
+            assertTrue(export.complete)
+            assertTrue(export.text.contains("export.dispatch_drained=true"))
+            assertTrue(export.text.contains("export.file_flush_completed=true"))
+            assertTrue(export.text.contains("-- FILE SINK RECORDS"))
+            assertTrue(export.text.contains("-- ROOM JOURNAL RECORDS"))
+            assertTrue(export.text.contains(executionId.toString()))
+            assertTrue(export.text.contains("export.journal_records=1"))
+        } finally {
+            runtime.close()
+            context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
+            context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
+        }
+    }
+
+    @Test
     fun foregroundProcessTerminationIsReportedAsUnobservedNotAsForceStopFact() = runBlocking {
         val prefs = context.getSharedPreferences("atlas-observability-lifecycle", Context.MODE_PRIVATE)
         prefs.edit().putBoolean("last_foreground", true).commit()

@@ -254,6 +254,36 @@ class ExecutionJournalRepository(
         }
     }
 
+    /** Reads a bounded newest slice for diagnostics without mutating retention. */
+    suspend fun readRecent(limit: Int = MAX_READ_LIMIT): JournalReadResult {
+        if (limit !in 1..MAX_READ_LIMIT) return JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT)
+        return try {
+            val rows = dao.getRecent(limit).asReversed()
+            val records = ArrayList<JournalRecord>(rows.size)
+            for (row in rows) {
+                when (val decoded = AtlasEventCodec.decode(row.encodedEvent)) {
+                    is DecodeResult.Accepted -> {
+                        val event = decoded.snapshot.event
+                        val expectedScope = if (row.streamType == JournalStreamType.ACTION) EventScope.ACTION else EventScope.EXECUTION
+                        val expectedStreamId = if (row.streamType == JournalStreamType.ACTION) event.actionId?.toString() else event.executionId?.toString()
+                        if (row.sequence <= 0L || event.eventId.toString() != row.eventId || event.scope != expectedScope ||
+                            expectedStreamId != row.streamId || event.actionId?.toString() != row.actionId ||
+                            event.occurredAtEpochMs != row.occurredAtEpochMs ||
+                            (row.streamType == JournalStreamType.ACTION && event.executionId != null)) return JournalReadResult.Failed
+                        records += JournalRecord(row.sequence, decoded.snapshot)
+                    }
+                    DecodeResult.Invalid -> return JournalReadResult.Failed
+                }
+            }
+            JournalReadResult.Success(records)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { JournalReadResult.Failed }
+    }
+
+    suspend fun countAll(): Int? = try { dao.countAll() }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
+
     suspend fun countForExecution(executionId: UUID): Int? =
         countForStream(JournalStreamType.EXECUTION, executionId)
 

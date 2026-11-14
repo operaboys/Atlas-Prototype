@@ -17,6 +17,7 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,10 +103,15 @@ class FileDiagnosticSink(
         val execution: ExecutionAttributes
     )
 
+    private data class FlushBarrier(val latch: CountDownLatch = CountDownLatch(1), val successful: AtomicBoolean = AtomicBoolean(false)) {
+        fun complete(success: Boolean) { successful.set(success); latch.countDown() }
+    }
+
     private data class Entry(
-        val encoded: ByteArray,
-        val priority: Int,
-        val progressKey: ProgressKey?
+        val encoded: ByteArray?,
+        val priority: Int = Int.MAX_VALUE,
+        val progressKey: ProgressKey? = null,
+        val barrier: FlushBarrier? = null
     )
 
     private val offerLock = ReentrantLock()
@@ -208,6 +214,25 @@ class FileDiagnosticSink(
         }
     }
 
+    /** Waits for all records admitted before this ordered queue barrier, with a hard timeout. */
+    fun flush(timeoutMs: Long): Boolean {
+        if (timeoutMs <= 0L || closed.get() || degraded.get()) return false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        val barrier = FlushBarrier()
+        val locked = try { offerLock.tryLock((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
+        if (!locked) return false
+        val queued = try {
+            if (closed.get() || degraded.get()) false
+            else queue.offerLast(Entry(encoded = null, barrier = barrier), (deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+        } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        finally { offerLock.unlock() }
+        if (!queued) return false
+        val completed = try { barrier.latch.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        return completed && barrier.successful.get() && !degraded.get()
+    }
+
     fun dropCounts(): DropCounts = DropCounts(
         overflow = overflowDrops.get(),
         rejected = rejectedDrops.get(),
@@ -264,13 +289,16 @@ class FileDiagnosticSink(
                 if (closed.get() || degraded.get()) return
                 continue
             }
+            entry.barrier?.let { it.complete(!degraded.get()); continue }
+            val encoded = entry.encoded ?: continue
             try {
-                writeRecord(entry.encoded)
+                writeRecord(encoded)
             } catch (_: Exception) {
                 writeFailures.incrementAndGet()
                 offerLock.lock()
                 try {
                     degraded.set(true)
+                    queue.forEach { it.barrier?.complete(false) }
                     degradedQueueDrops.addAndGet(queue.size.toLong())
                     queue.clear()
                 } finally {

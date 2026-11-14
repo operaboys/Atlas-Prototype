@@ -43,6 +43,13 @@ interface ExecutionJournalDao {
         limit: Int
     ): List<ExecutionJournalEntity>
 
+    @Query("""
+        SELECT * FROM observability_journal_events
+        ORDER BY storedAtEpochMs DESC, eventId DESC
+        LIMIT :limit
+    """)
+    suspend fun getRecent(limit: Int): List<ExecutionJournalEntity>
+
     @Query("SELECT COUNT(*) FROM observability_journal_events")
     suspend fun countAll(): Int
 
