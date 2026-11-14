@@ -1,5 +1,6 @@
 package org.atlas.prototype.observability
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
@@ -17,8 +18,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.UUID
 
+/**
+ * Prevents the manifest's production Application from starting a second
+ * observability runtime while this test owns the runtime under test.
+ */
+class ObservabilityTestApplication : Application()
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(application = ObservabilityTestApplication::class, sdk = [35])
 class PrototypeObservabilityRuntimeTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
