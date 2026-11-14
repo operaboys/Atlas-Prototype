@@ -17,6 +17,7 @@ import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import org.atlas.prototype.observability.journal.JournalReadResult
+import org.atlas.prototype.observability.journal.JournalDatabaseNameGuard
 import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import org.atlas.prototype.observability.producer.AtlasEventEmitter
 import org.atlas.prototype.observability.producer.Experiment5EventProducer
