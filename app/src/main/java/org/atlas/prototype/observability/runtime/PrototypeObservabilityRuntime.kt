@@ -3,25 +3,29 @@ package org.atlas.prototype.observability.runtime
 import android.content.Context
 import android.os.Process
 import androidx.room.Room
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.content.SharedPreferences
+import org.atlas.prototype.observability.ObservabilityDispatchResult
 import org.atlas.prototype.observability.ObservabilitySinkDispatcher
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
+import org.atlas.prototype.observability.journal.JournalAppendResult
 import org.atlas.prototype.observability.journal.JournalReadResult
-import org.atlas.prototype.observability.journal.JournalDatabaseNameGuard
+import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import org.atlas.prototype.observability.producer.AtlasEventEmitter
 import org.atlas.prototype.observability.producer.Experiment5EventProducer
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
-import org.atlas.prototype.observability.sink.FileDiagnosticSink
 import java.io.File
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Runtime composition for the prototype diagnostic logger.
@@ -42,6 +46,7 @@ class PrototypeObservabilityRuntime(
     private val journalRepository: ExecutionJournalRepository
     private val fileSink: FileDiagnosticSink
     private val dispatcher: ObservabilitySinkDispatcher
+    private val dispatchCounters = ConcurrentHashMap<String, AtomicLong>()
 
     val producer: Experiment5EventProducer
 
@@ -64,8 +69,17 @@ class PrototypeObservabilityRuntime(
         val processInstanceId = processId?.let { processInstanceIdProvider() }
         producer = Experiment5EventProducer(
             emitter = AtlasEventEmitter { event ->
-                // A producer call only enqueues work; it never blocks Termux or UI callbacks.
-                scope.launch { dispatcher.dispatch(event) }
+                // Keep Termux/UI callbacks non-blocking, but never discard the dispatch result.
+                scope.launch {
+                    try {
+                        recordDispatchResult(dispatcher.dispatch(event))
+                    } catch (cancelled: CancellationException) {
+                        incrementDispatchCounter("dispatch.cancelled")
+                        throw cancelled
+                    } catch (_: Exception) {
+                        incrementDispatchCounter("dispatch.unexpected_failure")
+                    }
+                }
             },
             processId = processId,
             processInstanceId = processInstanceId
@@ -91,8 +105,40 @@ class PrototypeObservabilityRuntime(
     }
 
     /**
-     * Human-readable export of the file sink's canonical JSON event records.
-     * Files are bounded/rotated by FileDiagnosticSink; no raw command output is included.
+     * Snapshot of completed dispatch outcomes. Keys are bounded enum/reason labels only;
+     * no event payloads, command text, paths, URIs, or exception messages are retained.
+     */
+    fun dispatchHealthSnapshot(): Map<String, Long> =
+        dispatchCounters.entries
+            .associate { it.key to it.value.get() }
+            .toSortedMap()
+
+    private fun incrementDispatchCounter(key: String) {
+        dispatchCounters.computeIfAbsent(key) { AtomicLong() }.incrementAndGet()
+    }
+
+    private fun recordDispatchResult(result: ObservabilityDispatchResult) {
+        when (result) {
+            is ObservabilityDispatchResult.Rejected -> {
+                incrementDispatchCounter("dispatch.rejected.${result.reason.name}")
+            }
+            is ObservabilityDispatchResult.Attempted -> {
+                incrementDispatchCounter("dispatch.attempted")
+                incrementDispatchCounter("file.${result.file.name}")
+                when (val journal = result.journal) {
+                    is JournalAppendResult.Appended -> incrementDispatchCounter("journal.APPENDED")
+                    is JournalAppendResult.Duplicate -> incrementDispatchCounter("journal.DUPLICATE")
+                    is JournalAppendResult.Rejected -> incrementDispatchCounter("journal.REJECTED.${journal.reason.name}")
+                    JournalAppendResult.Conflict -> incrementDispatchCounter("journal.CONFLICT")
+                    JournalAppendResult.Failed -> incrementDispatchCounter("journal.FAILED")
+                }
+            }
+        }
+    }
+
+    /**
+     * Human-readable export of the file sink's canonical JSON event records and bounded
+     * dispatch outcome counters. File records remain asynchronous; this is not a flush barrier.
      */
     fun readAll(): String {
         val files = File(appContext.noBackupFilesDir, DIAGNOSTIC_DIRECTORY)
@@ -110,9 +156,13 @@ class PrototypeObservabilityRuntime(
             }
         }
         val health = fileSink.healthSnapshot()
+        val dispatchSummary = dispatchHealthSnapshot().entries.joinToString("\n") {
+            "${it.key}=${it.value}"
+        }.ifEmpty { "No dispatch outcomes completed yet." }
         val eventText = if (records.isEmpty()) "No structured diagnostic events have been written yet."
         else records.joinToString(separator = "\n")
-        return eventText + "\n\n-- Diagnostic sink health --\n" +
+        return eventText + "\n\n-- Dispatch outcome counters --\n" + dispatchSummary +
+            "\n\n-- Diagnostic sink health --\n" +
             "state=${health.state}; queue=${health.queueSize}/${health.queueCapacity}; " +
             "highWater=${health.queueHighWaterMark}; writeFailures=${health.writeFailures}; " +
             "overflowDrops=${health.overflowDrops}; contentionDrops=${health.contentionDrops}; " +
