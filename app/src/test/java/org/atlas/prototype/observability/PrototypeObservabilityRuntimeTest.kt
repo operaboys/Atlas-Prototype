@@ -116,7 +116,7 @@ class PrototypeObservabilityRuntimeTest {
 
             val export = runtime.exportAll(timeoutMs = 5_000L)
 
-            val exportDiagnostics = "complete=\${export.complete}\n\${export.text}"
+            val exportDiagnostics = "complete=" + export.complete + "\n" + export.text
             assertTrue("Expected export.complete=true; actual export:\n$exportDiagnostics", export.complete)
             assertTrue("Expected export.reasons=none; actual export:\n$exportDiagnostics", export.text.contains("export.reasons=none"))
             assertTrue("Expected 4 File Sink records; actual export:\n$exportDiagnostics", export.text.contains("export.file_records=4"))
