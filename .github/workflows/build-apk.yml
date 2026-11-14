@@ -45,7 +45,19 @@ jobs:
           echo "ATLAS_SIGNING_KEY_PASSWORD=$ATLAS_KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Run domain unit tests
+        id: domain_tests
         run: gradle --no-daemon testDebugUnitTest
+
+      - name: Upload domain test reports on failure
+        if: ${{ always() && steps.domain_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: domain-test-reports-${{ github.run_id }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Build debug APK with stable signature
         run: gradle --no-daemon assembleDebug
