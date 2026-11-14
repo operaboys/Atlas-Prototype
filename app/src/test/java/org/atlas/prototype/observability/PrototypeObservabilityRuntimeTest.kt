@@ -43,6 +43,14 @@ class PrototypeObservabilityRuntimeTest {
             val capturedJournalRecords = checkNotNull(journalRecords)
             assertEquals(1, capturedJournalRecords.size)
             assertEquals(executionId, capturedJournalRecords.single().snapshot.event.executionId)
+            withTimeout(5_000L) {
+                while ((runtime.dispatchHealthSnapshot()["journal.APPENDED"] ?: 0L) < 1L) {
+                    delay(20L)
+                }
+            }
+            assertEquals(1L, runtime.dispatchHealthSnapshot()["dispatch.attempted"])
+            assertEquals(1L, runtime.dispatchHealthSnapshot()["file.ACCEPTED"])
+            assertEquals(1L, runtime.dispatchHealthSnapshot()["journal.APPENDED"])
 
             var fileExport: String? = null
             withTimeout(5_000L) {
