@@ -179,6 +179,8 @@ class PrototypeObservabilityRuntime(
                     if (dispatchJobs.isEmpty() && dispatchGeneration.get() == generation) break
                 }
             }; true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) { false }
         val generationAtBarrier = dispatchGeneration.get()
         val fileFlushed = drained && remainingMs() > 0L && fileSink.flush(remainingMs())
@@ -198,6 +200,7 @@ class PrototypeObservabilityRuntime(
         if (journalRecords == null) reasons += "journal_read_failed"
         if (journalTotal == null) reasons += "journal_count_unavailable"
         if (journalTotal != null && journalTotal > MAX_EXPORT_JOURNAL_ROWS) reasons += "journal_export_truncated"
+        if (dispatchGeneration.get() != generationAtBarrier) reasons += "new_events_arrived_during_export"
         if (counters.any { (key, value) -> value > 0L && (key.startsWith("dispatch.rejected") || key.startsWith("dispatch.cancelled") || key.startsWith("dispatch.unexpected_failure") || key.startsWith("file.DROPPED") || key.startsWith("file.REJECTED") || key == "file.ADMISSION_FAILED" || key.startsWith("journal.REJECTED") || key == "journal.FAILED" || key == "journal.CONFLICT") }) reasons += "dispatch_outcome_loss_or_rejection_counters"
         val complete = reasons.isEmpty()
         val dispatchText = counters.entries.joinToString("\\n") { "${it.key}=${it.value}" }.ifEmpty { "No dispatch outcomes completed." }

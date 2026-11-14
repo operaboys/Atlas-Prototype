@@ -289,7 +289,11 @@ class FileDiagnosticSink(
                 if (closed.get() || degraded.get()) return
                 continue
             }
-            entry.barrier?.let { it.complete(!degraded.get()); continue }
+            val barrier = entry.barrier
+            if (barrier != null) {
+                barrier.complete(!degraded.get())
+                continue
+            }
             val encoded = entry.encoded ?: continue
             try {
                 writeRecord(encoded)
