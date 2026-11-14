@@ -146,8 +146,9 @@ class PrototypeObservabilityRuntime(
     }
 
     /**
-     * Human-readable export of the file sink's canonical JSON event records and bounded
-     * dispatch outcome counters. File records remain asynchronous; this is not a flush barrier.
+     * Human-readable export of the file sink's line-oriented ATLAS_EVENT_V1 event records
+     * and bounded dispatch outcome counters. Newlines separate encoded fields and records.
+     * File records remain asynchronous; this is not a flush barrier.
      */
     fun readAll(): String {
         val records = readFileRecords()
