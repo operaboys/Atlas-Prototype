@@ -116,14 +116,14 @@ class PrototypeObservabilityRuntimeTest {
 
             val export = runtime.exportAll(timeoutMs = 5_000L)
 
-            val exportDiagnostics = "complete=${export.complete}\\n${export.text}"
-            assertTrue("Expected export.complete=true; actual export:\\n$exportDiagnostics", export.complete)
-            assertTrue("Expected export.reasons=none; actual export:\\n$exportDiagnostics", export.text.contains("export.reasons=none"))
-            assertTrue("Expected 4 File Sink records; actual export:\\n$exportDiagnostics", export.text.contains("export.file_records=4"))
-            assertTrue("Expected 2 Journal records; actual export:\\n$exportDiagnostics", export.text.contains("export.journal_records=2"))
-            assertTrue("Expected two NON_JOURNAL_SCOPE outcomes; actual export:\\n$exportDiagnostics", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
-            assertTrue("Expected actual newline between JSON records; actual export:\\n$exportDiagnostics", export.text.contains("}\\n{"))
-            assertFalse("Found literal backslash-n between JSON records; actual export:\\n$exportDiagnostics", export.text.contains("}\\\\n{"))
+            val exportDiagnostics = "complete=\${export.complete}\n\${export.text}"
+            assertTrue("Expected export.complete=true; actual export:\n$exportDiagnostics", export.complete)
+            assertTrue("Expected export.reasons=none; actual export:\n$exportDiagnostics", export.text.contains("export.reasons=none"))
+            assertTrue("Expected 4 File Sink records; actual export:\n$exportDiagnostics", export.text.contains("export.file_records=4"))
+            assertTrue("Expected 2 Journal records; actual export:\n$exportDiagnostics", export.text.contains("export.journal_records=2"))
+            assertTrue("Expected two NON_JOURNAL_SCOPE outcomes; actual export:\n$exportDiagnostics", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
+            assertTrue("Expected actual newline between JSON records; actual export:\n$exportDiagnostics", export.text.contains("}\n{"))
+            assertFalse("Found literal backslash-n between JSON records; actual export:\n$exportDiagnostics", export.text.contains("}\\n{"))
 
             assertFalse("Expected NON_JOURNAL_SCOPE to be excluded from loss classification", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.NON_JOURNAL_SCOPE"))
             assertTrue("Expected INVALID_EVENT rejection to remain a loss", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.INVALID_EVENT"))
