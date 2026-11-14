@@ -75,6 +75,7 @@ class PrototypeObservabilityRuntimeTest {
     }
     @Test
     fun immediateExportDrainsFileSinkAndIncludesCorrelatedJournalRecords() = runBlocking {
+        context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
         context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         val runtime = PrototypeObservabilityRuntime(context)
         val executionId = UUID.randomUUID()

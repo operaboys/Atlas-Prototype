@@ -171,21 +171,18 @@ class PrototypeObservabilityRuntime(
         require(timeoutMs in 1L..MAX_EXPORT_TIMEOUT_MS)
         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         fun remainingMs() = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0L)
-        val drained = try {
-            kotlinx.coroutines.withTimeout(remainingMs().coerceAtLeast(1L)) {
-                while (true) {
-                    val generation = dispatchGeneration.get()
-                    dispatchJobs.toList().forEach { it.join() }
-                    if (dispatchJobs.isEmpty() && dispatchGeneration.get() == generation) break
-                }
-            }; true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) { false }
+        val drained = kotlinx.coroutines.withTimeoutOrNull(remainingMs().coerceAtLeast(1L)) {
+            while (true) {
+                val generation = dispatchGeneration.get()
+                dispatchJobs.toList().forEach { it.join() }
+                if (dispatchJobs.isEmpty() && dispatchGeneration.get() == generation) break
+            }
+            true
+        } ?: false
         val generationAtBarrier = dispatchGeneration.get()
-        val fileFlushed = drained && remainingMs() > 0L && fileSink.flush(remainingMs())
+        val fileFlushed = drained && remainingMs() > 0L && kotlinx.coroutines.withContext(Dispatchers.IO) { fileSink.flush(remainingMs()) }
         val stable = dispatchGeneration.get() == generationAtBarrier
-        val fileRecords = readFileRecords()
+        val fileRecords = kotlinx.coroutines.withContext(Dispatchers.IO) { readFileRecords() }
         val journalResult = if (drained && stable) journalRepository.readRecent(MAX_EXPORT_JOURNAL_ROWS) else JournalReadResult.Failed
         val journalTotal = journalRepository.countAll()
         val journalRecords = (journalResult as? JournalReadResult.Success)?.records
