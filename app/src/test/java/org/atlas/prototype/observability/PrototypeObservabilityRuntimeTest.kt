@@ -116,18 +116,19 @@ class PrototypeObservabilityRuntimeTest {
 
             val export = runtime.exportAll(timeoutMs = 5_000L)
 
-            assertTrue(export.complete)
-            assertTrue(export.text.contains("export.reasons=none"))
-            assertTrue(export.text.contains("export.file_records=4"))
-            assertTrue(export.text.contains("export.journal_records=2"))
-            assertTrue(export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
-            assertTrue(export.text.contains("}\n{"))
-            assertFalse(export.text.contains("}\\n{"))
+            val exportDiagnostics = "complete=${export.complete}\\n${export.text}"
+            assertTrue("Expected export.complete=true; actual export:\\n$exportDiagnostics", export.complete)
+            assertTrue("Expected export.reasons=none; actual export:\\n$exportDiagnostics", export.text.contains("export.reasons=none"))
+            assertTrue("Expected 4 File Sink records; actual export:\\n$exportDiagnostics", export.text.contains("export.file_records=4"))
+            assertTrue("Expected 2 Journal records; actual export:\\n$exportDiagnostics", export.text.contains("export.journal_records=2"))
+            assertTrue("Expected two NON_JOURNAL_SCOPE outcomes; actual export:\\n$exportDiagnostics", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
+            assertTrue("Expected actual newline between JSON records; actual export:\\n$exportDiagnostics", export.text.contains("}\\n{"))
+            assertFalse("Found literal backslash-n between JSON records; actual export:\\n$exportDiagnostics", export.text.contains("}\\\\n{"))
 
-            assertFalse(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.NON_JOURNAL_SCOPE"))
-            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.INVALID_EVENT"))
-            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.FAILED"))
-            assertTrue(PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.CONFLICT"))
+            assertFalse("Expected NON_JOURNAL_SCOPE to be excluded from loss classification", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.NON_JOURNAL_SCOPE"))
+            assertTrue("Expected INVALID_EVENT rejection to remain a loss", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.INVALID_EVENT"))
+            assertTrue("Expected Journal FAILED to remain a loss", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.FAILED"))
+            assertTrue("Expected Journal CONFLICT to remain a loss", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.CONFLICT"))
         } finally {
             runtime.close()
             prefs.edit().clear().commit()
