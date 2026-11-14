@@ -129,8 +129,16 @@ class PrototypeObservabilityRuntimeTest {
             assertTrue("Expected 4 File Sink records; actual export:\n$exportDiagnostics", export.text.contains("export.file_records=4"))
             assertTrue("Expected 2 Journal records; actual export:\n$exportDiagnostics", export.text.contains("export.journal_records=2"))
             assertTrue("Expected two NON_JOURNAL_SCOPE outcomes; actual export:\n$exportDiagnostics", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
-            assertTrue("Expected actual newline between JSON records; actual export:\n$exportDiagnostics", export.text.contains("}\n{"))
-            assertFalse("Found literal backslash-n between JSON records; actual export:\n$exportDiagnostics", export.text.contains("}\\n{"))
+            val encodedRecordCount = export.text.lineSequence().count { it == "format=ATLAS_EVENT_V1" }
+            assertEquals(
+                "Expected 6 newline-delimited ATLAS_EVENT_V1 records (4 File Sink + 2 Journal); actual export:\n$exportDiagnostics",
+                6,
+                encodedRecordCount
+            )
+            assertFalse(
+                "Found a literal escaped newline before an ATLAS_EVENT_V1 record; actual export:\n$exportDiagnostics",
+                export.text.contains("\\nformat=ATLAS_EVENT_V1")
+            )
 
             assertFalse("Expected NON_JOURNAL_SCOPE to be excluded from loss classification", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.NON_JOURNAL_SCOPE"))
             assertTrue("Expected INVALID_EVENT rejection to remain a loss", PrototypeObservabilityRuntime.isLossOrRejectionCounter("journal.REJECTED.INVALID_EVENT"))
