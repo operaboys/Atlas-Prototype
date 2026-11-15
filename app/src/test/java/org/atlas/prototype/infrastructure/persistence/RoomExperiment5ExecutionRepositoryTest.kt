@@ -247,6 +247,53 @@ class RoomExperiment5ExecutionRepositoryTest {
         assertEquals(0, database.executionOutboxDao().countAll())
     }
 
+    @Test
+    fun blockedHeadPreventsLaterEventsInSameExecutionFromBeingDelivered() {
+        val dao = database.executionOutboxDao()
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-a-event-1",
+                executionId = "stream-a",
+                sequence = 1L,
+                occurredAtEpochMs = 1L,
+                createdAtEpochMs = 1L,
+                encodedEvent = "first",
+                deliveryState = ExecutionOutboxDeliveryState.BLOCKED.name,
+                lastFailureCode = "INVALID_EVENT",
+                blockedAtEpochMs = 2L
+            )
+        )
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-a-event-2",
+                executionId = "stream-a",
+                sequence = 2L,
+                occurredAtEpochMs = 2L,
+                createdAtEpochMs = 2L,
+                encodedEvent = "second"
+            )
+        )
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-b-event-1",
+                executionId = "stream-b",
+                sequence = 1L,
+                occurredAtEpochMs = 3L,
+                createdAtEpochMs = 3L,
+                encodedEvent = "third"
+            )
+        )
+
+        val ready = dao.getNextDeliverable(nowEpochMs = 10L, limit = 10)
+        assertEquals(listOf("stream-b-event-1"), ready.map { it.eventId })
+        assertEquals(3, dao.countAll())
+        assertEquals(
+            "first".length.toLong() + "second".length + "third".length,
+            dao.totalEncodedBytes()
+        )
+        assertTrue(ready.none { it.executionId == "stream-a" })
+    }
+
     private fun entity(
         executionId: UUID,
         revision: Long,
