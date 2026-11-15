@@ -199,6 +199,7 @@ class Experiment5EventProducerTest {
         val producer = producer(AtlasEventEmitter { throw IllegalStateException("synthetic observer failure") })
 
         producer.requestStarted(UUID.randomUUID())
+        producer.alreadyRunningRejected(UUID.randomUUID())
         producer.timedOut(UUID.randomUUID(), timeoutMs = 30_000)
         producer.processStarted()
     }
