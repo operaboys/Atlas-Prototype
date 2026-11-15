@@ -28,6 +28,9 @@ object Experiment5ExecutionTransitionValidator {
             Experiment5ExecutionState.values().firstOrNull { it.name == value.state }
                 ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
         }
+        if (current != null && Experiment5DispatchState.values().none { it.name == current.dispatchState }) {
+            return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
+        }
         val nextState = Experiment5ExecutionState.values().firstOrNull { it.name == next.state }
             ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
         val nextDispatch = Experiment5DispatchState.values()
