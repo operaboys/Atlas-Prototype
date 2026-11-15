@@ -1,10 +1,10 @@
 package org.atlas.prototype.infrastructure.persistence
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Context
-import androidx.room.Database
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
-import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -15,16 +15,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-
-/** Test-only Room v1 fixture used to create a genuine pre-migration database. */
-@Database(
-    entities = [DirectoryExecutionEntity::class],
-    version = 1,
-    exportSchema = false
-)
-abstract class AtlasExecutionDatabaseV1Fixture : RoomDatabase() {
-    abstract fun directoryExecutionDao(): DirectoryExecutionDao
-}
 
 class PersistenceTestApplication : Application()
 
@@ -46,14 +36,70 @@ class AtlasExecutionMigrationTest {
         context.deleteDatabase(databaseName)
     }
 
+    /**
+     * Creates the exact exported v1 table shape in a disposable SQLite file.
+     * This avoids a second Room processor/database definition in the test source set.
+     */
+    private fun createLegacyV1Database(existing: DirectoryExecutionEntity) {
+        val file = context.getDatabasePath(databaseName)
+        file.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            legacy.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `directory_executions` (
+                    `executionId` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `createdLocationReference` TEXT,
+                    `createdLocationKind` TEXT,
+                    `errorCategory` TEXT,
+                    `errorSource` TEXT,
+                    `errorUserMessage` TEXT,
+                    `errorTechnicalDetails` TEXT,
+                    `parentReferenceId` TEXT,
+                    `parentKind` TEXT,
+                    `parentProvenance` TEXT,
+                    `directoryName` TEXT,
+                    `conflictPolicy` TEXT,
+                    `revision` INTEGER NOT NULL,
+                    PRIMARY KEY(`executionId`)
+                )
+                """.trimIndent()
+            )
+            legacy.execSQL(
+                "CREATE TABLE IF NOT EXISTS room_master_table " +
+                    "(id INTEGER PRIMARY KEY, identity_hash TEXT)"
+            )
+            legacy.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id, identity_hash) " +
+                    "VALUES (42, '73b9b7d5b672e4b2665a7fb72e3b23b9')"
+            )
+            legacy.version = 1
+
+            val values = ContentValues().apply {
+                put("executionId", existing.executionId)
+                put("status", existing.status)
+                put("createdLocationReference", existing.createdLocationReference)
+                put("createdLocationKind", existing.createdLocationKind)
+                put("errorCategory", existing.errorCategory)
+                put("errorSource", existing.errorSource)
+                put("errorUserMessage", existing.errorUserMessage)
+                put("errorTechnicalDetails", existing.errorTechnicalDetails)
+                put("parentReferenceId", existing.parentReferenceId)
+                put("parentKind", existing.parentKind)
+                put("parentProvenance", existing.parentProvenance)
+                put("directoryName", existing.directoryName)
+                put("conflictPolicy", existing.conflictPolicy)
+                put("revision", existing.revision)
+            }
+            assertTrue(legacy.insertOrThrow("directory_executions", null, values) > 0L)
+        } finally {
+            legacy.close()
+        }
+    }
+
     @Test
     fun migrationPreservesG2RowsAndCreatesExperiment5ProjectionAndOutbox() {
-        val legacy = Room.databaseBuilder(
-            context,
-            AtlasExecutionDatabaseV1Fixture::class.java,
-            databaseName
-        ).allowMainThreadQueries().build()
-
         val existingG2 = DirectoryExecutionEntity(
             executionId = "existing-g2-execution",
             status = "PREPARED",
@@ -70,8 +116,7 @@ class AtlasExecutionMigrationTest {
             conflictPolicy = "CREATE_ONLY",
             revision = 7L
         )
-        assertTrue(legacy.directoryExecutionDao().insertIfAbsent(existingG2) >= 0L)
-        legacy.close()
+        createLegacyV1Database(existingG2)
 
         val migrated = Room.databaseBuilder(
             context,
