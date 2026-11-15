@@ -62,6 +62,14 @@ jobs:
       - name: Build debug APK with stable signature
         run: gradle --no-daemon assembleDebug
 
+      - name: Upload Room AtlasExecutionDatabase schema snapshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-execution-room-schemas-${{ github.run_id }}
+          path: app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
