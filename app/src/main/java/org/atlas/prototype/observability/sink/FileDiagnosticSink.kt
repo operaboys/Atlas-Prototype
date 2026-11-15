@@ -33,7 +33,8 @@ enum class FileWriterHealth { HEALTHY, DEGRADED, CLOSED }
 
 
 /**
- * Best-effort, non-blocking diagnostic file sink.
+ * Best-effort, bounded asynchronous diagnostic file sink. Admission is serialized only for
+ * short in-memory queue operations; disk I/O is performed exclusively by the sink worker.
  *
  * The caller must inject an owned directory. This class does not discover an application path,
  * open a database, or participate in execution outcomes. Records contain only the canonical
@@ -114,7 +115,9 @@ class FileDiagnosticSink(
         val barrier: FlushBarrier? = null
     )
 
-    private val offerLock = ReentrantLock()
+    // Fair admission lock prevents concurrent producers from losing events to tryLock contention.
+    // It protects only bounded in-memory queue operations; the worker owns all disk I/O.
+    private val offerLock = ReentrantLock(true)
     private val queue = LinkedBlockingDeque<Entry>(config.queueCapacity)
     private val closed = AtomicBoolean(false)
     private val degraded = AtomicBoolean(false)
@@ -168,10 +171,7 @@ class FileDiagnosticSink(
         }
 
         val entry = Entry(encoded, priority(snapshot), progressKey(snapshot))
-        if (!offerLock.tryLock()) {
-            contentionDrops.incrementAndGet()
-            return FileAdmissionOutcome.DROPPED_CONTENTION
-        }
+        offerLock.lock()
         try {
             if (closed.get()) {
                 closedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
