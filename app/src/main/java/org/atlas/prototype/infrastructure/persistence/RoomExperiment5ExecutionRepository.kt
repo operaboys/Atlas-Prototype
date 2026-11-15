@@ -2,6 +2,8 @@ package org.atlas.prototype.infrastructure.persistence
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.atlas.prototype.observability.codec.AtlasEventCodec
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
 import org.atlas.prototype.observability.codec.SnapshotResult
@@ -85,7 +87,7 @@ class RoomExperiment5ExecutionRepository(
         }
 
         val currentSnapshot = try {
-            executionDao.get(nextExecution.executionId)
+            withContext(Dispatchers.IO) { executionDao.get(nextExecution.executionId) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
