@@ -70,6 +70,20 @@ class Experiment5ExecutionTransitionValidatorTest {
                 )
             )
         )
+
+        val dispatchIntent = projection(
+            id, Experiment5ExecutionState.DISPATCH_INTENT, DispatchState.NOT_STARTED, 2L
+        )
+        assertNull(
+            Experiment5ExecutionTransitionValidator.validate(
+                dispatchIntent,
+                acknowledged,
+                event(
+                    id, EventType.EXECUTION_PHASE_CHANGED, EventPhase.CALLBACK_RECEIVED,
+                    EventOutcome.UNKNOWN, ExecutionPhase.WAITING_CALLBACK, DispatchState.ACKNOWLEDGED
+                )
+            )
+        )
     }
 
     @Test
