@@ -510,7 +510,7 @@ class FileDiagnosticSinkTest {
     }
 
     @Test
-    fun offerDropsImmediatelyWhenAdmissionLockIsContended() {
+    fun offerWaitsBrieflyForAdmissionLockInsteadOfDroppingOnContention() {
         val directory = Files.createTempDirectory("atlas-file-sink-contention").toFile()
         val sink = FileDiagnosticSink(directory)
         val field = FileDiagnosticSink::class.java.getDeclaredField("offerLock").apply {
@@ -528,18 +528,25 @@ class FileDiagnosticSinkTest {
                 lock.unlock()
             }
         }
+        val releaser = Thread {
+            try {
+                Thread.sleep(50)
+            } finally {
+                releaseLock.countDown()
+            }
+        }
         try {
             holder.start()
             assertTrue("lock holder should acquire admission lock", lockHeld.await(2, TimeUnit.SECONDS))
-            val started = System.nanoTime()
-            assertEquals(FileAdmissionOutcome.DROPPED_CONTENTION, sink.offer(snapshot()))
-            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-            assertTrue("contended admission must not wait for the lock", elapsedMs < 100L)
-            assertEquals(1L, sink.dropCounts().contentionDrops)
+            releaser.start()
+            assertEquals(FileAdmissionOutcome.ACCEPTED, sink.offer(snapshot()))
+            assertEquals(0L, sink.dropCounts().contentionDrops)
         } finally {
             releaseLock.countDown()
             holder.join(2_000)
+            releaser.join(2_000)
             assertFalse("lock holder should terminate", holder.isAlive)
+            assertFalse("lock releaser should terminate", releaser.isAlive)
             sink.close()
             directory.deleteRecursively()
         }
@@ -588,8 +595,8 @@ class FileDiagnosticSinkTest {
             sink.close()
             val counts = sink.dropCounts()
             assertTrue(accepted.get() <= workers * 50)
-            assertTrue("contention or queue saturation must be accounted",
-                counts.contentionDrops + counts.overflow > 0L)
+            assertEquals("admission lock contention must not drop records", 0L, counts.contentionDrops)
+            assertTrue("bounded queue saturation must be accounted", counts.overflow > 0L)
         } finally {
             releaseWriter.countDown()
             threads.forEach { if (it.isAlive) it.join(2_000) }
