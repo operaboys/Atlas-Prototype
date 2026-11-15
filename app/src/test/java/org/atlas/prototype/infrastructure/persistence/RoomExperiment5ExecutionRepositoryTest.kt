@@ -83,7 +83,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         val executionId = UUID.randomUUID()
         val first = repository.create(
             entity(executionId, 1L, Experiment5ExecutionState.PREPARING),
-            event(executionId, UUID.randomUUID(), 1_000L)
+            event(executionId, UUID.randomUUID(), 1_000L, phase = EventPhase.REQUESTED, executionPhase = ExecutionPhase.PREPARING)
         ) as Experiment5ExecutionCommitResult.Committed
 
         assertEquals(1, database.executionOutboxDao().acknowledge(first.outboxEvent.eventId))
@@ -94,7 +94,7 @@ class RoomExperiment5ExecutionRepositoryTest {
             nextExecution = entity(
                 executionId, 2L, Experiment5ExecutionState.DISPATCH_INTENT, updatedAt = 2_000L
             ),
-            event = event(executionId, UUID.randomUUID(), 2_000L)
+            event = event(executionId, UUID.randomUUID(), 2_000L, phase = EventPhase.DISPATCHING, executionPhase = ExecutionPhase.DISPATCHING)
         ) as Experiment5ExecutionCommitResult.Committed
 
         assertEquals(2L, second.outboxEvent.sequence)
@@ -123,7 +123,7 @@ class RoomExperiment5ExecutionRepositoryTest {
             state = Experiment5ExecutionState.DISPATCH_INTENT,
             updatedAt = 2_000L
         )
-        val attemptedEvent = event(executionId, UUID.randomUUID(), 2_000L)
+        val attemptedEvent = event(executionId, UUID.randomUUID(), 2_000L, phase = EventPhase.DISPATCHING, executionPhase = ExecutionPhase.DISPATCHING)
         val result = repository.transition(1L, next, attemptedEvent)
 
         assertEquals(Experiment5ExecutionCommitResult.Failed, result)
@@ -176,7 +176,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         val executionId = UUID.randomUUID()
         val result = repository.create(
             entity(executionId, 2L, Experiment5ExecutionState.PREPARING),
-            event(executionId, UUID.randomUUID(), 1_000L)
+            event(executionId, UUID.randomUUID(), 1_000L, phase = EventPhase.REQUESTED, executionPhase = ExecutionPhase.PREPARING)
         )
 
         assertEquals(
