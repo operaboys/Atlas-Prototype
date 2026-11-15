@@ -46,11 +46,22 @@ enum class Experiment5ExecutionCommitRejection {
  */
 class RoomExperiment5ExecutionRepository(
     private val database: Experiment5ExecutionDatabase
-) {
+) : Experiment5ExecutionPersistence {
     private val executionDao = database.experiment5ExecutionDao()
     private val outboxDao = database.executionOutboxDao()
 
-    suspend fun create(
+    override suspend fun get(executionId: String): Experiment5ExecutionReadResult = try {
+        withContext(Dispatchers.IO) {
+            executionDao.get(executionId)?.let { Experiment5ExecutionReadResult.Found(it) }
+                ?: Experiment5ExecutionReadResult.Missing
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        Experiment5ExecutionReadResult.Failed
+    }
+
+    override suspend fun create(
         execution: Experiment5ExecutionEntity,
         event: AtlasEvent
     ): Experiment5ExecutionCommitResult = commit(
@@ -59,7 +70,7 @@ class RoomExperiment5ExecutionRepository(
         event = event
     )
 
-    suspend fun transition(
+    override suspend fun transition(
         expectedRevision: Long,
         nextExecution: Experiment5ExecutionEntity,
         event: AtlasEvent

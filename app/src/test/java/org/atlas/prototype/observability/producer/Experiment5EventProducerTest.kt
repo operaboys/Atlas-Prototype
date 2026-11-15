@@ -245,4 +245,35 @@ class Experiment5EventProducerTest {
         recorder.events.forEach { assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(it)) }
     }
 
+
+    @Test fun requestAndDispatchIntentObservationsCarryUnknownOutcomeForProjectionMapping() {
+        val recorder = RecordingEmitter()
+        val producer = producer(recorder)
+        val id = UUID.randomUUID()
+
+        producer.requestStarted(id)
+        producer.dispatchAttempted(id)
+
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[0].outcome)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[1].outcome)
+    }
+
+    @Test fun callbackReceiptUsesWaitingCallbackPhase() {
+        val recorder = RecordingEmitter()
+        producer(recorder).callbackReceived(UUID.randomUUID(), resultRecognized = true, exitCode = null)
+
+        val attributes = recorder.events.single().payload as ExecutionAttributes
+        assertEquals(ExecutionPhase.WAITING_CALLBACK, attributes.executionPhase)
+        assertEquals(DispatchState.ACKNOWLEDGED, attributes.dispatchState)
+    }
+
+    @Test fun successfulResultFileDisplayRestorationDoesNotClaimProjectionReconciliation() {
+        val recorder = RecordingEmitter()
+        producer(recorder).resultRecovery(UUID.randomUUID(), recovered = true)
+
+        val payload = recorder.events.single().payload as RecoveryAttributes
+        assertEquals(RecoveryDecision.RESTORED, payload.recoveryDecision)
+        assertEquals(0, payload.reconciledCount)
+    }
+
 }

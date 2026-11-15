@@ -6,6 +6,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.producer.Experiment5DispatchResult
+import org.atlas.prototype.observability.producer.Experiment5DurableDispatchGate
+import org.atlas.prototype.observability.producer.Experiment5DurableDispatchResult
+import org.atlas.prototype.observability.producer.Experiment5ExecutionTransitionReducer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -350,4 +354,35 @@ class RoomExperiment5ExecutionRepositoryTest {
         val line = encoded.lineSequence().first { it.startsWith("eventId=") }
         return UUID.fromString(line.removePrefix("eventId="))
     }
+
+    @Test
+    fun durableDispatchGateCommitsPreparingAndDispatchIntentBeforeExternalDispatch() = runBlocking {
+        val executionId = UUID.randomUUID()
+        val gate = Experiment5DurableDispatchGate(
+            repository,
+            Experiment5ExecutionTransitionReducer(nowEpochMs = { 3_000L })
+        )
+
+        val result = gate.dispatch(executionId) {
+            val persisted = database.experiment5ExecutionDao().get(executionId.toString())
+            assertEquals(Experiment5ExecutionState.DISPATCH_INTENT.name, persisted?.state)
+            assertEquals(Experiment5DispatchState.NOT_STARTED.name, persisted?.dispatchState)
+            assertEquals(2L, persisted?.revision)
+            assertEquals(
+                listOf(1L, 2L),
+                database.executionOutboxDao().getForExecution(executionId.toString()).map { it.sequence }
+            )
+            Experiment5DispatchResult.Accepted
+        }
+
+        assertTrue(result is Experiment5DurableDispatchResult.Completed)
+        val final = database.experiment5ExecutionDao().get(executionId.toString())
+        assertEquals(Experiment5ExecutionState.DISPATCHED.name, final?.state)
+        assertEquals(3L, final?.revision)
+        assertEquals(
+            listOf(1L, 2L, 3L),
+            database.executionOutboxDao().getForExecution(executionId.toString()).map { it.sequence }
+        )
+    }
+
 }

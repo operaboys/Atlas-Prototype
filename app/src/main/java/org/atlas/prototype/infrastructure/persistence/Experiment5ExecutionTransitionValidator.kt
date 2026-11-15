@@ -43,7 +43,7 @@ object Experiment5ExecutionTransitionValidator {
             .firstOrNull { it.name == next.dispatchState }
             ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
 
-        val expected = expected(currentState, nextState, nextDispatch, next.exitCode)
+        val expected = expected(currentState, currentDispatch, nextState, nextDispatch, next.exitCode)
             ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
 
         val attributes = event.payload as? ExecutionAttributes
@@ -106,6 +106,7 @@ object Experiment5ExecutionTransitionValidator {
 
     private fun expected(
         current: Experiment5ExecutionState?,
+        currentDispatch: Experiment5DispatchState?,
         next: Experiment5ExecutionState,
         dispatch: Experiment5DispatchState,
         exitCode: Int?
@@ -229,6 +230,17 @@ object Experiment5ExecutionTransitionValidator {
                     ) else null
                     else -> null
                 }
+
+            Experiment5ExecutionState.UNKNOWN to Experiment5ExecutionState.UNKNOWN ->
+                if (dispatch == Experiment5DispatchState.ACKNOWLEDGED &&
+                    currentDispatch != Experiment5DispatchState.ACKNOWLEDGED && exitCode == null
+                ) ExpectedEvent(
+                    EventType.EXECUTION_PHASE_CHANGED,
+                    EventPhase.CALLBACK_RECEIVED,
+                    EventOutcome.UNKNOWN,
+                    ExecutionPhase.WAITING_CALLBACK,
+                    DispatchState.ACKNOWLEDGED
+                ) else null
 
             Experiment5ExecutionState.DISPATCHED to Experiment5ExecutionState.UNKNOWN ->
                 when (dispatch) {
