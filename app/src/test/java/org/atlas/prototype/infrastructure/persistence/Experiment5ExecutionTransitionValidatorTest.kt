@@ -224,6 +224,29 @@ class Experiment5ExecutionTransitionValidatorTest {
         )
     }
 
+    @Test
+    fun rejectsDeprecatedOrInconsistentPersistedProjectionDispatchState() {
+        val id = UUID.randomUUID()
+        val invalidCurrent = projection(
+            id, Experiment5ExecutionState.DISPATCH_INTENT, DispatchState.DISPATCHING, 1L
+        )
+        val next = projection(
+            id, Experiment5ExecutionState.DISPATCHED, DispatchState.DISPATCHED, 2L
+        )
+
+        assertEquals(
+            Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION,
+            Experiment5ExecutionTransitionValidator.validate(
+                invalidCurrent,
+                next,
+                event(
+                    id, EventType.EXECUTION_DISPATCHED, EventPhase.ACCEPTED,
+                    EventOutcome.UNKNOWN, ExecutionPhase.DISPATCHING, DispatchState.DISPATCHED
+                )
+            )
+        )
+    }
+
     private fun projection(
         id: UUID,
         state: Experiment5ExecutionState,
