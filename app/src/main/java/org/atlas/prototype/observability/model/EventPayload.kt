@@ -1,12 +1,16 @@
 package org.atlas.prototype.observability.model
 
+import java.util.UUID
+
 sealed interface EventPayload {
     val kind: PayloadKind
 }
 
 data class LifecycleAttributes(
     val lifecycleKind: LifecycleKind,
-    val processState: ProcessState
+    val processState: ProcessState,
+    val processId: Int? = null,
+    val processInstanceId: UUID? = null
 ) : EventPayload { override val kind = PayloadKind.LIFECYCLE }
 
 data class ActionAttributes(

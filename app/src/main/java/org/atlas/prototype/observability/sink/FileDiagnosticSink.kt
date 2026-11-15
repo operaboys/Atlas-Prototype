@@ -17,6 +17,7 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,7 +33,8 @@ enum class FileWriterHealth { HEALTHY, DEGRADED, CLOSED }
 
 
 /**
- * Best-effort, non-blocking diagnostic file sink.
+ * Best-effort, bounded asynchronous diagnostic file sink. Admission is serialized only for
+ * short in-memory queue operations; disk I/O is performed exclusively by the sink worker.
  *
  * The caller must inject an owned directory. This class does not discover an application path,
  * open a database, or participate in execution outcomes. Records contain only the canonical
@@ -102,13 +104,20 @@ class FileDiagnosticSink(
         val execution: ExecutionAttributes
     )
 
+    private data class FlushBarrier(val latch: CountDownLatch = CountDownLatch(1), val successful: AtomicBoolean = AtomicBoolean(false)) {
+        fun complete(success: Boolean) { successful.set(success); latch.countDown() }
+    }
+
     private data class Entry(
-        val encoded: ByteArray,
-        val priority: Int,
-        val progressKey: ProgressKey?
+        val encoded: ByteArray?,
+        val priority: Int = Int.MAX_VALUE,
+        val progressKey: ProgressKey? = null,
+        val barrier: FlushBarrier? = null
     )
 
-    private val offerLock = ReentrantLock()
+    // Fair admission lock prevents concurrent producers from losing events to tryLock contention.
+    // It protects only bounded in-memory queue operations; the worker owns all disk I/O.
+    private val offerLock = ReentrantLock(true)
     private val queue = LinkedBlockingDeque<Entry>(config.queueCapacity)
     private val closed = AtomicBoolean(false)
     private val degraded = AtomicBoolean(false)
@@ -162,10 +171,7 @@ class FileDiagnosticSink(
         }
 
         val entry = Entry(encoded, priority(snapshot), progressKey(snapshot))
-        if (!offerLock.tryLock()) {
-            contentionDrops.incrementAndGet()
-            return FileAdmissionOutcome.DROPPED_CONTENTION
-        }
+        offerLock.lock()
         try {
             if (closed.get()) {
                 closedRejections.incrementAndGet(); rejectedDrops.incrementAndGet()
@@ -206,6 +212,25 @@ class FileDiagnosticSink(
         } finally {
             offerLock.unlock()
         }
+    }
+
+    /** Waits for all records admitted before this ordered queue barrier, with a hard timeout. */
+    fun flush(timeoutMs: Long): Boolean {
+        if (timeoutMs <= 0L || closed.get() || degraded.get()) return false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        val barrier = FlushBarrier()
+        val locked = try { offerLock.tryLock((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
+        if (!locked) return false
+        val queued = try {
+            if (closed.get() || degraded.get()) false
+            else queue.offerLast(Entry(encoded = null, barrier = barrier), (deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+        } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        finally { offerLock.unlock() }
+        if (!queued) return false
+        val completed = try { barrier.latch.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        return completed && barrier.successful.get() && !degraded.get()
     }
 
     fun dropCounts(): DropCounts = DropCounts(
@@ -264,13 +289,20 @@ class FileDiagnosticSink(
                 if (closed.get() || degraded.get()) return
                 continue
             }
+            val barrier = entry.barrier
+            if (barrier != null) {
+                barrier.complete(!degraded.get())
+                continue
+            }
+            val encoded = entry.encoded ?: continue
             try {
-                writeRecord(entry.encoded)
+                writeRecord(encoded)
             } catch (_: Exception) {
                 writeFailures.incrementAndGet()
                 offerLock.lock()
                 try {
                     degraded.set(true)
+                    queue.forEach { it.barrier?.complete(false) }
                     degradedQueueDrops.addAndGet(queue.size.toLong())
                     queue.clear()
                 } finally {

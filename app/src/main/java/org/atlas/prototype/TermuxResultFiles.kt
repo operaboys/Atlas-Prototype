@@ -63,8 +63,17 @@ object TermuxResultFiles {
         return "${directory.filesystemPath}/$executionId"
     }
 
+    data class CompletedResult(
+        val displayText: String,
+        val inspection: TermuxResultFileInspection
+    )
+
+    /** Compatibility display API; typed evidence is available from inspectCompleted. */
+    fun readCompleted(context: Context, executionId: String): String? =
+        inspectCompleted(context, executionId)?.displayText
+
     /** Reads through SAF (not File APIs), after Termux's err completion marker is visible. */
-    fun readCompleted(context: Context, executionId: String): String? {
+    fun inspectCompleted(context: Context, executionId: String): CompletedResult? {
         require(executionId.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid execution ID." }
         val directory = selectedDirectory(context) ?: return null
         val resolver = context.contentResolver
@@ -108,7 +117,7 @@ object TermuxResultFiles {
         val stdout = read("stdout")
         val stderr = read("stderr")
         val errmsg = read("errmsg")
-        return buildString {
+        val displayText = buildString {
             append("Recovered from Termux result files (callback-independent).\n")
             append("Execution ID: ").append(executionId).append('\n')
             append("Termux internal err: ").append(err ?: "missing").append('\n')
@@ -117,5 +126,15 @@ object TermuxResultFiles {
             if (!stderr.isNullOrBlank()) append("\n\nstderr:\n").append(stderr.trimEnd())
             if (!errmsg.isNullOrBlank()) append("\n\nTermux message:\n").append(errmsg.trimEnd())
         }
+        return CompletedResult(
+            displayText = displayText,
+            inspection = TermuxResultFileInspectionParser.inspect(
+                completionMarkerPresent = true,
+                stdout = stdout,
+                stderr = stderr,
+                errmsg = errmsg,
+                exitCodeText = exit
+            )
+        )
     }
 }

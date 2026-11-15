@@ -1,0 +1,142 @@
+package org.atlas.prototype.observability.producer
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionPersistence
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionReadResult
+import org.atlas.prototype.TermuxResultFileInspection
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionEntity
+import java.util.UUID
+
+internal sealed interface Experiment5DurableObservationResult {
+    data class Committed(val execution: Experiment5ExecutionEntity) : Experiment5DurableObservationResult
+    data class NoChange(val execution: Experiment5ExecutionEntity) : Experiment5DurableObservationResult
+    data object Missing : Experiment5DurableObservationResult
+    data object Failed : Experiment5DurableObservationResult
+    data class NotCommitted(val result: Experiment5ExecutionCommitResult) : Experiment5DurableObservationResult
+}
+
+internal sealed interface Experiment5DurableDispatchResult {
+    data class BlockedBeforeDispatch(
+        val stage: Stage,
+        val persistenceResult: Experiment5ExecutionCommitResult
+    ) : Experiment5DurableDispatchResult
+
+    data class Completed(
+        val dispatchResult: Experiment5DispatchResult,
+        val execution: org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionEntity
+    ) : Experiment5DurableDispatchResult
+
+    data class InvokedButNotRecorded(
+        val dispatchResult: Experiment5DispatchResult,
+        val persistenceResult: Experiment5ExecutionCommitResult
+    ) : Experiment5DurableDispatchResult
+
+    enum class Stage { PREPARING, DISPATCH_INTENT }
+}
+
+/**
+ * Testable, suspend persistence gate for the canonical dispatch boundary.
+ *
+ * It commits PREPARING and DISPATCH_INTENT plus their Outbox rows before invoking
+ * external dispatch. A failure after dispatch invocation is reported distinctly
+ * and never causes an automatic command replay.
+ */
+internal class Experiment5DurableDispatchGate(
+    private val persistence: Experiment5ExecutionPersistence,
+    private val reducer: Experiment5ExecutionTransitionReducer
+) {
+    private val executionLocks = Array(64) { Mutex() }
+
+    suspend fun callbackReceived(
+        executionId: UUID,
+        exitCode: Int?
+    ): Experiment5DurableObservationResult = applyObservation(executionId) {
+        reducer.callbackReceived(it, exitCode)
+    }
+
+    suspend fun timedOut(
+        executionId: UUID,
+        timeoutMs: Long
+    ): Experiment5DurableObservationResult = applyObservation(executionId) {
+        reducer.timedOut(it, timeoutMs)
+    }
+
+    suspend fun resultFileRecovered(
+        executionId: UUID,
+        inspection: TermuxResultFileInspection
+    ): Experiment5DurableObservationResult = applyObservation(executionId) {
+        reducer.resultFileRecovered(it, inspection)
+    }
+
+    private suspend fun applyObservation(
+        executionId: UUID,
+        reduce: (Experiment5ExecutionEntity) -> Experiment5ProjectionTransition?
+    ): Experiment5DurableObservationResult {
+        val lock = executionLocks[(executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
+        return lock.withLock {
+            val current = when (val read = persistence.get(executionId.toString())) {
+                is Experiment5ExecutionReadResult.Found -> read.execution
+                Experiment5ExecutionReadResult.Missing -> return@withLock Experiment5DurableObservationResult.Missing
+                Experiment5ExecutionReadResult.Failed -> return@withLock Experiment5DurableObservationResult.Failed
+            }
+            val transition = reduce(current)
+                ?: return@withLock Experiment5DurableObservationResult.NoChange(current)
+            when (val result = persistence.transition(current.revision, transition.execution, transition.event)) {
+                is Experiment5ExecutionCommitResult.Committed ->
+                    Experiment5DurableObservationResult.Committed(result.execution)
+                else -> Experiment5DurableObservationResult.NotCommitted(result)
+            }
+        }
+    }
+
+    suspend fun dispatch(
+        executionId: UUID,
+        dispatch: () -> Experiment5DispatchResult
+    ): Experiment5DurableDispatchResult {
+        val lock = executionLocks[(executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
+        return lock.withLock {
+            val initial = reducer.initial(executionId)
+            val created = persistence.create(initial.execution, initial.event)
+            if (created !is Experiment5ExecutionCommitResult.Committed) {
+                return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                    Experiment5DurableDispatchResult.Stage.PREPARING, created
+                )
+            }
+
+            val intent = reducer.dispatchIntent(initial.execution)
+                ?: return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                    Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT,
+                    Experiment5ExecutionCommitResult.Failed
+                )
+            val intentCommit = persistence.transition(1L, intent.execution, intent.event)
+            if (intentCommit !is Experiment5ExecutionCommitResult.Committed) {
+                return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                    Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT, intentCommit
+                )
+            }
+
+            val dispatchResult = try {
+                dispatch()
+            } catch (error: Exception) {
+                Experiment5DispatchResult.Rejected(securityRejection = error is SecurityException)
+            }
+
+            val finalTransition = when (dispatchResult) {
+                Experiment5DispatchResult.Accepted -> reducer.dispatchAccepted(intent.execution)
+                is Experiment5DispatchResult.Rejected ->
+                    reducer.dispatchRejected(intent.execution, dispatchResult.securityRejection)
+            } ?: return@withLock Experiment5DurableDispatchResult.InvokedButNotRecorded(
+                dispatchResult, Experiment5ExecutionCommitResult.Failed
+            )
+
+            val finalCommit = persistence.transition(2L, finalTransition.execution, finalTransition.event)
+            if (finalCommit !is Experiment5ExecutionCommitResult.Committed) {
+                Experiment5DurableDispatchResult.InvokedButNotRecorded(dispatchResult, finalCommit)
+            } else {
+                Experiment5DurableDispatchResult.Completed(dispatchResult, finalTransition.execution)
+            }
+        }
+    }
+}

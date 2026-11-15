@@ -5,13 +5,9 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import org.atlas.prototype.observability.model.AtlasEvent
-import org.atlas.prototype.observability.model.EventType
-import org.atlas.prototype.observability.model.EventPhase
-import org.atlas.prototype.observability.model.EventOutcome
-import org.atlas.prototype.observability.model.DispatchState
-import org.atlas.prototype.observability.model.ExecutionAttributes
-import org.atlas.prototype.observability.model.ExecutionPhase
+import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotResult
+import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.validation.AtlasEventValidator
 import org.atlas.prototype.observability.validation.EventValidationResult
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
@@ -107,22 +103,34 @@ class Experiment5MainActivityTelemetryTest {
         assertTrue(replacement.get().hasActiveExperiment5Execution())
         assertEquals(id.toString(), prefs.getString("latest_execution_id", null))
 
-        val duplicateEvents = events.filter { it.executionId != null && it.executionId != id }
-        assertEquals(2, duplicateEvents.size)
-        val duplicateExecutionId = duplicateEvents.first().executionId
-        assertTrue(duplicateExecutionId != null)
-        assertTrue(duplicateEvents.all { it.executionId == duplicateExecutionId })
-        assertEquals(EventPhase.REQUESTED, duplicateEvents.first().phase)
+        val rejectedActions = events.filter {
+            it.scope == EventScope.ACTION &&
+                it.eventType == EventType.ACTION_REJECTED &&
+                it.diagnosticCode == DiagnosticCode.EXECUTION_ALREADY_RUNNING
+        }
+        assertEquals("one blocked tap must emit exactly one Action rejection", 1, rejectedActions.size)
 
-        val rejection = duplicateEvents.last()
-        assertEquals(EventType.EXECUTION_PHASE_CHANGED, rejection.eventType)
-        assertEquals(EventPhase.FAILED, rejection.phase)
+        val rejection = rejectedActions.single()
+        assertTrue("rejected action must have its own correlation ID", rejection.actionId != null)
+        assertEquals(null, rejection.executionId)
+        assertEquals(ComponentCode.UI, rejection.source)
+        assertEquals(EventSeverity.WARNING, rejection.severity)
+        assertEquals(RecordingClass.DIAGNOSTIC, rejection.recordingClass)
+        assertEquals(null, rejection.phase)
         assertEquals(EventOutcome.REJECTED, rejection.outcome)
         assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, rejection.diagnosticCode)
-        val attributes = rejection.payload as ExecutionAttributes
-        assertEquals(ExecutionPhase.TERMINAL, attributes.executionPhase)
-        assertEquals(DispatchState.NOT_STARTED, attributes.dispatchState)
+
+        val attributes = rejection.payload as ActionAttributes
+        assertEquals(ActionKind.RUN_COMMAND, attributes.actionKind)
+        assertEquals(ValidationResult.REJECTED, attributes.validationResult)
+        assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, attributes.rejectionCode)
         assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(rejection))
+        assertTrue(SafeEventSnapshot.capture(rejection) is SnapshotResult.Accepted)
+
+        assertTrue(
+            "blocked tap must not create a synthetic Execution event",
+            events.none { it.executionId != null && it.executionId != id }
+        )
 
         replacement.pause().stop().destroy()
     }

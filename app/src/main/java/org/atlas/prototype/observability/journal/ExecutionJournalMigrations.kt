@@ -46,4 +46,63 @@ object ExecutionJournalMigrations {
             database.execSQL("DROP TABLE observability_execution_events")
         }
     }
+
+    /**
+     * Adds append-time metadata and a compact per-stream sequence checkpoint.
+     * Existing event rows and their sequence values are retained unchanged.
+     * Retention is enforced on subsequent repository writes, not destructively in migration.
+     */
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL(
+                """
+                ALTER TABLE observability_journal_events
+                ADD COLUMN storedAtEpochMs INTEGER NOT NULL DEFAULT 0
+                """.trimIndent()
+            )
+            // Legacy rows have no trustworthy append timestamp. Give every row and
+            // stream checkpoint one shared, full retention window starting at migration.
+            val migratedAtEpochMs = System.currentTimeMillis().coerceAtLeast(0L)
+            database.execSQL(
+                """
+                UPDATE observability_journal_events
+                SET storedAtEpochMs = ?
+                """.trimIndent(),
+                arrayOf(migratedAtEpochMs)
+            )
+            database.execSQL(
+                """
+                CREATE INDEX index_observability_journal_events_storedAtEpochMs
+                ON observability_journal_events (storedAtEpochMs)
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                CREATE TABLE observability_journal_stream_state (
+                    streamType TEXT NOT NULL,
+                    streamId TEXT NOT NULL,
+                    lastSequence INTEGER NOT NULL,
+                    lastAppendedAtEpochMs INTEGER NOT NULL,
+                    PRIMARY KEY(streamType, streamId)
+                )
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                INSERT INTO observability_journal_stream_state (
+                    streamType, streamId, lastSequence, lastAppendedAtEpochMs
+                )
+                SELECT latest.streamType, latest.streamId, latest.sequence, ?
+                FROM observability_journal_events AS latest
+                WHERE latest.sequence = (
+                    SELECT MAX(candidate.sequence)
+                    FROM observability_journal_events AS candidate
+                    WHERE candidate.streamType = latest.streamType
+                      AND candidate.streamId = latest.streamId
+                )
+                """.trimIndent(),
+                arrayOf(migratedAtEpochMs)
+            )
+        }
+    }
 }

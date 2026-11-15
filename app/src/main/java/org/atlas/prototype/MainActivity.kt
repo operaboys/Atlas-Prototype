@@ -10,6 +10,11 @@ import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import org.atlas.prototype.observability.producer.Experiment5ExecutionCoordinator
@@ -29,23 +34,31 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
+    private val diagnosticExportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
     private var selectedFolder by mutableStateOf("No result folder selected")
     private var demoDirectoryName by mutableStateOf("AtlasDemo")
     private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
+    private var showFullOutput by mutableStateOf(false)
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val prefs by lazy { getSharedPreferences("termux_result_files", MODE_PRIVATE) }
 
@@ -70,7 +83,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        AtlasLogger.initialize(applicationContext)
         // Canonical lifecycle observations are emitted from onStart/onStop.
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
@@ -109,9 +121,9 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     val result = createDirectoryPresenter.createDemoDirectory(demoDirectoryName)
-                                    demoActionResult = "Status: ${result.status}\\nAction: ${result.actionType.value} v${result.actionVersion.value}\\nExecution: ${result.executionId.value}\\nSummary: ${result.summary}" +
-                                        (result.error?.let { "\\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
-                                        (result.createdLocation?.let { "\\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
+                                    demoActionResult = "Status: ${result.status}\nAction: ${result.actionType.value} v${result.actionVersion.value}\nExecution: ${result.executionId.value}\nSummary: ${result.summary}" +
+                                        (result.error?.let { "\nError: ${it.category} / ${it.source}: ${it.userMessage}" } ?: "") +
+                                        (result.createdLocation?.let { "\nCreated reference (FAKE): ${it.referenceId}" } ?: "")
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Run CreateDirectory (Fake)") }
@@ -150,11 +162,48 @@ class MainActivity : ComponentActivity() {
                             shape = MaterialTheme.shapes.medium
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Experiment output", style = MaterialTheme.typography.titleMedium)
-                                Text(output, style = MaterialTheme.typography.bodySmall)
+                                Text("Latest experiment result", style = MaterialTheme.typography.titleMedium)
+                                Text(output, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Button(onClick = { showFullOutput = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("View full output")
+                                }
+                            }
+                        }
+                        if (showFullOutput) {
+                            Dialog(
+                                onDismissRequest = { showFullOutput = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                                    shape = MaterialTheme.shapes.large,
+                                    tonalElevation = 6.dp
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Experiment output", style = MaterialTheme.typography.titleLarge)
+                                            TextButton(onClick = { showFullOutput = false }) { Text("Close") }
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            TextButton(onClick = { copyExperimentOutput() }) { Text("Copy output") }
+                                        }
+                                        Surface(
+                                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                                            tonalElevation = 1.dp,
+                                            shape = MaterialTheme.shapes.medium
+                                        ) {
+                                            SelectionContainer {
+                                                Text(output, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -175,7 +224,9 @@ class MainActivity : ComponentActivity() {
             }
             recovered
         }
-        Experiment5Telemetry.producer.foregroundObserved()
+        val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+        if (observabilityRuntime != null) observabilityRuntime.foregroundObserved()
+        else Experiment5Telemetry.producer.foregroundObserved()
     }
 
     override fun onResume() {
@@ -195,12 +246,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Experiment5TimeoutMonitor.detach()
-        if (!isChangingConfigurations) Experiment5Telemetry.producer.backgroundObserved()
+        if (!isChangingConfigurations) {
+            val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+            if (observabilityRuntime != null) observabilityRuntime.backgroundObserved()
+            else Experiment5Telemetry.producer.backgroundObserved()
+        }
         super.onStop()
     }
 
     override fun onDestroy() {
         // Pending execution observation belongs to the process-scoped monitor.
+        diagnosticExportScope.cancel()
         super.onDestroy()
     }
 
@@ -222,16 +278,44 @@ class MainActivity : ComponentActivity() {
             Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
         } catch (e: Exception) {
+            Experiment5Telemetry.producer.diagnosticError(
+                executionId,
+                org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                e,
+                org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
+                retryable = true
+            )
             if (!silent) output = "Could not read result files: ${e.message ?: e.javaClass.simpleName}"
             Experiment5Telemetry.producer.resultRecovery(executionId, recovered = false)
             return false
         }
     }
 
-    private fun copyDebugLog() {
+    private fun copyExperimentOutput() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", AtlasLogger.readAll()))
-        Toast.makeText(this, "Debug log copied to clipboard", Toast.LENGTH_SHORT).show()
+        clipboard.setPrimaryClip(ClipData.newPlainText("Atlas experiment output", output))
+        Toast.makeText(this, "Experiment output copied", Toast.LENGTH_SHORT).show()
+    }
+    private fun copyDebugLog() {
+        val runtime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
+        if (runtime == null) {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", "Prototype diagnostic logger unavailable."))
+            Toast.makeText(this, "Diagnostic logger unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Preparing diagnostic export…", Toast.LENGTH_SHORT).show()
+        diagnosticExportScope.launch {
+            val export = runCatching { runtime.exportAll() }.getOrElse {
+                org.atlas.prototype.observability.runtime.DiagnosticExport(false,
+                    "ATLAS DIAGNOSTIC EXPORT\nexport.complete=false\nexport.reasons=export_exception")
+            }
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Atlas debug log", export.text))
+            val message = if (export.complete) "Complete diagnostic export copied"
+                else "Incomplete diagnostic export copied — see export.reasons"
+            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun runStdinTest() = runTestCommand(background = true, useStdin = true)
@@ -253,7 +337,8 @@ class MainActivity : ComponentActivity() {
 
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
         if (hasActiveExperiment5Execution()) {
-            Experiment5Telemetry.producer.alreadyRunningRejected(UUID.randomUUID())
+            val rejectedActionId = UUID.randomUUID()
+            Experiment5Telemetry.producer.alreadyRunningRejected(rejectedActionId)
             output = "An Experiment 5 execution is still pending. Wait for its callback or timeout recovery before starting another."
             return
         }
@@ -276,6 +361,13 @@ class MainActivity : ComponentActivity() {
                         PrototypeResultStore.requestStartedAtMs = SystemClock.elapsedRealtime()
                         true
                     } catch (e: Exception) {
+                        Experiment5Telemetry.producer.diagnosticError(
+                            executionId,
+                            org.atlas.prototype.observability.model.ComponentCode.INFRASTRUCTURE,
+                            e,
+                            org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED,
+                            retryable = false
+                        )
                         output = "Could not prepare result folder: " + (e.message ?: e.javaClass.simpleName)
                         running = false
                         false
@@ -327,6 +419,14 @@ class MainActivity : ComponentActivity() {
                         Experiment5DispatchResult.Accepted
                     } catch (e: Exception) {
                         dispatchException = e
+                        Experiment5Telemetry.producer.diagnosticError(
+                            executionId,
+                            org.atlas.prototype.observability.model.ComponentCode.TERMUX_IPC,
+                            e,
+                            if (e is SecurityException) org.atlas.prototype.observability.taxonomy.DiagnosticCode.PERMISSION_DENIED
+                            else org.atlas.prototype.observability.taxonomy.DiagnosticCode.DISPATCH_REJECTED,
+                            retryable = e !is SecurityException
+                        )
                         Experiment5TimeoutMonitor.cancel(executionId)
                         Experiment5DispatchResult.Rejected(e is SecurityException)
                     }

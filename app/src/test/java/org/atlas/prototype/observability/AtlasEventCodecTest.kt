@@ -163,4 +163,45 @@ class AtlasEventCodecTest {
         )
         assertEquals(SnapshotResult.Rejected(SnapshotRejection.PRIVACY_POLICY_REJECTED), SafeEventSnapshot.capture(unsafe))
     }
+    @Test fun lifecycleProcessIdentityRoundTripsAndLegacyRecordsRemainReadable() {
+        val processInstanceId = UUID.fromString("11111111-2222-3333-4444-555555555555")
+        val event = AtlasEvent(
+            eventId = UUID.fromString("00000000-0000-0000-0000-000000000010"),
+            occurredAtEpochMs = 1_800_000_000_000L,
+            scope = EventScope.APPLICATION,
+            eventType = EventType.APP_LIFECYCLE,
+            source = ComponentCode.APPLICATION,
+            severity = EventSeverity.INFO,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            outcome = EventOutcome.NOT_APPLICABLE,
+            payload = LifecycleAttributes(
+                LifecycleKind.PROCESS_STARTED,
+                ProcessState.CREATED,
+                processId = 4242,
+                processInstanceId = processInstanceId
+            )
+        )
+        val safe = SafeEventSnapshot.capture(event) as SnapshotResult.Accepted
+        val encoded = AtlasEventCodec.encode(safe.snapshot)
+        val decoded = AtlasEventCodec.decode(encoded) as DecodeResult.Accepted
+        assertEquals(event, decoded.snapshot.event)
+        assertTrue(encoded.contains("processId=4242"))
+        assertTrue(encoded.contains("processInstanceId=$processInstanceId"))
+
+        val legacy = encoded.lines()
+            .filterNot { it.startsWith("processId=") || it.startsWith("processInstanceId=") }
+            .joinToString("\n")
+        val legacyDecoded = AtlasEventCodec.decode(legacy) as DecodeResult.Accepted
+        val legacyPayload = legacyDecoded.snapshot.event.payload as LifecycleAttributes
+        assertNull(legacyPayload.processId)
+        assertNull(legacyPayload.processInstanceId)
+
+        assertTrue(AtlasEventCodec.decode(encoded.replace("processId=4242", "processId=0")) is DecodeResult.Invalid)
+        assertTrue(AtlasEventCodec.decode(encoded.replace("processInstanceId=$processInstanceId", "processInstanceId=not-a-uuid")) is DecodeResult.Invalid)
+        val partialIdentity = encoded.lines()
+            .filterNot { it.startsWith("processInstanceId=") }
+            .joinToString("\n")
+        assertTrue(AtlasEventCodec.decode(partialIdentity) is DecodeResult.Invalid)
+    }
+
 }

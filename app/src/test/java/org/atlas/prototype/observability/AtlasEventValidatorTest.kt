@@ -93,4 +93,35 @@ class AtlasEventValidatorTest {
         val invalid = event(payload = ExecutionAttributes(AdapterCode.FAKE, ExecutionPhase.RUNNING, DispatchState.DISPATCHED, -1))
         assertEquals(EventValidationError.INVALID_NUMERIC_VALUE, (AtlasEventValidator.validate(invalid) as EventValidationResult.Invalid).reason)
     }
+    @Test fun validatesOptionalProcessIdentityAsAnAtomicPair() {
+        val identity = UUID.randomUUID()
+        val valid = event(
+            scope = EventScope.APPLICATION,
+            actionId = null,
+            executionId = null,
+            payload = LifecycleAttributes(
+                LifecycleKind.PROCESS_STARTED,
+                ProcessState.CREATED,
+                processId = 1234,
+                processInstanceId = identity
+            )
+        ).copy(eventType = EventType.APP_LIFECYCLE, outcome = EventOutcome.NOT_APPLICABLE, phase = null)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(valid))
+
+        val missingInstance = valid.copy(
+            payload = (valid.payload as LifecycleAttributes).copy(processInstanceId = null)
+        )
+        assertEquals(
+            EventValidationError.INVALID_PROCESS_IDENTITY,
+            (AtlasEventValidator.validate(missingInstance) as EventValidationResult.Invalid).reason
+        )
+        val invalidPid = valid.copy(
+            payload = (valid.payload as LifecycleAttributes).copy(processId = 0)
+        )
+        assertEquals(
+            EventValidationError.INVALID_PROCESS_IDENTITY,
+            (AtlasEventValidator.validate(invalidPid) as EventValidationResult.Invalid).reason
+        )
+    }
+
 }

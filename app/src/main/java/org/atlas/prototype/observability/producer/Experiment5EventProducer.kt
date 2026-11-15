@@ -1,6 +1,7 @@
 package org.atlas.prototype.observability.producer
 
 import org.atlas.prototype.observability.model.*
+import org.atlas.prototype.observability.diagnostics.ThrowableSanitizer
 import org.atlas.prototype.observability.taxonomy.DiagnosticCode
 import java.util.UUID
 
@@ -23,8 +24,14 @@ object NoOpAtlasEventEmitter : AtlasEventEmitter {
 class Experiment5EventProducer(
     private val emitter: AtlasEventEmitter = NoOpAtlasEventEmitter,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
-    private val newEventId: () -> UUID = UUID::randomUUID
+    private val newEventId: () -> UUID = UUID::randomUUID,
+    private val processId: Int? = null,
+    private val processInstanceId: UUID? = null
 ) {
+    /** Previous foreground process ended without an observed background transition. */
+    fun previousTerminationUnobserved() =
+        emitLifecycle(LifecycleKind.PROCESS_RECREATED, ProcessState.CREATED)
+
     fun processStarted() {
         emitLifecycle(LifecycleKind.PROCESS_STARTED, ProcessState.CREATED)
     }
@@ -37,12 +44,56 @@ class Experiment5EventProducer(
         emitLifecycle(LifecycleKind.BACKGROUND, ProcessState.ACTIVE)
     }
 
+    fun diagnosticError(
+        executionId: UUID,
+        source: ComponentCode,
+        throwable: Throwable,
+        diagnosticCode: DiagnosticCode,
+        retryable: Boolean
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.EXECUTION,
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            source = source,
+            executionId = executionId,
+            severity = EventSeverity.ERROR,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.FAILED,
+            outcome = EventOutcome.FAILURE,
+            diagnosticCode = diagnosticCode,
+            payload = ThrowableSanitizer.sanitize(throwable, diagnosticCode, retryable)
+        )
+    )
+
+    fun applicationDiagnosticError(
+        source: ComponentCode,
+        throwable: Throwable,
+        diagnosticCode: DiagnosticCode,
+        retryable: Boolean
+    ) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.APPLICATION,
+            eventType = EventType.DIAGNOSTIC_ERROR,
+            source = source,
+            severity = EventSeverity.ERROR,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.FAILED,
+            outcome = EventOutcome.FAILURE,
+            diagnosticCode = diagnosticCode,
+            payload = ThrowableSanitizer.sanitize(throwable, diagnosticCode, retryable)
+        )
+    )
     fun requestStarted(executionId: UUID) = emitExecution(
         executionId = executionId,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         phase = EventPhase.REQUESTED,
         executionPhase = ExecutionPhase.PREPARING,
-        dispatchState = DispatchState.NOT_STARTED
+        dispatchState = DispatchState.NOT_STARTED,
+        outcome = EventOutcome.UNKNOWN
     )
 
     fun termuxInstalled(executionId: UUID, available: Boolean) = emitIntegrationCheck(
@@ -66,11 +117,26 @@ class Experiment5EventProducer(
         CapabilityCode.RUN_COMMAND
     )
 
-    /** A second user request is correlated and terminally rejected without dispatch. */
-    fun alreadyRunningRejected(executionId: UUID) {
-        requestStarted(executionId)
-        preparationRejected(executionId, DiagnosticCode.EXECUTION_ALREADY_RUNNING)
-    }
+    /** A second RUN_COMMAND action is rejected before an Execution is admitted or dispatched. */
+    fun alreadyRunningRejected(actionId: UUID) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.ACTION,
+            eventType = EventType.ACTION_REJECTED,
+            source = ComponentCode.UI,
+            actionId = actionId,
+            severity = EventSeverity.WARNING,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            outcome = EventOutcome.REJECTED,
+            diagnosticCode = DiagnosticCode.EXECUTION_ALREADY_RUNNING,
+            payload = ActionAttributes(
+                actionKind = ActionKind.RUN_COMMAND,
+                validationResult = ValidationResult.REJECTED,
+                rejectionCode = DiagnosticCode.EXECUTION_ALREADY_RUNNING
+            )
+        )
+    )
 
     /** A preparation/preflight failure before Android was asked to dispatch anything. */
     fun preparationRejected(executionId: UUID, diagnosticCode: DiagnosticCode) = emitExecution(
@@ -89,7 +155,8 @@ class Experiment5EventProducer(
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         phase = EventPhase.DISPATCHING,
         executionPhase = ExecutionPhase.DISPATCHING,
-        dispatchState = DispatchState.NOT_STARTED
+        dispatchState = DispatchState.NOT_STARTED,
+        outcome = EventOutcome.UNKNOWN
     )
 
     /** Android accepted the service-start request; this is not proof Termux executed it. */
@@ -118,7 +185,7 @@ class Experiment5EventProducer(
         executionId = executionId,
         eventType = EventType.EXECUTION_PHASE_CHANGED,
         phase = EventPhase.CALLBACK_RECEIVED,
-        executionPhase = ExecutionPhase.FINALIZING,
+        executionPhase = ExecutionPhase.WAITING_CALLBACK,
         dispatchState = DispatchState.ACKNOWLEDGED,
         // Receipt is non-terminal even when an exit code is present; executionFinished owns the outcome.
         outcome = EventOutcome.UNKNOWN,
@@ -184,7 +251,8 @@ class Experiment5EventProducer(
                     recoveryStage = RecoveryStage.RESULT_RECOVERY,
                     recoveryDecision = if (recovered) RecoveryDecision.RESTORED else RecoveryDecision.SKIPPED,
                     inspectedCount = 1,
-                    reconciledCount = if (recovered) 1 else 0
+                    // File/display restoration is not a Projection transition.
+                    reconciledCount = 0
                 )
             )
         )
@@ -229,7 +297,7 @@ class Experiment5EventProducer(
             recordingClass = RecordingClass.DIAGNOSTIC,
             phase = null,
             outcome = EventOutcome.NOT_APPLICABLE,
-            payload = LifecycleAttributes(kind, state)
+            payload = LifecycleAttributes(kind, state, processId, processInstanceId)
         )
     )
 

@@ -38,11 +38,33 @@ enum class JournalRejection {
 }
 
 /**
+ * Explicit prototype retention policy. Event rows are bounded by both age and count.
+ * Stream sequence checkpoints remain while a stream has been active within the age window,
+ * including when its event rows were evicted by the global row cap.
+ */
+data class JournalRetentionPolicy(
+    val maxRows: Int = DEFAULT_MAX_ROWS,
+    val maxAgeMs: Long = DEFAULT_MAX_AGE_MS
+) {
+    init {
+        require(maxRows > 0)
+        require(maxAgeMs > 0L)
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ROWS = 20_000
+        const val DEFAULT_MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
+    }
+}
+
+/**
  * Testable isolated adapter. The caller supplies a database instance; this class never builds,
  * locates, or selects an application database and never participates in execution outcomes.
  */
 class ExecutionJournalRepository(
-    private val database: ExecutionJournalDatabase
+    private val database: ExecutionJournalDatabase,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val retentionPolicy: JournalRetentionPolicy = JournalRetentionPolicy()
 ) {
     private val dao = database.executionJournalDao()
 
@@ -104,7 +126,17 @@ class ExecutionJournalRepository(
                     return@withTransaction JournalAppendResult.Conflict
                 }
 
-                val nextSequence = (dao.maxSequence(stream.first, stream.second) ?: 0L) + 1L
+                val now = clock().coerceAtLeast(0L)
+                // Expire stale checkpoints before allocating a sequence for a returning stream.
+                enforceRetentionInTransaction(now)
+                val previousState = dao.findStreamState(stream.first, stream.second)
+                val storedAt = maxOf(now, previousState?.lastAppendedAtEpochMs ?: now)
+                val previousSequence = maxOf(
+                    previousState?.lastSequence ?: 0L,
+                    dao.maxSequence(stream.first, stream.second) ?: 0L
+                )
+                val nextSequence = previousSequence + 1L
+
                 dao.insert(
                     ExecutionJournalEntity(
                         eventId = event.eventId.toString(),
@@ -113,9 +145,19 @@ class ExecutionJournalRepository(
                         sequence = nextSequence,
                         actionId = event.actionId?.toString(),
                         occurredAtEpochMs = event.occurredAtEpochMs,
+                        storedAtEpochMs = storedAt,
                         encodedEvent = encoded
                     )
                 )
+                dao.upsertStreamState(
+                    JournalStreamStateEntity(
+                        streamType = stream.first,
+                        streamId = stream.second,
+                        lastSequence = nextSequence,
+                        lastAppendedAtEpochMs = storedAt
+                    )
+                )
+                enforceRetentionInTransaction(now)
                 JournalAppendResult.Appended(nextSequence)
             }
         } catch (cancelled: CancellationException) {
@@ -123,6 +165,37 @@ class ExecutionJournalRepository(
         } catch (_: Exception) {
             JournalAppendResult.Failed
         }
+    }
+
+    /**
+     * May also be called during future runtime startup so age retention is enforced even
+     * before the next event arrives. The operation is isolated to this journal database.
+     */
+    suspend fun pruneExpired() {
+        try {
+            database.withTransaction {
+                enforceRetentionInTransaction(clock().coerceAtLeast(0L))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Retention failure is best-effort and must not escape into execution paths.
+        }
+    }
+
+    private suspend fun enforceRetentionInTransaction(nowEpochMs: Long) {
+        val cutoff = (nowEpochMs - retentionPolicy.maxAgeMs).coerceAtLeast(0L)
+        dao.deleteExpiredEvents(cutoff)
+
+        val excess = (dao.countAll() - retentionPolicy.maxRows).coerceAtLeast(0)
+        if (excess > 0) {
+            dao.deleteOldestEvents(excess)
+        }
+
+        // Keep checkpoints for active streams even if the row-count cap evicted their last row.
+        // Once a stream has been inactive for the full retention window and has no rows left,
+        // its compact checkpoint can be discarded; a later event starts a new stream epoch.
+        dao.deleteInactiveStreamStates(cutoff)
     }
 
     suspend fun readAction(
@@ -180,6 +253,36 @@ class ExecutionJournalRepository(
             JournalReadResult.Failed
         }
     }
+
+    /** Reads a bounded newest slice for diagnostics without mutating retention. */
+    suspend fun readRecent(limit: Int = MAX_READ_LIMIT): JournalReadResult {
+        if (limit !in 1..MAX_READ_LIMIT) return JournalReadResult.Rejected(JournalRejection.INVALID_LIMIT)
+        return try {
+            val rows = dao.getRecent(limit).asReversed()
+            val records = ArrayList<JournalRecord>(rows.size)
+            for (row in rows) {
+                when (val decoded = AtlasEventCodec.decode(row.encodedEvent)) {
+                    is DecodeResult.Accepted -> {
+                        val event = decoded.snapshot.event
+                        val expectedScope = if (row.streamType == JournalStreamType.ACTION) EventScope.ACTION else EventScope.EXECUTION
+                        val expectedStreamId = if (row.streamType == JournalStreamType.ACTION) event.actionId?.toString() else event.executionId?.toString()
+                        if (row.sequence <= 0L || event.eventId.toString() != row.eventId || event.scope != expectedScope ||
+                            expectedStreamId != row.streamId || event.actionId?.toString() != row.actionId ||
+                            event.occurredAtEpochMs != row.occurredAtEpochMs ||
+                            (row.streamType == JournalStreamType.ACTION && event.executionId != null)) return JournalReadResult.Failed
+                        records += JournalRecord(row.sequence, decoded.snapshot)
+                    }
+                    DecodeResult.Invalid -> return JournalReadResult.Failed
+                }
+            }
+            JournalReadResult.Success(records)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { JournalReadResult.Failed }
+    }
+
+    suspend fun countAll(): Int? = try { dao.countAll() }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
 
     suspend fun countForExecution(executionId: UUID): Int? =
         countForStream(JournalStreamType.EXECUTION, executionId)

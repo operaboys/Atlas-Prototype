@@ -44,6 +44,7 @@ class Experiment5EventProducerTest {
         assertEquals(12, recorder.events.size)
         recorder.events.forEach { event ->
             assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
             assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
         }
         assertTrue(recorder.events.all { it.recordingClass == RecordingClass.DIAGNOSTIC })
@@ -154,12 +155,125 @@ class Experiment5EventProducerTest {
         assertEquals(EventOutcome.UNKNOWN, recorder.events.single().outcome)
     }
 
+    @Test fun alreadyRunningRequestEmitsOneCanonicalActionRejection() {
+        val recorder = RecordingEmitter()
+        val actionId = UUID.randomUUID()
+
+        producer(recorder).alreadyRunningRejected(actionId)
+
+        val event = recorder.events.single()
+        assertEquals(EventScope.ACTION, event.scope)
+        assertEquals(actionId, event.actionId)
+        assertNull(event.executionId)
+        assertEquals(EventType.ACTION_REJECTED, event.eventType)
+        assertEquals(ComponentCode.UI, event.source)
+        assertEquals(EventSeverity.WARNING, event.severity)
+        assertEquals(RecordingClass.DIAGNOSTIC, event.recordingClass)
+        assertNull(event.phase)
+        assertEquals(EventOutcome.REJECTED, event.outcome)
+        assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, event.diagnosticCode)
+        val payload = event.payload as ActionAttributes
+        assertEquals(ActionKind.RUN_COMMAND, payload.actionKind)
+        assertEquals(ValidationResult.REJECTED, payload.validationResult)
+        assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, payload.rejectionCode)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
+    }
+
+    @Test fun repeatedAlreadyRunningRequestsUseDistinctActionIdsAndEvents() {
+        val recorder = RecordingEmitter()
+        val firstActionId = UUID.randomUUID()
+        val secondActionId = UUID.randomUUID()
+        val producer = producer(recorder)
+
+        producer.alreadyRunningRejected(firstActionId)
+        producer.alreadyRunningRejected(secondActionId)
+
+        assertEquals(2, recorder.events.size)
+        assertEquals(listOf(firstActionId, secondActionId), recorder.events.map { it.actionId })
+        assertEquals(2, recorder.events.map { it.eventId }.distinct().size)
+        assertTrue(recorder.events.all { it.scope == EventScope.ACTION && it.executionId == null })
+    }
+
     @Test fun observerFailureNeverEscapesIntoCaller() {
         val producer = producer(AtlasEventEmitter { throw IllegalStateException("synthetic observer failure") })
 
         producer.requestStarted(UUID.randomUUID())
+        producer.alreadyRunningRejected(UUID.randomUUID())
         producer.timedOut(UUID.randomUUID(), timeoutMs = 30_000)
         producer.processStarted()
+    }
+
+    @Test fun diagnosticErrorsPersistOnlySanitizedExceptionMetadata() {
+        val recorder = RecordingEmitter()
+        val secret = "PRIVATE_PATH_/data/user/0/secret-token"
+        producer(recorder).diagnosticError(
+            UUID.randomUUID(),
+            ComponentCode.UI,
+            IllegalStateException(secret, IllegalArgumentException("COMMAND=private")),
+            DiagnosticCode.DISPATCH_REJECTED,
+            retryable = false
+        )
+        val event = recorder.events.single()
+        assertEquals(EventType.DIAGNOSTIC_ERROR, event.eventType)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        val payload = event.payload as DiagnosticErrorAttributes
+        assertEquals(ExceptionKind.ILLEGAL_STATE, payload.exceptionKind)
+        assertEquals(listOf(ExceptionKind.ILLEGAL_ARGUMENT), payload.causeKinds)
+        assertFalse(payload.toString().contains(secret))
+        assertFalse(payload.toString().contains("COMMAND=private"))
+    }
+    @Test fun lifecycleEventsShareOneStableProcessIdentity() {
+        val recorder = RecordingEmitter()
+        val processInstanceId = UUID.randomUUID()
+        val producer = Experiment5EventProducer(
+            emitter = recorder,
+            nowEpochMs = { 1_800_000_000_000L },
+            processId = 4242,
+            processInstanceId = processInstanceId
+        )
+
+        producer.processStarted()
+        producer.foregroundObserved()
+        producer.backgroundObserved()
+        producer.previousTerminationUnobserved()
+
+        assertEquals(4, recorder.events.size)
+        val lifecyclePayloads = recorder.events.map { it.payload as LifecycleAttributes }
+        assertTrue(lifecyclePayloads.all { it.processId == 4242 })
+        assertTrue(lifecyclePayloads.all { it.processInstanceId == processInstanceId })
+        recorder.events.forEach { assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(it)) }
+    }
+
+
+    @Test fun requestAndDispatchIntentObservationsCarryUnknownOutcomeForProjectionMapping() {
+        val recorder = RecordingEmitter()
+        val producer = producer(recorder)
+        val id = UUID.randomUUID()
+
+        producer.requestStarted(id)
+        producer.dispatchAttempted(id)
+
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[0].outcome)
+        assertEquals(EventOutcome.UNKNOWN, recorder.events[1].outcome)
+    }
+
+    @Test fun callbackReceiptUsesWaitingCallbackPhase() {
+        val recorder = RecordingEmitter()
+        producer(recorder).callbackReceived(UUID.randomUUID(), resultRecognized = true, exitCode = null)
+
+        val attributes = recorder.events.single().payload as ExecutionAttributes
+        assertEquals(ExecutionPhase.WAITING_CALLBACK, attributes.executionPhase)
+        assertEquals(DispatchState.ACKNOWLEDGED, attributes.dispatchState)
+    }
+
+    @Test fun successfulResultFileDisplayRestorationDoesNotClaimProjectionReconciliation() {
+        val recorder = RecordingEmitter()
+        producer(recorder).resultRecovery(UUID.randomUUID(), recovered = true)
+
+        val payload = recorder.events.single().payload as RecoveryAttributes
+        assertEquals(RecoveryDecision.RESTORED, payload.recoveryDecision)
+        assertEquals(0, payload.reconciledCount)
     }
 
 }
