@@ -116,11 +116,26 @@ class Experiment5EventProducer(
         CapabilityCode.RUN_COMMAND
     )
 
-    /** A second user request is correlated and terminally rejected without dispatch. */
-    fun alreadyRunningRejected(executionId: UUID) {
-        requestStarted(executionId)
-        preparationRejected(executionId, DiagnosticCode.EXECUTION_ALREADY_RUNNING)
-    }
+    /** A second RUN_COMMAND action is rejected before an Execution is admitted or dispatched. */
+    fun alreadyRunningRejected(actionId: UUID) = emit(
+        AtlasEvent(
+            eventId = newEventId(),
+            occurredAtEpochMs = nowEpochMs(),
+            scope = EventScope.ACTION,
+            eventType = EventType.ACTION_REJECTED,
+            source = ComponentCode.UI,
+            actionId = actionId,
+            severity = EventSeverity.WARNING,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            outcome = EventOutcome.REJECTED,
+            diagnosticCode = DiagnosticCode.EXECUTION_ALREADY_RUNNING,
+            payload = ActionAttributes(
+                actionKind = ActionKind.RUN_COMMAND,
+                validationResult = ValidationResult.REJECTED,
+                rejectionCode = DiagnosticCode.EXECUTION_ALREADY_RUNNING
+            )
+        )
+    )
 
     /** A preparation/preflight failure before Android was asked to dispatch anything. */
     fun preparationRejected(executionId: UUID, diagnosticCode: DiagnosticCode) = emitExecution(

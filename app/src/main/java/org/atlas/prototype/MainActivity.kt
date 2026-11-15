@@ -337,7 +337,8 @@ class MainActivity : ComponentActivity() {
 
     private fun runTestCommand(background: Boolean, useStdin: Boolean = false, expectedFailure: Boolean = false) {
         if (hasActiveExperiment5Execution()) {
-            Experiment5Telemetry.producer.alreadyRunningRejected(UUID.randomUUID())
+            val rejectedActionId = UUID.randomUUID()
+            Experiment5Telemetry.producer.alreadyRunningRejected(rejectedActionId)
             output = "An Experiment 5 execution is still pending. Wait for its callback or timeout recovery before starting another."
             return
         }

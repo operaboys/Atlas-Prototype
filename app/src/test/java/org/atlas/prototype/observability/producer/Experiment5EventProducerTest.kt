@@ -155,6 +155,46 @@ class Experiment5EventProducerTest {
         assertEquals(EventOutcome.UNKNOWN, recorder.events.single().outcome)
     }
 
+    @Test fun alreadyRunningRequestEmitsOneCanonicalActionRejection() {
+        val recorder = RecordingEmitter()
+        val actionId = UUID.randomUUID()
+
+        producer(recorder).alreadyRunningRejected(actionId)
+
+        val event = recorder.events.single()
+        assertEquals(EventScope.ACTION, event.scope)
+        assertEquals(actionId, event.actionId)
+        assertNull(event.executionId)
+        assertEquals(EventType.ACTION_REJECTED, event.eventType)
+        assertEquals(ComponentCode.UI, event.source)
+        assertEquals(EventSeverity.WARNING, event.severity)
+        assertEquals(RecordingClass.DIAGNOSTIC, event.recordingClass)
+        assertNull(event.phase)
+        assertEquals(EventOutcome.REJECTED, event.outcome)
+        assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, event.diagnosticCode)
+        val payload = event.payload as ActionAttributes
+        assertEquals(ActionKind.RUN_COMMAND, payload.actionKind)
+        assertEquals(ValidationResult.REJECTED, payload.validationResult)
+        assertEquals(DiagnosticCode.EXECUTION_ALREADY_RUNNING, payload.rejectionCode)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
+    }
+
+    @Test fun repeatedAlreadyRunningRequestsUseDistinctActionIdsAndEvents() {
+        val recorder = RecordingEmitter()
+        val firstActionId = UUID.randomUUID()
+        val secondActionId = UUID.randomUUID()
+        val producer = producer(recorder)
+
+        producer.alreadyRunningRejected(firstActionId)
+        producer.alreadyRunningRejected(secondActionId)
+
+        assertEquals(2, recorder.events.size)
+        assertEquals(listOf(firstActionId, secondActionId), recorder.events.map { it.actionId })
+        assertEquals(2, recorder.events.map { it.eventId }.distinct().size)
+        assertTrue(recorder.events.all { it.scope == EventScope.ACTION && it.executionId == null })
+    }
+
     @Test fun observerFailureNeverEscapesIntoCaller() {
         val producer = producer(AtlasEventEmitter { throw IllegalStateException("synthetic observer failure") })
 
