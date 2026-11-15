@@ -49,7 +49,7 @@ class RoomExperiment5ExecutionRepositoryTest {
     @Test
     fun createAndTransitionCommitProjectionAndMatchingImmutableOutboxRowsTogether() = runBlocking {
         val executionId = UUID.randomUUID()
-        val firstEvent = event(executionId, UUID.randomUUID(), 1_000L)
+        val firstEvent = event(executionId, UUID.randomUUID(), 1_000L, phase = EventPhase.REQUESTED, executionPhase = ExecutionPhase.PREPARING)
         val first = entity(executionId, revision = 1L, state = Experiment5ExecutionState.PREPARING)
 
         val created = repository.create(first, firstEvent)
@@ -61,7 +61,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         assertEquals(executionId.toString(), firstOutbox.executionId)
         assertEquals(firstEvent.eventId, decodeEventId(firstOutbox.encodedEvent))
 
-        val secondEvent = event(executionId, UUID.randomUUID(), 2_000L)
+        val secondEvent = event(executionId, UUID.randomUUID(), 2_000L, phase = EventPhase.DISPATCHING, executionPhase = ExecutionPhase.DISPATCHING)
         val second = entity(
             executionId,
             revision = 2L,
@@ -138,7 +138,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         val current = entity(executionId, 2L, Experiment5ExecutionState.DISPATCHED, updatedAt = 2_000L)
         database.experiment5ExecutionDao().insert(current)
 
-        val attemptedEvent = event(executionId, UUID.randomUUID(), 3_000L)
+        val attemptedEvent = event(executionId, UUID.randomUUID(), 3_000L, eventType = EventType.EXECUTION_COMPLETED, phase = EventPhase.COMPLETED, outcome = EventOutcome.SUCCESS, executionPhase = ExecutionPhase.TERMINAL, dispatchState = DispatchState.ACKNOWLEDGED, exitCode = 0)
         val result = repository.transition(
             expectedRevision = 1L,
             nextExecution = entity(
@@ -158,7 +158,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         val otherExecutionId = UUID.randomUUID()
         val result = repository.create(
             entity(executionId, 1L, Experiment5ExecutionState.PREPARING),
-            event(otherExecutionId, UUID.randomUUID(), 1_000L)
+            event(otherExecutionId, UUID.randomUUID(), 1_000L, phase = EventPhase.REQUESTED, executionPhase = ExecutionPhase.PREPARING)
         )
 
         assertEquals(
@@ -189,6 +189,64 @@ class RoomExperiment5ExecutionRepositoryTest {
         assertEquals(0, database.executionOutboxDao().countAll())
     }
 
+    @Test
+    fun illegalTransitionIsRejectedWithoutDatabaseWrites() = runBlocking {
+        val executionId = UUID.randomUUID()
+        val current = entity(executionId, 1L, Experiment5ExecutionState.PREPARING)
+        database.experiment5ExecutionDao().insert(current)
+        val next = entity(
+            executionId, 2L, Experiment5ExecutionState.DISPATCHED, updatedAt = 2_000L
+        )
+        val result = repository.transition(
+            1L,
+            next,
+            event(
+                executionId, UUID.randomUUID(), 2_000L,
+                eventType = EventType.EXECUTION_DISPATCHED,
+                phase = EventPhase.ACCEPTED,
+                executionPhase = ExecutionPhase.DISPATCHING,
+                dispatchState = DispatchState.DISPATCHED
+            )
+        )
+
+        assertEquals(
+            Experiment5ExecutionCommitResult.Rejected(
+                Experiment5ExecutionCommitRejection.ILLEGAL_TRANSITION
+            ),
+            result
+        )
+        assertEquals(current, database.experiment5ExecutionDao().get(executionId.toString()))
+        assertEquals(0, database.executionOutboxDao().countAll())
+    }
+
+    @Test
+    fun canonicalEventMismatchIsRejectedWithoutDatabaseWrites() = runBlocking {
+        val executionId = UUID.randomUUID()
+        val current = entity(executionId, 1L, Experiment5ExecutionState.PREPARING)
+        database.experiment5ExecutionDao().insert(current)
+        val next = entity(
+            executionId, 2L, Experiment5ExecutionState.DISPATCH_INTENT, updatedAt = 2_000L
+        )
+        val result = repository.transition(
+            1L,
+            next,
+            event(
+                executionId, UUID.randomUUID(), 2_000L,
+                phase = EventPhase.ACCEPTED,
+                executionPhase = ExecutionPhase.DISPATCHING
+            )
+        )
+
+        assertEquals(
+            Experiment5ExecutionCommitResult.Rejected(
+                Experiment5ExecutionCommitRejection.EVENT_TRANSITION_MISMATCH
+            ),
+            result
+        )
+        assertEquals(current, database.experiment5ExecutionDao().get(executionId.toString()))
+        assertEquals(0, database.executionOutboxDao().countAll())
+    }
+
     private fun entity(
         executionId: UUID,
         revision: Long,
@@ -199,7 +257,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         state = state.name,
         dispatchState = when (state) {
             Experiment5ExecutionState.PREPARING -> Experiment5DispatchState.NOT_STARTED.name
-            Experiment5ExecutionState.DISPATCH_INTENT -> Experiment5DispatchState.DISPATCHING.name
+            Experiment5ExecutionState.DISPATCH_INTENT -> Experiment5DispatchState.NOT_STARTED.name
             Experiment5ExecutionState.DISPATCHED -> Experiment5DispatchState.DISPATCHED.name
             Experiment5ExecutionState.UNKNOWN -> Experiment5DispatchState.TIMED_OUT.name
             Experiment5ExecutionState.SUCCEEDED -> Experiment5DispatchState.ACKNOWLEDGED.name
@@ -211,22 +269,33 @@ class RoomExperiment5ExecutionRepositoryTest {
         revision = revision
     )
 
-    private fun event(executionId: UUID, eventId: UUID, occurredAt: Long) = AtlasEvent(
+    private fun event(
+        executionId: UUID,
+        eventId: UUID,
+        occurredAt: Long,
+        eventType: EventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase: EventPhase,
+        outcome: EventOutcome = EventOutcome.UNKNOWN,
+        executionPhase: ExecutionPhase,
+        dispatchState: DispatchState = DispatchState.NOT_STARTED,
+        exitCode: Int? = null
+    ) = AtlasEvent(
         eventId = eventId,
         occurredAtEpochMs = occurredAt,
         scope = EventScope.EXECUTION,
-        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        eventType = eventType,
         source = ComponentCode.TERMUX_ADAPTER,
         executionId = executionId,
         severity = EventSeverity.INFO,
         recordingClass = RecordingClass.DIAGNOSTIC,
-        phase = EventPhase.DISPATCHING,
-        outcome = EventOutcome.UNKNOWN,
+        phase = phase,
+        outcome = outcome,
         payload = ExecutionAttributes(
             adapterCode = AdapterCode.TERMUX_RUN_COMMAND,
-            executionPhase = ExecutionPhase.DISPATCHING,
-            dispatchState = DispatchState.NOT_STARTED,
-            attempt = 0
+            executionPhase = executionPhase,
+            dispatchState = dispatchState,
+            attempt = 0,
+            exitCode = exitCode
         )
     )
 
