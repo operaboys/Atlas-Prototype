@@ -26,7 +26,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         get() = ApplicationProvider.getApplicationContext()
 
     private val databaseName = "experiment5-transaction-repository-disposable.db"
-    private lateinit var database: AtlasExecutionDatabase
+    private lateinit var database: Experiment5ExecutionDatabase
     private lateinit var repository: RoomExperiment5ExecutionRepository
 
     @Before
@@ -34,7 +34,7 @@ class RoomExperiment5ExecutionRepositoryTest {
         context.deleteDatabase(databaseName)
         database = Room.databaseBuilder(
             context,
-            AtlasExecutionDatabase::class.java,
+            Experiment5ExecutionDatabase::class.java,
             databaseName
         ).allowMainThreadQueries().build()
         repository = RoomExperiment5ExecutionRepository(database)

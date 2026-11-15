@@ -45,7 +45,7 @@ enum class Experiment5ExecutionCommitRejection {
  * database, performs Termux IPC, dispatches commands, or delivers events to the Journal.
  */
 class RoomExperiment5ExecutionRepository(
-    private val database: AtlasExecutionDatabase
+    private val database: Experiment5ExecutionDatabase
 ) {
     private val executionDao = database.experiment5ExecutionDao()
     private val outboxDao = database.executionOutboxDao()
