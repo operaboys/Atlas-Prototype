@@ -28,10 +28,12 @@ object Experiment5ExecutionTransitionValidator {
             Experiment5ExecutionState.values().firstOrNull { it.name == value.state }
                 ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
         }
-        if (current != null && (
-                Experiment5DispatchState.values().none { it.name == current.dispatchState } ||
-                    current.dispatchState == Experiment5DispatchState.DISPATCHING.name
-            )
+        val currentDispatch = current?.let { value ->
+            Experiment5DispatchState.values().firstOrNull { it.name == value.dispatchState }
+                ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
+        }
+        if (currentState != null && currentDispatch != null &&
+            !isValidProjection(currentState, currentDispatch)
         ) {
             return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
         }
@@ -66,6 +68,30 @@ object Experiment5ExecutionTransitionValidator {
 
         return if (matches) null
         else Experiment5ExecutionTransitionValidationError.EVENT_TRANSITION_MISMATCH
+    }
+
+    private fun isValidProjection(
+        state: Experiment5ExecutionState,
+        dispatch: Experiment5DispatchState
+    ): Boolean = when (state) {
+        Experiment5ExecutionState.PREPARING,
+        Experiment5ExecutionState.DISPATCH_INTENT ->
+            dispatch == Experiment5DispatchState.NOT_STARTED
+        Experiment5ExecutionState.DISPATCHED ->
+            dispatch == Experiment5DispatchState.DISPATCHED
+        Experiment5ExecutionState.UNKNOWN ->
+            dispatch == Experiment5DispatchState.NOT_STARTED ||
+                dispatch == Experiment5DispatchState.DISPATCHED ||
+                dispatch == Experiment5DispatchState.ACKNOWLEDGED ||
+                dispatch == Experiment5DispatchState.TIMED_OUT
+        Experiment5ExecutionState.SUCCEEDED ->
+            dispatch == Experiment5DispatchState.ACKNOWLEDGED
+        Experiment5ExecutionState.FAILED ->
+            dispatch == Experiment5DispatchState.NOT_STARTED ||
+                dispatch == Experiment5DispatchState.ACKNOWLEDGED
+        Experiment5ExecutionState.REJECTED ->
+            dispatch == Experiment5DispatchState.NOT_STARTED ||
+                dispatch == Experiment5DispatchState.REJECTED
     }
 
     private data class ExpectedEvent(
