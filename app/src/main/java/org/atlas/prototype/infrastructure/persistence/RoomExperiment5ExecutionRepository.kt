@@ -26,7 +26,9 @@ enum class Experiment5ExecutionCommitRejection {
     INVALID_TIMESTAMP,
     INVALID_EVENT,
     EVENT_EXECUTION_MISMATCH,
-    EVENT_TOO_LARGE
+    EVENT_TOO_LARGE,
+    ILLEGAL_TRANSITION,
+    EVENT_TRANSITION_MISMATCH
 }
 
 /**
@@ -80,6 +82,32 @@ class RoomExperiment5ExecutionRepository(
             return Experiment5ExecutionCommitResult.Rejected(
                 Experiment5ExecutionCommitRejection.EVENT_EXECUTION_MISMATCH
             )
+        }
+
+        val currentSnapshot = try {
+            executionDao.get(nextExecution.executionId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return Experiment5ExecutionCommitResult.Failed
+        }
+
+        if (expectedRevision == null) {
+            if (currentSnapshot != null) return Experiment5ExecutionCommitResult.Conflict
+        } else if (currentSnapshot == null || currentSnapshot.revision != expectedRevision) {
+            return Experiment5ExecutionCommitResult.Conflict
+        }
+
+        when (Experiment5ExecutionTransitionValidator.validate(currentSnapshot, nextExecution, event)) {
+            Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION ->
+                return Experiment5ExecutionCommitResult.Rejected(
+                    Experiment5ExecutionCommitRejection.ILLEGAL_TRANSITION
+                )
+            Experiment5ExecutionTransitionValidationError.EVENT_TRANSITION_MISMATCH ->
+                return Experiment5ExecutionCommitResult.Rejected(
+                    Experiment5ExecutionCommitRejection.EVENT_TRANSITION_MISMATCH
+                )
+            null -> Unit
         }
 
         val snapshot = when (val captured = SafeEventSnapshot.capture(event)) {
