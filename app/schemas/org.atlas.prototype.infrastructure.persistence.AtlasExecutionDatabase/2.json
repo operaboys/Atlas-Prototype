@@ -8,67 +8,284 @@
         "tableName": "directory_executions",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`executionId` TEXT NOT NULL, `status` TEXT NOT NULL, `createdLocationReference` TEXT, `createdLocationKind` TEXT, `errorCategory` TEXT, `errorSource` TEXT, `errorUserMessage` TEXT, `errorTechnicalDetails` TEXT, `parentReferenceId` TEXT, `parentKind` TEXT, `parentProvenance` TEXT, `directoryName` TEXT, `conflictPolicy` TEXT, `revision` INTEGER NOT NULL, PRIMARY KEY(`executionId`))",
         "fields": [
-          {"fieldPath":"executionId","columnName":"executionId","affinity":"TEXT","notNull":true},
-          {"fieldPath":"status","columnName":"status","affinity":"TEXT","notNull":true},
-          {"fieldPath":"createdLocationReference","columnName":"createdLocationReference","affinity":"TEXT","notNull":false},
-          {"fieldPath":"createdLocationKind","columnName":"createdLocationKind","affinity":"TEXT","notNull":false},
-          {"fieldPath":"errorCategory","columnName":"errorCategory","affinity":"TEXT","notNull":false},
-          {"fieldPath":"errorSource","columnName":"errorSource","affinity":"TEXT","notNull":false},
-          {"fieldPath":"errorUserMessage","columnName":"errorUserMessage","affinity":"TEXT","notNull":false},
-          {"fieldPath":"errorTechnicalDetails","columnName":"errorTechnicalDetails","affinity":"TEXT","notNull":false},
-          {"fieldPath":"parentReferenceId","columnName":"parentReferenceId","affinity":"TEXT","notNull":false},
-          {"fieldPath":"parentKind","columnName":"parentKind","affinity":"TEXT","notNull":false},
-          {"fieldPath":"parentProvenance","columnName":"parentProvenance","affinity":"TEXT","notNull":false},
-          {"fieldPath":"directoryName","columnName":"directoryName","affinity":"TEXT","notNull":false},
-          {"fieldPath":"conflictPolicy","columnName":"conflictPolicy","affinity":"TEXT","notNull":false},
-          {"fieldPath":"revision","columnName":"revision","affinity":"INTEGER","notNull":true}
+          {
+            "fieldPath": "executionId",
+            "columnName": "executionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdLocationReference",
+            "columnName": "createdLocationReference",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "createdLocationKind",
+            "columnName": "createdLocationKind",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "errorCategory",
+            "columnName": "errorCategory",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "errorSource",
+            "columnName": "errorSource",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "errorUserMessage",
+            "columnName": "errorUserMessage",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "errorTechnicalDetails",
+            "columnName": "errorTechnicalDetails",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "parentReferenceId",
+            "columnName": "parentReferenceId",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "parentKind",
+            "columnName": "parentKind",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "parentProvenance",
+            "columnName": "parentProvenance",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "directoryName",
+            "columnName": "directoryName",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "conflictPolicy",
+            "columnName": "conflictPolicy",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
         ],
-        "primaryKey":{"autoGenerate":false,"columnNames":["executionId"]},
-        "indices":[],
-        "foreignKeys":[]
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "executionId"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
       },
       {
-        "tableName":"experiment5_executions",
-        "createSql":"CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`executionId` TEXT NOT NULL, `state` TEXT NOT NULL, `dispatchState` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `exitCode` INTEGER, `diagnosticCode` TEXT, PRIMARY KEY(`executionId`))",
-        "fields":[
-          {"fieldPath":"executionId","columnName":"executionId","affinity":"TEXT","notNull":true},
-          {"fieldPath":"state","columnName":"state","affinity":"TEXT","notNull":true},
-          {"fieldPath":"dispatchState","columnName":"dispatchState","affinity":"TEXT","notNull":true},
-          {"fieldPath":"createdAtEpochMs","columnName":"createdAtEpochMs","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"updatedAtEpochMs","columnName":"updatedAtEpochMs","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"revision","columnName":"revision","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"exitCode","columnName":"exitCode","affinity":"INTEGER","notNull":false},
-          {"fieldPath":"diagnosticCode","columnName":"diagnosticCode","affinity":"TEXT","notNull":false}
+        "tableName": "experiment5_executions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`executionId` TEXT NOT NULL, `state` TEXT NOT NULL, `dispatchState` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `exitCode` INTEGER, `diagnosticCode` TEXT, PRIMARY KEY(`executionId`))",
+        "fields": [
+          {
+            "fieldPath": "executionId",
+            "columnName": "executionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dispatchState",
+            "columnName": "dispatchState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exitCode",
+            "columnName": "exitCode",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "diagnosticCode",
+            "columnName": "diagnosticCode",
+            "affinity": "TEXT",
+            "notNull": false
+          }
         ],
-        "primaryKey":{"autoGenerate":false,"columnNames":["executionId"]},
-        "indices":[
-          {"name":"index_experiment5_executions_state_updatedAtEpochMs","unique":false,"columnNames":["state","updatedAtEpochMs"],"orders":[],"createSql":"CREATE INDEX IF NOT EXISTS `index_experiment5_executions_state_updatedAtEpochMs` ON `${TABLE_NAME}` (`state`, `updatedAtEpochMs`)"}
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "executionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_experiment5_executions_state_updatedAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "updatedAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_experiment5_executions_state_updatedAtEpochMs` ON `${TABLE_NAME}` (`state`, `updatedAtEpochMs`)"
+          }
         ],
-        "foreignKeys":[]
+        "foreignKeys": []
       },
       {
-        "tableName":"execution_outbox",
-        "createSql":"CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`eventId` TEXT NOT NULL, `executionId` TEXT NOT NULL, `sequence` INTEGER NOT NULL, `occurredAtEpochMs` INTEGER NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `encodedEvent` TEXT NOT NULL, `deliveryState` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `nextAttemptAtEpochMs` INTEGER NOT NULL, `lastFailureCode` TEXT, `blockedAtEpochMs` INTEGER, PRIMARY KEY(`eventId`))",
-        "fields":[
-          {"fieldPath":"eventId","columnName":"eventId","affinity":"TEXT","notNull":true},
-          {"fieldPath":"executionId","columnName":"executionId","affinity":"TEXT","notNull":true},
-          {"fieldPath":"sequence","columnName":"sequence","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"occurredAtEpochMs","columnName":"occurredAtEpochMs","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"createdAtEpochMs","columnName":"createdAtEpochMs","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"encodedEvent","columnName":"encodedEvent","affinity":"TEXT","notNull":true},
-          {"fieldPath":"deliveryState","columnName":"deliveryState","affinity":"TEXT","notNull":true},
-          {"fieldPath":"attemptCount","columnName":"attemptCount","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"nextAttemptAtEpochMs","columnName":"nextAttemptAtEpochMs","affinity":"INTEGER","notNull":true},
-          {"fieldPath":"lastFailureCode","columnName":"lastFailureCode","affinity":"TEXT","notNull":false},
-          {"fieldPath":"blockedAtEpochMs","columnName":"blockedAtEpochMs","affinity":"INTEGER","notNull":false}
+        "tableName": "execution_outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`eventId` TEXT NOT NULL, `executionId` TEXT NOT NULL, `sequence` INTEGER NOT NULL, `occurredAtEpochMs` INTEGER NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `encodedEvent` TEXT NOT NULL, `deliveryState` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `nextAttemptAtEpochMs` INTEGER NOT NULL, `lastFailureCode` TEXT, `blockedAtEpochMs` INTEGER, PRIMARY KEY(`eventId`))",
+        "fields": [
+          {
+            "fieldPath": "eventId",
+            "columnName": "eventId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "executionId",
+            "columnName": "executionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequence",
+            "columnName": "sequence",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "occurredAtEpochMs",
+            "columnName": "occurredAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "encodedEvent",
+            "columnName": "encodedEvent",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deliveryState",
+            "columnName": "deliveryState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAtEpochMs",
+            "columnName": "nextAttemptAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastFailureCode",
+            "columnName": "lastFailureCode",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "blockedAtEpochMs",
+            "columnName": "blockedAtEpochMs",
+            "affinity": "TEXT",
+            "notNull": false
+          }
         ],
-        "primaryKey":{"autoGenerate":false,"columnNames":["eventId"]},
-        "indices":[
-          {"name":"index_execution_outbox_executionId_sequence","unique":true,"columnNames":["executionId","sequence"],"orders":[],"createSql":"CREATE UNIQUE INDEX IF NOT EXISTS `index_execution_outbox_executionId_sequence` ON `${TABLE_NAME}` (`executionId`, `sequence`)"},
-          {"name":"index_execution_outbox_deliveryState_nextAttemptAtEpochMs","unique":false,"columnNames":["deliveryState","nextAttemptAtEpochMs"],"orders":[],"createSql":"CREATE INDEX IF NOT EXISTS `index_execution_outbox_deliveryState_nextAttemptAtEpochMs` ON `${TABLE_NAME}` (`deliveryState`, `nextAttemptAtEpochMs`)"},
-          {"name":"index_execution_outbox_executionId_deliveryState_sequence","unique":false,"columnNames":["executionId","deliveryState","sequence"],"orders":[],"createSql":"CREATE INDEX IF NOT EXISTS `index_execution_outbox_executionId_deliveryState_sequence` ON `${TABLE_NAME}` (`executionId`, `deliveryState`, `sequence`)"}
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "eventId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_execution_outbox_executionId_sequence",
+            "unique": true,
+            "columnNames": [
+              "executionId",
+              "sequence"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_execution_outbox_executionId_sequence` ON `${TABLE_NAME}` (`executionId`, `sequence`)"
+          },
+          {
+            "name": "index_execution_outbox_deliveryState_nextAttemptAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "deliveryState",
+              "nextAttemptAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_execution_outbox_deliveryState_nextAttemptAtEpochMs` ON `${TABLE_NAME}` (`deliveryState`, `nextAttemptAtEpochMs`)"
+          },
+          {
+            "name": "index_execution_outbox_executionId_deliveryState_sequence",
+            "unique": false,
+            "columnNames": [
+              "executionId",
+              "deliveryState",
+              "sequence"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_execution_outbox_executionId_deliveryState_sequence` ON `${TABLE_NAME}` (`executionId`, `deliveryState`, `sequence`)"
+          }
         ],
-        "foreignKeys":[]
+        "foreignKeys": []
       }
     ],
     "views": [],
