@@ -26,6 +26,7 @@ object Experiment5ExecutionTransitionValidator {
 
         val currentState = current?.let { value ->
             Experiment5ExecutionState.values().firstOrNull { it.name == value.state }
+                ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
         }
         val nextState = Experiment5ExecutionState.values().firstOrNull { it.name == next.state }
             ?: return Experiment5ExecutionTransitionValidationError.ILLEGAL_TRANSITION
