@@ -242,7 +242,7 @@
           {
             "fieldPath": "blockedAtEpochMs",
             "columnName": "blockedAtEpochMs",
-            "affinity": "TEXT",
+            "affinity": "INTEGER",
             "notNull": false
           }
         ],
