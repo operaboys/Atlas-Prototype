@@ -41,7 +41,7 @@ interface ExecutionOutboxDao {
     @Query("SELECT COUNT(*) FROM execution_outbox")
     fun countAll(): Int
 
-    @Query("SELECT COALESCE(SUM(LENGTH(encodedEvent)), 0) FROM execution_outbox")
+    @Query("SELECT COALESCE(SUM(LENGTH(CAST(encodedEvent AS BLOB))), 0) FROM execution_outbox")
     fun totalEncodedBytes(): Long
 
     @Query("""
