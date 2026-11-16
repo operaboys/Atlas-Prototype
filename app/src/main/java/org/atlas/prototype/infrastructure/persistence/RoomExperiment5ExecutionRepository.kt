@@ -29,6 +29,8 @@ enum class Experiment5ExecutionCommitRejection {
     INVALID_EVENT,
     EVENT_EXECUTION_MISMATCH,
     EVENT_TOO_LARGE,
+    OUTBOX_CAPACITY_EXHAUSTED,
+    EXECUTION_ALREADY_ACTIVE,
     ILLEGAL_TRANSITION,
     EVENT_TRANSITION_MISMATCH
 }
@@ -142,7 +144,8 @@ class RoomExperiment5ExecutionRepository(
                 Experiment5ExecutionCommitRejection.INVALID_EVENT
             )
         }
-        if (encoded.isEmpty() || encoded.length > MAX_ENCODED_EVENT_CHARS) {
+        val encodedBytes = encoded.toByteArray(Charsets.UTF_8).size
+        if (encoded.isEmpty() || encodedBytes > MAX_ENCODED_EVENT_BYTES) {
             return Experiment5ExecutionCommitResult.Rejected(
                 Experiment5ExecutionCommitRejection.EVENT_TOO_LARGE
             )
@@ -165,9 +168,31 @@ class RoomExperiment5ExecutionRepository(
                     return@withTransaction Experiment5ExecutionCommitResult.Conflict
                 }
 
+                val currentRows = outboxDao.countAll()
+                val currentBytes = outboxDao.totalEncodedBytes()
+                if (currentRows + 1 > MAX_OUTBOX_ROWS ||
+                    currentBytes + encodedBytes > MAX_OUTBOX_BYTES
+                ) {
+                    return@withTransaction Experiment5ExecutionCommitResult.Rejected(
+                        Experiment5ExecutionCommitRejection.OUTBOX_CAPACITY_EXHAUSTED
+                    )
+                }
+
                 if (expectedRevision == null) {
                     if (current != null) {
                         return@withTransaction Experiment5ExecutionCommitResult.Conflict
+                    }
+                    if (executionDao.getNonTerminal().isNotEmpty()) {
+                        return@withTransaction Experiment5ExecutionCommitResult.Rejected(
+                            Experiment5ExecutionCommitRejection.EXECUTION_ALREADY_ACTIVE
+                        )
+                    }
+                    if (currentRows + RESERVED_ROWS > MAX_OUTBOX_ROWS ||
+                        currentBytes + RESERVED_BYTES > MAX_OUTBOX_BYTES
+                    ) {
+                        return@withTransaction Experiment5ExecutionCommitResult.Rejected(
+                            Experiment5ExecutionCommitRejection.OUTBOX_CAPACITY_EXHAUSTED
+                        )
                     }
                     executionDao.insert(nextExecution)
                 } else {
@@ -230,6 +255,10 @@ class RoomExperiment5ExecutionRepository(
 
     companion object {
         private const val INITIAL_REVISION = 1L
-        private const val MAX_ENCODED_EVENT_CHARS = 32_768
+        const val MAX_OUTBOX_ROWS = 256
+        const val MAX_OUTBOX_BYTES = 4L * 1024L * 1024L
+        const val MAX_ENCODED_EVENT_BYTES = 32 * 1024
+        const val RESERVED_ROWS = 6
+        const val RESERVED_BYTES = RESERVED_ROWS.toLong() * MAX_ENCODED_EVENT_BYTES
     }
 }
