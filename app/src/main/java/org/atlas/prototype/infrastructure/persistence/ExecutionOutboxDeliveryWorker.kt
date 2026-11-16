@@ -15,6 +15,21 @@ import org.atlas.prototype.AtlasPrototypeApplication
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import java.util.concurrent.TimeUnit
 
+internal sealed interface OutboxDeliveryDecision {
+    data object Acknowledge : OutboxDeliveryDecision
+    data class Block(val failureCode: String) : OutboxDeliveryDecision
+    data object Retry : OutboxDeliveryDecision
+}
+
+internal fun decideOutboxDelivery(result: JournalAppendResult): OutboxDeliveryDecision =
+    when (result) {
+        is JournalAppendResult.Appended,
+        is JournalAppendResult.Duplicate -> OutboxDeliveryDecision.Acknowledge
+        JournalAppendResult.Conflict -> OutboxDeliveryDecision.Block("JOURNAL_IDENTITY_CONFLICT")
+        is JournalAppendResult.Rejected -> OutboxDeliveryDecision.Block("JOURNAL_REJECTED_${result.reason.name}")
+        JournalAppendResult.Failed -> OutboxDeliveryDecision.Retry
+    }
+
 /**
  * Persistent, ordered delivery of immutable diagnostic Outbox rows to the separate Journal.
  *
@@ -56,9 +71,8 @@ class ExecutionOutboxDeliveryWorker(
                         JournalAppendResult.Failed
                     }
 
-                    when (delivery) {
-                        is JournalAppendResult.Appended,
-                        is JournalAppendResult.Duplicate -> {
+                    when (val decision = decideOutboxDelivery(delivery)) {
+                        OutboxDeliveryDecision.Acknowledge -> {
                             val deleted = withContext(Dispatchers.IO) {
                                 outbox.acknowledge(row.eventId)
                             }
@@ -68,34 +82,24 @@ class ExecutionOutboxDeliveryWorker(
                                 }
                                 if (stillPending) return Result.retry()
                             }
-                            // Cleanup is deliberately after acknowledgement and uses a fresh,
-                            // complete Outbox-ID snapshot. A cleanup failure is harmless: stale
-                            // receipts are safe and can be reconciled by a later Worker run.
+                            // Cleanup follows acknowledgement and uses a fresh, complete
+                            // Outbox-ID snapshot. Stale receipts are harmless if cleanup fails.
                             val remainingIds = withContext(Dispatchers.IO) {
                                 outbox.getAllEventIds().toSet()
                             }
                             runtime.cleanupOrphanOutboxReceipts(remainingIds)
                         }
 
-                        JournalAppendResult.Conflict ->
+                        is OutboxDeliveryDecision.Block ->
                             withContext(Dispatchers.IO) {
                                 outbox.markBlocked(
                                     row.eventId,
-                                    "JOURNAL_IDENTITY_CONFLICT",
+                                    decision.failureCode,
                                     System.currentTimeMillis()
                                 )
                             }
 
-                        is JournalAppendResult.Rejected ->
-                            withContext(Dispatchers.IO) {
-                                outbox.markBlocked(
-                                    row.eventId,
-                                    "JOURNAL_REJECTED_${delivery.reason.name}",
-                                    System.currentTimeMillis()
-                                )
-                            }
-
-                        JournalAppendResult.Failed -> {
+                        OutboxDeliveryDecision.Retry -> {
                             val delayMs = retryDelayMs(runAttemptCount)
                             val updated = withContext(Dispatchers.IO) {
                                 outbox.scheduleRetry(

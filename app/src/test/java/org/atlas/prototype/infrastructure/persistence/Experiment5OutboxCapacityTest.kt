@@ -60,6 +60,55 @@ class Experiment5OutboxCapacityTest {
         }
     }
 
+    @Test fun deliveryQueryReturnsOnlyDueStreamHeadsAndBlockedHeadHoldsLaterRows() {
+        val dao = database.executionOutboxDao()
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-a-1",
+                executionId = "stream-a",
+                sequence = 1L,
+                occurredAtEpochMs = 1L,
+                createdAtEpochMs = 1L,
+                encodedEvent = "a1"
+            )
+        )
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-a-2",
+                executionId = "stream-a",
+                sequence = 2L,
+                occurredAtEpochMs = 2L,
+                createdAtEpochMs = 2L,
+                encodedEvent = "a2"
+            )
+        )
+        dao.insert(
+            ExecutionOutboxEntity(
+                eventId = "stream-b-1",
+                executionId = "stream-b",
+                sequence = 1L,
+                occurredAtEpochMs = 1L,
+                createdAtEpochMs = 1L,
+                encodedEvent = "b1",
+                nextAttemptAtEpochMs = 500L
+            )
+        )
+
+        assertEquals(
+            listOf("stream-a-1"),
+            dao.getNextDeliverable(nowEpochMs = 100L, limit = 10).map { it.eventId }
+        )
+        assertEquals(
+            1,
+            dao.markBlocked("stream-a-1", "TEST_PERMANENT_FAILURE", 100L)
+        )
+        assertTrue(dao.getNextDeliverable(nowEpochMs = 100L, limit = 10).isEmpty())
+        assertEquals(
+            listOf("stream-b-1"),
+            dao.getNextDeliverable(nowEpochMs = 500L, limit = 10).map { it.eventId }
+        )
+    }
+
     @Test fun exactReservedRowBoundaryAllowsNewExecution() = runBlocking {
         seedOutbox(RoomExperiment5ExecutionRepository.MAX_OUTBOX_ROWS -
             RoomExperiment5ExecutionRepository.RESERVED_ROWS)
