@@ -82,6 +82,55 @@ class ExecutionJournalRepository(
 
     internal suspend fun appendValidatedSnapshot(
         safeSnapshot: SafeEventSnapshot
+    ): JournalAppendResult = appendSnapshot(safeSnapshot, outboxSequence = null)
+
+    /**
+     * Idempotent delivery path for the immutable Experiment 5 Outbox payload.
+     * The Journal row and receipt commit in one transaction. A receipt survives ordinary
+     * event-row pruning, so replay remains Duplicate while the Outbox row is outstanding.
+     */
+    suspend fun appendFromOutbox(
+        snapshot: SafeEventSnapshot,
+        outboxSequence: Long
+    ): JournalAppendResult {
+        val event = snapshot.event
+        if (outboxSequence <= 0L ||
+            event.scope != EventScope.EXECUTION ||
+            event.executionId == null ||
+            !EventPrivacyPolicy.allowsP0P1Only(event)
+        ) {
+            return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
+        }
+        val safeSnapshot = when (val captured = SafeEventSnapshot.capture(event)) {
+            is SnapshotResult.Accepted -> captured.snapshot
+            is SnapshotResult.Rejected -> return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
+        }
+        return appendSnapshot(safeSnapshot, outboxSequence)
+    }
+
+    /**
+     * Reconcile receipts against a complete snapshot of IDs still present in the separate
+     * Experiment 5 Outbox database. Callers must obtain that snapshot after acknowledgement;
+     * this method never opens or guesses the Outbox database itself.
+     */
+    suspend fun cleanupOrphanOutboxReceipts(existingOutboxEventIds: Set<String>): Int? = try {
+        database.withTransaction {
+            val orphanIds = dao.getAllOutboxReceipts()
+                .asSequence()
+                .map { it.eventId }
+                .filterNot { it in existingOutboxEventIds }
+                .toList()
+            orphanIds.sumOf { dao.deleteOutboxReceipt(it) }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun appendSnapshot(
+        safeSnapshot: SafeEventSnapshot,
+        outboxSequence: Long?
     ): JournalAppendResult {
         val event = safeSnapshot.event
         if (!EventPrivacyPolicy.allowsP0P1Only(event)) {
@@ -92,7 +141,7 @@ class ExecutionJournalRepository(
             EventScope.ACTION -> {
                 val actionId = event.actionId
                     ?: return JournalAppendResult.Rejected(JournalRejection.MISSING_ACTION_ID)
-                if (event.executionId != null) {
+                if (event.executionId != null || outboxSequence != null) {
                     return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
                 }
                 JournalStreamType.ACTION to actionId.toString()
@@ -111,23 +160,58 @@ class ExecutionJournalRepository(
         } catch (_: Exception) {
             return JournalAppendResult.Rejected(JournalRejection.INVALID_EVENT)
         }
+        val receiptTemplate = if (outboxSequence != null) {
+            ExecutionJournalOutboxReceiptEntity(
+                eventId = event.eventId.toString(),
+                executionId = stream.second,
+                outboxSequence = outboxSequence,
+                payloadSha256 = sha256(encoded),
+                journalSequence = 0L,
+                storedAtEpochMs = 0L
+            )
+        } else null
 
         return try {
             database.withTransaction {
+                if (receiptTemplate != null) {
+                    val byEventId = dao.findOutboxReceiptByEventId(receiptTemplate.eventId)
+                    if (byEventId != null) {
+                        return@withTransaction if (
+                            byEventId.executionId == receiptTemplate.executionId &&
+                            byEventId.outboxSequence == receiptTemplate.outboxSequence &&
+                            byEventId.payloadSha256 == receiptTemplate.payloadSha256
+                        ) {
+                            JournalAppendResult.Duplicate(byEventId.journalSequence)
+                        } else {
+                            JournalAppendResult.Conflict
+                        }
+                    }
+                    val bySequence = dao.findOutboxReceiptByExecutionAndSequence(
+                        receiptTemplate.executionId,
+                        receiptTemplate.outboxSequence
+                    )
+                    if (bySequence != null) return@withTransaction JournalAppendResult.Conflict
+                }
+
                 val existing = dao.findByEventId(event.eventId.toString())
                 if (existing != null) {
-                    if (existing.streamType == stream.first &&
+                    val identical = existing.streamType == stream.first &&
                         existing.streamId == stream.second &&
                         existing.actionId == event.actionId?.toString() &&
                         existing.encodedEvent == encoded
-                    ) {
-                        return@withTransaction JournalAppendResult.Duplicate(existing.sequence)
+                    if (!identical) return@withTransaction JournalAppendResult.Conflict
+                    if (receiptTemplate != null) {
+                        dao.insertOutboxReceipt(
+                            receiptTemplate.copy(
+                                journalSequence = existing.sequence,
+                                storedAtEpochMs = existing.storedAtEpochMs
+                            )
+                        )
                     }
-                    return@withTransaction JournalAppendResult.Conflict
+                    return@withTransaction JournalAppendResult.Duplicate(existing.sequence)
                 }
 
                 val now = clock().coerceAtLeast(0L)
-                // Expire stale checkpoints before allocating a sequence for a returning stream.
                 enforceRetentionInTransaction(now)
                 val previousState = dao.findStreamState(stream.first, stream.second)
                 val storedAt = maxOf(now, previousState?.lastAppendedAtEpochMs ?: now)
@@ -157,6 +241,14 @@ class ExecutionJournalRepository(
                         lastAppendedAtEpochMs = storedAt
                     )
                 )
+                if (receiptTemplate != null) {
+                    dao.insertOutboxReceipt(
+                        receiptTemplate.copy(
+                            journalSequence = nextSequence,
+                            storedAtEpochMs = storedAt
+                        )
+                    )
+                }
                 enforceRetentionInTransaction(now)
                 JournalAppendResult.Appended(nextSequence)
             }
@@ -165,6 +257,12 @@ class ExecutionJournalRepository(
         } catch (_: Exception) {
             JournalAppendResult.Failed
         }
+    }
+
+    private fun sha256(value: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
     }
 
     /**
