@@ -38,6 +38,9 @@ interface ExecutionOutboxDao {
     """)
     fun getForExecution(executionId: String): List<ExecutionOutboxEntity>
 
+    @Query("SELECT eventId FROM execution_outbox")
+    fun getAllEventIds(): List<String>
+
     @Query("SELECT COUNT(*) FROM execution_outbox")
     fun countAll(): Int
 
