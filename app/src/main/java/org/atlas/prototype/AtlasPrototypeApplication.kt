@@ -5,7 +5,12 @@ import androidx.room.Room
 import java.util.concurrent.Executors
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionDatabase
+import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionPersistence
+import org.atlas.prototype.infrastructure.persistence.RoomExperiment5ExecutionRepository
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
+import org.atlas.prototype.observability.producer.Experiment5DurableDispatchGate
+import org.atlas.prototype.observability.producer.Experiment5ExecutionTransitionReducer
 import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 
 class AtlasPrototypeApplication : Application() {
@@ -23,6 +28,29 @@ class AtlasPrototypeApplication : Application() {
         RoomDirectoryExecutionRepository(executionDatabase)
     }
 
+    /** Dedicated Experiment 5 database; never aliases the G2 atlas-executions.db file. */
+    val experiment5Database: Experiment5ExecutionDatabase by lazy {
+        Room.databaseBuilder(
+            applicationContext,
+            Experiment5ExecutionDatabase::class.java,
+            Experiment5ExecutionDatabase.DATABASE_NAME
+        ).build()
+    }
+
+    val experiment5Persistence: Experiment5ExecutionPersistence by lazy {
+        RoomExperiment5ExecutionRepository(experiment5Database)
+    }
+
+    val experiment5DurableDispatchGate: Experiment5DurableDispatchGate by lazy {
+        Experiment5DurableDispatchGate(
+            experiment5Persistence,
+            Experiment5ExecutionTransitionReducer(),
+            onOutboxChanged = {
+                org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker.enqueue(applicationContext)
+            }
+        )
+    }
+
     val observabilityRuntime: PrototypeObservabilityRuntime? by lazy {
         runCatching { PrototypeObservabilityRuntime(applicationContext) }.getOrNull()
     }
@@ -37,8 +65,6 @@ class AtlasPrototypeApplication : Application() {
             }
         }
 
-        // Recover durable diagnostic delivery after process recreation; this Worker never dispatches Termux commands.
-        org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker.enqueue(this)
 
         databaseExecutor.execute {
             try {
@@ -52,6 +78,25 @@ class AtlasPrototypeApplication : Application() {
                     retryable = true
                 )
             }
+
+            try {
+                kotlinx.coroutines.runBlocking {
+                    val recovered = experiment5DurableDispatchGate.recoverUnfinished()
+                    if (recovered == null) {
+                        throw IllegalStateException("Experiment 5 startup recovery could not complete")
+                    }
+                }
+            } catch (error: Exception) {
+                observabilityRuntime?.producer?.applicationDiagnosticError(
+                    org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                    error,
+                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.RECOVERY_UNKNOWN,
+                    retryable = true
+                )
+            } finally {
+                // Reconcile and deliver only already-committed diagnostic events.
+                org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker.enqueue(this)
+            }
         }
     }
 
@@ -59,6 +104,7 @@ class AtlasPrototypeApplication : Application() {
         databaseExecutor.shutdown()
         observabilityRuntime?.close()
         executionDatabase.close()
+        experiment5Database.close()
         super.onTerminate()
     }
 }

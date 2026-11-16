@@ -19,6 +19,16 @@ class Experiment5DurableDispatchGateTest {
             executions[executionId]?.let { Experiment5ExecutionReadResult.Found(it) }
                 ?: Experiment5ExecutionReadResult.Missing
 
+        override suspend fun getNonTerminal(): List<Experiment5ExecutionEntity> =
+            executions.values.filter {
+                it.state in setOf(
+                    Experiment5ExecutionState.PREPARING.name,
+                    Experiment5ExecutionState.DISPATCH_INTENT.name,
+                    Experiment5ExecutionState.DISPATCHED.name,
+                    Experiment5ExecutionState.UNKNOWN.name
+                )
+            }
+
         override suspend fun create(
             execution: Experiment5ExecutionEntity,
             event: AtlasEvent
@@ -180,6 +190,52 @@ class Experiment5DurableDispatchGateTest {
         val duplicate = coordinator.callbackReceived(id, exitCode = null)
         assertTrue(duplicate is Experiment5DurableObservationResult.NoChange)
         assertEquals(5L, persistence.executions[id.toString()]?.revision)
+    }
+
+    @Test
+    fun startupRecoveryMarksUnresolvedDispatchUnknownAndNeverReplaysCommand() = runBlocking {
+        val persistence = RecordingPersistence()
+        val coordinator = gate(persistence)
+        val id = UUID.randomUUID()
+        var dispatchCount = 0
+        coordinator.dispatch(id) {
+            dispatchCount++
+            Experiment5DispatchResult.Accepted
+        }
+
+        val recovered = coordinator.recoverUnfinished()
+        assertEquals(1, recovered)
+        assertEquals(1, dispatchCount)
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[id.toString()]?.state)
+        assertEquals(Experiment5DispatchState.DISPATCHED.name, persistence.executions[id.toString()]?.dispatchState)
+        assertEquals("RECOVERY_UNKNOWN", persistence.executions[id.toString()]?.diagnosticCode)
+
+        assertEquals(0, coordinator.recoverUnfinished())
+        assertEquals(1, dispatchCount)
+        assertEquals(4L, persistence.executions[id.toString()]?.revision)
+    }
+
+    @Test
+    fun startupRecoveryRecordsPreparingAsUnknownWithoutDispatch() = runBlocking {
+        val persistence = RecordingPersistence()
+        val reducer = Experiment5ExecutionTransitionReducer(nowEpochMs = { 20_000L })
+        val initial = reducer.initial(UUID.randomUUID())
+        persistence.create(initial.execution, initial.event)
+
+        val recoveryTransition = reducer.recoveredAfterProcessRestart(initial.execution)!!
+        assertNull(
+            Experiment5ExecutionTransitionValidator.validate(
+                initial.execution,
+                recoveryTransition.execution,
+                recoveryTransition.event
+            )
+        )
+        val coordinator = Experiment5DurableDispatchGate(persistence, reducer)
+        assertEquals(1, coordinator.recoverUnfinished())
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name,
+            persistence.executions[initial.execution.executionId]?.state)
+        assertEquals(Experiment5DispatchState.NOT_STARTED.name,
+            persistence.executions[initial.execution.executionId]?.dispatchState)
     }
 
     @Test

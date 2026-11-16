@@ -45,8 +45,44 @@ internal sealed interface Experiment5DurableDispatchResult {
  */
 internal class Experiment5DurableDispatchGate(
     private val persistence: Experiment5ExecutionPersistence,
-    private val reducer: Experiment5ExecutionTransitionReducer
+    private val reducer: Experiment5ExecutionTransitionReducer,
+    private val onOutboxChanged: () -> Unit = {}
 ) {
+    private fun signalOutboxChanged() {
+        runCatching { onOutboxChanged() }
+    }
+
+    /**
+     * Converts every unresolved state observed at process startup into an explicit
+     * UNKNOWN projection where needed. This method never calls a dispatcher.
+     * Returns null on a failed scan/read/commit, otherwise the number of recovered rows.
+     */
+    suspend fun recoverUnfinished(): Int? {
+        val candidates = persistence.getNonTerminal() ?: return null
+        var recovered = 0
+        for (candidate in candidates) {
+            val lock = executionLocks[(candidate.executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
+            val result = lock.withLock {
+                val current = when (val read = persistence.get(candidate.executionId)) {
+                    is Experiment5ExecutionReadResult.Found -> read.execution
+                    Experiment5ExecutionReadResult.Missing -> return@withLock true
+                    Experiment5ExecutionReadResult.Failed -> return@withLock false
+                }
+                val transition = reducer.recoveredAfterProcessRestart(current)
+                    ?: return@withLock true
+                when (persistence.transition(current.revision, transition.execution, transition.event)) {
+                    is Experiment5ExecutionCommitResult.Committed -> {
+                        recovered++
+                        signalOutboxChanged()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            if (!result) return null
+        }
+        return recovered
+    }
     private val executionLocks = Array(64) { Mutex() }
 
     suspend fun callbackReceived(
@@ -84,8 +120,10 @@ internal class Experiment5DurableDispatchGate(
             val transition = reduce(current)
                 ?: return@withLock Experiment5DurableObservationResult.NoChange(current)
             when (val result = persistence.transition(current.revision, transition.execution, transition.event)) {
-                is Experiment5ExecutionCommitResult.Committed ->
+                is Experiment5ExecutionCommitResult.Committed -> {
+                    signalOutboxChanged()
                     Experiment5DurableObservationResult.Committed(result.execution)
+                }
                 else -> Experiment5DurableObservationResult.NotCommitted(result)
             }
         }
@@ -105,6 +143,7 @@ internal class Experiment5DurableDispatchGate(
                 )
             }
 
+            signalOutboxChanged()
             val intent = reducer.dispatchIntent(initial.execution)
                 ?: return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
                     Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT,
@@ -117,6 +156,7 @@ internal class Experiment5DurableDispatchGate(
                 )
             }
 
+            signalOutboxChanged()
             val dispatchResult = try {
                 dispatch()
             } catch (error: Exception) {
@@ -135,6 +175,7 @@ internal class Experiment5DurableDispatchGate(
             if (finalCommit !is Experiment5ExecutionCommitResult.Committed) {
                 Experiment5DurableDispatchResult.InvokedButNotRecorded(dispatchResult, finalCommit)
             } else {
+                signalOutboxChanged()
                 Experiment5DurableDispatchResult.Completed(dispatchResult, finalTransition.execution)
             }
         }

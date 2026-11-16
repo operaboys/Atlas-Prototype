@@ -94,6 +94,44 @@ internal class Experiment5ExecutionTransitionReducer(
         )
     }
 
+    /**
+     * Process restart is an observation, never permission to replay a Termux command.
+     * PREPARING is conservatively recorded as UNKNOWN as well: recovery does not infer
+     * whether an IPC boundary was crossed from volatile process state.
+     */
+    fun recoveredAfterProcessRestart(
+        current: Experiment5ExecutionEntity
+    ): Experiment5ProjectionTransition? = when (current.state) {
+        Experiment5ExecutionState.PREPARING.name,
+        Experiment5ExecutionState.DISPATCH_INTENT.name -> next(
+            current,
+            Experiment5ExecutionState.UNKNOWN,
+            Experiment5DispatchState.NOT_STARTED,
+            EventType.EXECUTION_PHASE_CHANGED,
+            EventPhase.UNKNOWN,
+            EventOutcome.UNKNOWN,
+            ExecutionPhase.DISPATCHING,
+            DispatchState.NOT_STARTED,
+            severity = EventSeverity.WARNING,
+            diagnosticCode = DiagnosticCode.RECOVERY_UNKNOWN,
+            source = ComponentCode.RECOVERY
+        )
+        Experiment5ExecutionState.DISPATCHED.name -> next(
+            current,
+            Experiment5ExecutionState.UNKNOWN,
+            Experiment5DispatchState.DISPATCHED,
+            EventType.EXECUTION_PHASE_CHANGED,
+            EventPhase.UNKNOWN,
+            EventOutcome.UNKNOWN,
+            ExecutionPhase.WAITING_CALLBACK,
+            DispatchState.DISPATCHED,
+            severity = EventSeverity.WARNING,
+            diagnosticCode = DiagnosticCode.RECOVERY_UNKNOWN,
+            source = ComponentCode.RECOVERY
+        )
+        else -> null
+    }
+
     fun callbackReceived(
         current: Experiment5ExecutionEntity,
         exitCode: Int?

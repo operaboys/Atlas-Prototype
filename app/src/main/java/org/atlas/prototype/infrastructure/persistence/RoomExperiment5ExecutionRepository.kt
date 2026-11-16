@@ -64,6 +64,14 @@ class RoomExperiment5ExecutionRepository(
         Experiment5ExecutionReadResult.Failed
     }
 
+    override suspend fun getNonTerminal(): List<Experiment5ExecutionEntity>? = try {
+        withContext(Dispatchers.IO) { executionDao.getNonTerminal() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     override suspend fun create(
         execution: Experiment5ExecutionEntity,
         event: AtlasEvent

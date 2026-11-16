@@ -11,6 +11,9 @@ sealed interface Experiment5ExecutionReadResult {
 }
 
 interface Experiment5ExecutionPersistence {
+    /** Returns unresolved projections, or null when the durable scan itself failed. */
+    suspend fun getNonTerminal(): List<Experiment5ExecutionEntity>? = emptyList()
+
     suspend fun get(executionId: String): Experiment5ExecutionReadResult
 
     suspend fun create(

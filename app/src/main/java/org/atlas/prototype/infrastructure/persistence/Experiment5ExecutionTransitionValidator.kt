@@ -157,6 +157,17 @@ object Experiment5ExecutionTransitionValidator {
         }
 
         return when (current to next) {
+            Experiment5ExecutionState.PREPARING to Experiment5ExecutionState.UNKNOWN ->
+                if (dispatch == Experiment5DispatchState.NOT_STARTED && exitCode == null) {
+                    ExpectedEvent(
+                        EventType.EXECUTION_PHASE_CHANGED,
+                        EventPhase.UNKNOWN,
+                        EventOutcome.UNKNOWN,
+                        ExecutionPhase.DISPATCHING,
+                        DispatchState.NOT_STARTED
+                    )
+                } else null
+
             Experiment5ExecutionState.PREPARING to Experiment5ExecutionState.DISPATCH_INTENT ->
                 if (dispatch == Experiment5DispatchState.NOT_STARTED && exitCode == null) {
                     ExpectedEvent(
