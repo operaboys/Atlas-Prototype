@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionDatabase
@@ -47,7 +48,7 @@ class AtlasPrototypeApplication : Application() {
         RoomExperiment5ExecutionRepository(experiment5Database)
     }
 
-    val experiment5DurableDispatchGate: Experiment5DurableDispatchGate by lazy {
+    internal val experiment5DurableDispatchGate: Experiment5DurableDispatchGate by lazy {
         Experiment5DurableDispatchGate(
             experiment5Persistence,
             Experiment5ExecutionTransitionReducer(),
