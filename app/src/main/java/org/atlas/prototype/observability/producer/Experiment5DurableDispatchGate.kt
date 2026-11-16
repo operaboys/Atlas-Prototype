@@ -73,7 +73,6 @@ internal class Experiment5DurableDispatchGate(
                 when (persistence.transition(current.revision, transition.execution, transition.event)) {
                     is Experiment5ExecutionCommitResult.Committed -> {
                         recovered++
-                        signalOutboxChanged()
                         true
                     }
                     else -> false
@@ -143,20 +142,22 @@ internal class Experiment5DurableDispatchGate(
                 )
             }
 
-            signalOutboxChanged()
             val intent = reducer.dispatchIntent(initial.execution)
-                ?: return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
-                    Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT,
-                    Experiment5ExecutionCommitResult.Failed
-                )
+                ?: run {
+                    signalOutboxChanged()
+                    return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                        Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT,
+                        Experiment5ExecutionCommitResult.Failed
+                    )
+                }
             val intentCommit = persistence.transition(1L, intent.execution, intent.event)
             if (intentCommit !is Experiment5ExecutionCommitResult.Committed) {
+                signalOutboxChanged()
                 return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
                     Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT, intentCommit
                 )
             }
 
-            signalOutboxChanged()
             val dispatchResult = try {
                 dispatch()
             } catch (error: Exception) {
@@ -167,12 +168,16 @@ internal class Experiment5DurableDispatchGate(
                 Experiment5DispatchResult.Accepted -> reducer.dispatchAccepted(intent.execution)
                 is Experiment5DispatchResult.Rejected ->
                     reducer.dispatchRejected(intent.execution, dispatchResult.securityRejection)
-            } ?: return@withLock Experiment5DurableDispatchResult.InvokedButNotRecorded(
-                dispatchResult, Experiment5ExecutionCommitResult.Failed
-            )
+            } ?: run {
+                signalOutboxChanged()
+                return@withLock Experiment5DurableDispatchResult.InvokedButNotRecorded(
+                    dispatchResult, Experiment5ExecutionCommitResult.Failed
+                )
+            }
 
             val finalCommit = persistence.transition(2L, finalTransition.execution, finalTransition.event)
             if (finalCommit !is Experiment5ExecutionCommitResult.Committed) {
+                signalOutboxChanged()
                 Experiment5DurableDispatchResult.InvokedButNotRecorded(dispatchResult, finalCommit)
             } else {
                 signalOutboxChanged()

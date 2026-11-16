@@ -98,6 +98,25 @@ class Experiment5DurableDispatchGateTest {
     }
 
     @Test
+    fun outboxDeliveryIsScheduledOnlyAfterDispatchOutcomeIsCommitted() = runBlocking {
+        val persistence = RecordingPersistence()
+        val operations = mutableListOf<String>()
+        val coordinator = Experiment5DurableDispatchGate(
+            persistence,
+            Experiment5ExecutionTransitionReducer(nowEpochMs = { 20_000L }),
+            onOutboxChanged = { operations += "schedule" }
+        )
+
+        val result = coordinator.dispatch(UUID.randomUUID()) {
+            assertTrue("Worker must not race the in-flight dispatch transaction", operations.isEmpty())
+            Experiment5DispatchResult.Accepted
+        }
+
+        assertTrue(result is Experiment5DurableDispatchResult.Completed)
+        assertEquals(listOf("schedule"), operations)
+    }
+
+    @Test
     fun initialPersistenceFailurePreventsDispatch() = runBlocking {
         val persistence = RecordingPersistence().apply { failCreate = true }
         var dispatchCount = 0
