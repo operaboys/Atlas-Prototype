@@ -6,10 +6,9 @@ import androidx.room.RoomDatabase
 /**
  * Isolated persistence boundary for Experiment 5 execution projection and Outbox.
  *
- * This database intentionally has no Application/bootstrap builder yet. Its production
- * filename is reserved here so any future wiring uses a distinct file from G2's
- * existing atlas-executions.db. Creating or opening it from Application remains a
- * separate explicitly approved step.
+ * AtlasPrototypeApplication owns a dedicated instance using DATABASE_NAME. This file
+ * remains separate from G2's existing atlas-executions.db and is never an alias for it.
+ * Tests supply disposable in-memory or temporary file-backed instances.
  */
 @Database(
     entities = [
