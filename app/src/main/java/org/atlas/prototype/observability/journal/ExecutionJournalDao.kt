@@ -28,6 +28,30 @@ interface ExecutionJournalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStreamState(state: JournalStreamStateEntity)
 
+    @Query("""
+        SELECT * FROM observability_journal_outbox_receipts
+        WHERE eventId = :eventId LIMIT 1
+    """)
+    suspend fun findOutboxReceiptByEventId(eventId: String): ExecutionJournalOutboxReceiptEntity?
+
+    @Query("""
+        SELECT * FROM observability_journal_outbox_receipts
+        WHERE executionId = :executionId AND outboxSequence = :outboxSequence LIMIT 1
+    """)
+    suspend fun findOutboxReceiptByExecutionAndSequence(
+        executionId: String,
+        outboxSequence: Long
+    ): ExecutionJournalOutboxReceiptEntity?
+
+    @Query("SELECT * FROM observability_journal_outbox_receipts")
+    suspend fun getAllOutboxReceipts(): List<ExecutionJournalOutboxReceiptEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutboxReceipt(receipt: ExecutionJournalOutboxReceiptEntity)
+
+    @Query("DELETE FROM observability_journal_outbox_receipts WHERE eventId = :eventId")
+    suspend fun deleteOutboxReceipt(eventId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: ExecutionJournalEntity)
 
@@ -76,6 +100,11 @@ interface ExecutionJournalDao {
               SELECT 1 FROM observability_journal_events AS events
               WHERE events.streamType = observability_journal_stream_state.streamType
                 AND events.streamId = observability_journal_stream_state.streamId
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM observability_journal_outbox_receipts AS receipts
+              WHERE receipts.executionId = observability_journal_stream_state.streamId
+                AND observability_journal_stream_state.streamType = 'EXECUTION'
           )
     """)
     suspend fun deleteInactiveStreamStates(cutoffEpochMs: Long): Int
