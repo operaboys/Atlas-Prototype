@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.atlas.prototype.observability.codec.AtlasEventCodec
 import org.atlas.prototype.observability.codec.DecodeResult
 import org.atlas.prototype.observability.codec.SafeEventSnapshot
@@ -107,7 +108,7 @@ class ExecutionOutboxDeliveryWorkerTest {
     }
 
     @Test
-    fun actualWorkerAppendsToJournalThenAcknowledgesOutboxRow() {
+    fun actualWorkerAppendsToJournalThenAcknowledgesOutboxRow() = runBlocking {
         val event = snapshot()
         seed(event)
 
@@ -117,10 +118,10 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
         assertNotNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
-    }
+        }
 
     @Test
-    fun existingIdenticalReceiptIsTreatedAsDuplicateAndAcknowledged() {
+    fun existingIdenticalReceiptIsTreatedAsDuplicateAndAcknowledged() = runBlocking {
         val event = snapshot()
         assertEquals(JournalAppendResult.Appended(1L), app.appendToJournal(AtlasEventCodec.encode(event), 1L))
         seed(event)
@@ -129,10 +130,10 @@ class ExecutionOutboxDeliveryWorkerTest {
 
         assertNull(app.experiment5Database.executionOutboxDao().get(event.event.eventId.toString()))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-    }
+        }
 
     @Test
-    fun permanentReceiptConflictBlocksStreamHeadAndHoldsLaterRows() {
+    fun permanentReceiptConflictBlocksStreamHeadAndHoldsLaterRows() = runBlocking {
         val first = snapshot()
         val conflicting = snapshot(
             executionId = first.event.executionId!!,
@@ -153,10 +154,10 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertEquals(ExecutionOutboxDeliveryState.PENDING.name,
             dao.getForExecution(first.event.executionId.toString()).single { it.sequence == 2L }.deliveryState)
         assertTrue(dao.getNextDeliverable(System.currentTimeMillis() + 60_000L, 10).isEmpty())
-    }
+        }
 
     @Test
-    fun transientJournalFailureSchedulesBoundedRetryAndKeepsOutboxRow() {
+    fun transientJournalFailureSchedulesBoundedRetryAndKeepsOutboxRow() = runBlocking {
         val event = snapshot()
         seed(event)
         app.appendInterceptor = { _, _ -> JournalAppendResult.Failed }
@@ -168,10 +169,10 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertEquals(1, row.attemptCount)
         assertEquals("JOURNAL_TEMPORARY_FAILURE", row.lastFailureCode)
         assertTrue(row.nextAttemptAtEpochMs - before in 119_000L..121_000L)
-    }
+        }
 
     @Test
-    fun cancellationAfterJournalCommitBeforeAckReplaysAsDuplicateWithoutLoss() {
+    fun cancellationAfterJournalCommitBeforeAckReplaysAsDuplicateWithoutLoss() = runBlocking {
         val event = snapshot()
         seed(event)
         var firstAttempt = true
@@ -194,10 +195,10 @@ class ExecutionOutboxDeliveryWorkerTest {
 
         assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-    }
+        }
 
     @Test
-    fun cancellationAfterAckLeavesHarmlessReceiptAndNextRunCleansIt() {
+    fun cancellationAfterAckLeavesHarmlessReceiptAndNextRunCleansIt() = runBlocking {
         val event = snapshot()
         seed(event)
         var firstCleanup = true
@@ -218,10 +219,10 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-    }
+        }
 
     @Test
-    fun pendingOutboxSurvivesDatabaseReopenAndIsDeliveredByNewWorkerInstance() {
+    fun pendingOutboxSurvivesDatabaseReopenAndIsDeliveredByNewWorkerInstance() = runBlocking {
         ownedDirectory = Files.createTempDirectory(app.cacheDir.toPath(), "outbox-worker-reopen").toFile()
         val event = snapshot()
         app.openFileDatabases(ownedDirectory!!)
@@ -235,10 +236,10 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertNull(app.experiment5Database.executionOutboxDao().get(event.event.eventId.toString()))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-    }
+        }
 
     @Test
-    fun concurrentWorkersDoNotLoseOrDuplicateJournalEvents() {
+    fun concurrentWorkersDoNotLoseOrDuplicateJournalEvents() = runBlocking {
         val executionId = UUID.randomUUID()
         val first = snapshot(executionId = executionId)
         val second = snapshot(executionId = executionId)
@@ -258,7 +259,7 @@ class ExecutionOutboxDeliveryWorkerTest {
             .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 1L))
         assertNotNull(app.journalDatabase.executionJournalDao()
             .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 2L))
-    }
+        }
 }
 
 /** A side-effect-free Application used only by this disposable Worker test harness. */
