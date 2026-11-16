@@ -112,7 +112,7 @@ class ExecutionOutboxDeliveryWorkerTest {
         val event = snapshot()
         seed(event)
 
-        assertTrue(runWorker() is ListenableWorker.Result.Success)
+        assertEquals(ListenableWorker.Result.success(), runWorker())
 
         val eventId = event.event.eventId.toString()
         assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
@@ -163,7 +163,7 @@ class ExecutionOutboxDeliveryWorkerTest {
         app.appendInterceptor = { _, _ -> JournalAppendResult.Failed }
         val before = System.currentTimeMillis()
 
-        assertTrue(runWorker(attempt = 2) is ListenableWorker.Result.Retry)
+        assertEquals(ListenableWorker.Result.retry(), runWorker(attempt = 2))
 
         val row = app.experiment5Database.executionOutboxDao().get(event.event.eventId.toString())!!
         assertEquals(1, row.attemptCount)
@@ -251,8 +251,8 @@ class ExecutionOutboxDeliveryWorkerTest {
         val firstResult = firstWorker.startWork()
         val secondResult = secondWorker.startWork()
 
-        assertTrue(firstResult.get(10, TimeUnit.SECONDS) is ListenableWorker.Result.Success)
-        assertTrue(secondResult.get(10, TimeUnit.SECONDS) is ListenableWorker.Result.Success)
+        assertEquals(ListenableWorker.Result.success(), firstResult.get(10, TimeUnit.SECONDS))
+        assertEquals(ListenableWorker.Result.success(), secondResult.get(10, TimeUnit.SECONDS))
         assertEquals(2, app.journalDatabase.executionJournalDao().countAll())
         assertEquals(0, app.experiment5Database.executionOutboxDao().countAll())
         assertNotNull(app.journalDatabase.executionJournalDao()
