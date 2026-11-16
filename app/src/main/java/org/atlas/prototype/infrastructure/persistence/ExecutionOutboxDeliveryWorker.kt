@@ -10,9 +10,15 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.atlas.prototype.AtlasPrototypeApplication
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import java.util.concurrent.TimeUnit
+
+/** Application boundary for delivering already-persisted diagnostics; never dispatches Termux. */
+internal interface ExecutionOutboxDeliveryDependencies {
+    val experiment5Database: Experiment5ExecutionDatabase
+    suspend fun appendOutboxEvent(encodedEvent: String, outboxSequence: Long): JournalAppendResult
+    suspend fun cleanupOrphanOutboxReceipts(existingOutboxEventIds: Set<String>): Int?
+}
 
 internal sealed interface OutboxDeliveryDecision {
     data object Acknowledge : OutboxDeliveryDecision
@@ -41,10 +47,10 @@ class ExecutionOutboxDeliveryWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val app = applicationContext as? AtlasPrototypeApplication ?: return Result.retry()
-        val runtime = app.observabilityRuntime ?: return Result.retry()
+        val dependencies = applicationContext as? ExecutionOutboxDeliveryDependencies
+            ?: return Result.retry()
         val database = try {
-            app.experiment5Database
+            dependencies.experiment5Database
         } catch (_: Exception) {
             return Result.retry()
         }
@@ -59,7 +65,7 @@ class ExecutionOutboxDeliveryWorker(
 
                 for (row in batch) {
                     val delivery = try {
-                        runtime.appendOutboxEvent(row.encodedEvent, row.sequence)
+                        dependencies.appendOutboxEvent(row.encodedEvent, row.sequence)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -82,7 +88,7 @@ class ExecutionOutboxDeliveryWorker(
                             val remainingIds = withContext(Dispatchers.IO) {
                                 outbox.getAllEventIds().toSet()
                             }
-                            runtime.cleanupOrphanOutboxReceipts(remainingIds)
+                            dependencies.cleanupOrphanOutboxReceipts(remainingIds)
                         }
 
                         is OutboxDeliveryDecision.Block ->
