@@ -64,7 +64,8 @@ class PrototypeObservabilityRuntime(
             JOURNAL_DATABASE_NAME
         ).addMigrations(
             ExecutionJournalMigrations.MIGRATION_1_2,
-            ExecutionJournalMigrations.MIGRATION_2_3
+            ExecutionJournalMigrations.MIGRATION_2_3,
+            ExecutionJournalMigrations.MIGRATION_3_4
         ).build()
         fileSink = FileDiagnosticSink(
             File(appContext.noBackupFilesDir, DIAGNOSTIC_DIRECTORY)
