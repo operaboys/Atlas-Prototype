@@ -428,6 +428,7 @@ class MainActivity : ComponentActivity() {
                 override fun runCommandPermissionGranted(): Boolean =
                     checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
                 override fun dispatch(): Experiment5DispatchResult {
+                    if (isFinishing || isDestroyed) return Experiment5DispatchResult.Rejected(false)
                     val intent = command ?: return Experiment5DispatchResult.Rejected(false)
                     Experiment5TimeoutMonitor.schedule(executionId, 30_000L)
                     return try {
@@ -451,6 +452,7 @@ class MainActivity : ComponentActivity() {
             },
             app.experiment5DurableDispatchGate
         )
+        if (isFinishing || isDestroyed) return
         when (result) {
             Experiment5ExecutionResult.Accepted ->
                 output = "Sending command. Result files will be written to: " + resultDirectory
@@ -483,8 +485,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
     }
 
     @Suppress("DEPRECATION")
