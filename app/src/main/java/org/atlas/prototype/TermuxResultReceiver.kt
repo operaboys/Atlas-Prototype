@@ -26,7 +26,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
                 Experiment5Telemetry.producer.executionFinished(executionId, null)
             } else {
                 val pendingResult = goAsync()
-                persistCallback(app, pendingResult, executionId, resultRecognized = false, exitCode = null)
+                persistCallback(app, pendingResult, executionId, exitCode = null)
             }
             PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
             return
@@ -102,7 +102,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
             Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
         } else {
             val pendingResult = goAsync()
-            persistCallback(app, pendingResult, executionId, resultRecognized, exitCode)
+            persistCallback(app, pendingResult, executionId, exitCode)
         }
         PrototypeResultStore.publish(display)
     }
@@ -111,7 +111,6 @@ class TermuxResultReceiver : BroadcastReceiver() {
         app: AtlasPrototypeApplication,
         pendingResult: BroadcastReceiver.PendingResult,
         executionId: UUID,
-        resultRecognized: Boolean,
         exitCode: Int?
     ) {
         app.persistenceScope.launch {
