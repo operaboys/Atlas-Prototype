@@ -1,7 +1,6 @@
 package org.atlas.prototype.infrastructure.persistence
 
 import android.content.Context
-import androidx.room.Room
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -42,14 +41,10 @@ class ExecutionOutboxDeliveryWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val app = applicationContext as? AtlasPrototypeApplication ?: return Result.failure()
+        val app = applicationContext as? AtlasPrototypeApplication ?: return Result.retry()
         val runtime = app.observabilityRuntime ?: return Result.retry()
         val database = try {
-            Room.databaseBuilder(
-                applicationContext,
-                Experiment5ExecutionDatabase::class.java,
-                Experiment5ExecutionDatabase.DATABASE_NAME
-            ).build()
+            app.experiment5Database
         } catch (_: Exception) {
             return Result.retry()
         }
@@ -124,8 +119,6 @@ class ExecutionOutboxDeliveryWorker(
             throw cancelled
         } catch (_: Exception) {
             return Result.retry()
-        } finally {
-            database.close()
         }
     }
 
