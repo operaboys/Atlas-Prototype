@@ -94,7 +94,7 @@ class Experiment5OutboxCapacityTest {
             .persistenceResult as Experiment5ExecutionCommitResult.Rejected
         assertEquals(Experiment5ExecutionCommitRejection.OUTBOX_CAPACITY_EXHAUSTED, rejection.reason)
         assertNull(database.experiment5ExecutionDao().get(id.toString()))
-        assertEquals(252, database.executionOutboxDao().countAll())
+        assertEquals(251, database.executionOutboxDao().countAll())
     }
 
     @Test fun exactReservedByteBoundaryAllowsNewExecution() = runBlocking {
