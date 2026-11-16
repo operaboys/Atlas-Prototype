@@ -153,7 +153,8 @@ class ExecutionJournalMigrationTest {
         Room.databaseBuilder(context, ExecutionJournalDatabase::class.java, file.absolutePath)
             .addMigrations(
                 ExecutionJournalMigrations.MIGRATION_1_2,
-                ExecutionJournalMigrations.MIGRATION_2_3
+                ExecutionJournalMigrations.MIGRATION_2_3,
+                ExecutionJournalMigrations.MIGRATION_3_4
             )
             .allowMainThreadQueries()
             .build()
@@ -207,7 +208,7 @@ class ExecutionJournalMigrationTest {
 
             val db = openDatabase(file)
             try {
-                assertEquals(3, db.openHelper.writableDatabase.version)
+                assertEquals(4, db.openHelper.writableDatabase.version)
                 assertEquals(2, db.executionJournalDao().countAll())
                 val firstRow = db.executionJournalDao().findByEventId(first.event.eventId.toString())!!
                 val secondRow = db.executionJournalDao().findByEventId(second.event.eventId.toString())!!
