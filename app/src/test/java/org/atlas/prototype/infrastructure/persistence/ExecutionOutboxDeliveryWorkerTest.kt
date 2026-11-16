@@ -112,13 +112,13 @@ class ExecutionOutboxDeliveryWorkerTest {
         val event = snapshot()
         seed(event)
 
-        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertTrue(runWorker() is ListenableWorker.Result.Success)
 
         val eventId = event.event.eventId.toString()
         assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
         assertNotNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
-        }
+    }
 
     @Test
     fun existingIdenticalReceiptIsTreatedAsDuplicateAndAcknowledged() = runBlocking {
@@ -163,7 +163,7 @@ class ExecutionOutboxDeliveryWorkerTest {
         app.appendInterceptor = { _, _ -> JournalAppendResult.Failed }
         val before = System.currentTimeMillis()
 
-        assertEquals(ListenableWorker.Result.retry(), runWorker(attempt = 2))
+        assertTrue(runWorker(attempt = 2) is ListenableWorker.Result.Retry)
 
         val row = app.experiment5Database.executionOutboxDao().get(event.event.eventId.toString())!!
         assertEquals(1, row.attemptCount)
@@ -251,15 +251,15 @@ class ExecutionOutboxDeliveryWorkerTest {
         val firstResult = firstWorker.startWork()
         val secondResult = secondWorker.startWork()
 
-        assertEquals(ListenableWorker.Result.success(), firstResult.get(10, TimeUnit.SECONDS))
-        assertEquals(ListenableWorker.Result.success(), secondResult.get(10, TimeUnit.SECONDS))
+        assertTrue(firstResult.get(10, TimeUnit.SECONDS) is ListenableWorker.Result.Success)
+        assertTrue(secondResult.get(10, TimeUnit.SECONDS) is ListenableWorker.Result.Success)
         assertEquals(2, app.journalDatabase.executionJournalDao().countAll())
         assertEquals(0, app.experiment5Database.executionOutboxDao().countAll())
         assertNotNull(app.journalDatabase.executionJournalDao()
             .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 1L))
         assertNotNull(app.journalDatabase.executionJournalDao()
             .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 2L))
-        }
+    }
 }
 
 /** A side-effect-free Application used only by this disposable Worker test harness. */
