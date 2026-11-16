@@ -42,6 +42,31 @@ class Experiment5ExecutionTransitionReducerTest {
     }
 
     @Test
+    fun callbackBeforeTimeoutMakesLaterTimeoutACompleteNoOp() {
+        val initial = reducer.initial(UUID.randomUUID())
+        val intent = reducer.dispatchIntent(initial.execution)!!
+        val dispatched = reducer.dispatchAccepted(intent.execution)!!
+        val callback = reducer.callbackReceived(dispatched.execution, exitCode = null)!!
+
+        assertNull(Experiment5ExecutionTransitionValidator.validate(dispatched.execution, callback.execution, callback.event))
+        assertEquals("ACKNOWLEDGED", callback.execution.dispatchState)
+        assertNull(reducer.timedOut(callback.execution, timeoutMs = 30_000L))
+    }
+
+    @Test
+    fun callbackWithAuthoritativeExitCodeCompletesImmediately() {
+        val initial = reducer.initial(UUID.randomUUID())
+        val intent = reducer.dispatchIntent(initial.execution)!!
+        val dispatched = reducer.dispatchAccepted(intent.execution)!!
+        val callback = reducer.callbackReceived(dispatched.execution, exitCode = 0)!!
+
+        assertNull(Experiment5ExecutionTransitionValidator.validate(dispatched.execution, callback.execution, callback.event))
+        assertEquals(Experiment5ExecutionState.SUCCEEDED.name, callback.execution.state)
+        assertEquals(0, callback.execution.exitCode)
+        assertNull(reducer.timedOut(callback.execution, timeoutMs = 30_000L))
+    }
+
+    @Test
     fun callbackAfterTimeoutAcknowledgesWithoutRegressingUnknown() {
         val initial = reducer.initial(UUID.randomUUID())
         val intent = reducer.dispatchIntent(initial.execution)!!
