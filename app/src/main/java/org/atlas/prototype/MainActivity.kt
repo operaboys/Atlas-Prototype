@@ -214,7 +214,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val app = application as? AtlasPrototypeApplication
         Experiment5TimeoutMonitor.attach { executionId ->
             val recovered = recoverLatestResult(silent = true)
             if (!recovered && prefs.getString("latest_execution_id", null) == executionId.toString()) {
