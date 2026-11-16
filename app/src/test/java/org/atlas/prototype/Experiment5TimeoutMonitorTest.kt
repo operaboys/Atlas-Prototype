@@ -29,6 +29,7 @@ class Experiment5TimeoutMonitorTest {
     @After
     fun resetMonitor() {
         Experiment5TimeoutMonitor.detach()
+        Experiment5TimeoutMonitor.setTimeoutRecorder(null)
         Experiment5TimeoutMonitor.cancelPending()
         Experiment5Telemetry.producer = Experiment5EventProducer()
     }
@@ -69,13 +70,11 @@ class Experiment5TimeoutMonitorTest {
         var recordedId: UUID? = null
         var recordedTimeout: Long? = null
 
-        Experiment5TimeoutMonitor.attach(
-            observer = { false },
-            onTimeout = { executionId, timeoutMs ->
-                recordedId = executionId
-                recordedTimeout = timeoutMs
-            }
-        )
+        Experiment5TimeoutMonitor.setTimeoutRecorder { executionId, timeoutMs ->
+            recordedId = executionId
+            recordedTimeout = timeoutMs
+        }
+        Experiment5TimeoutMonitor.attach { false }
         Experiment5TimeoutMonitor.schedule(id, 1_000L)
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 

@@ -215,27 +215,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val app = application as? AtlasPrototypeApplication
-        Experiment5TimeoutMonitor.attach(
-            observer = { executionId ->
-                val recovered = recoverLatestResult(silent = true)
-                if (!recovered && prefs.getString("latest_execution_id", null) == executionId.toString()) {
-                    running = false
-                    if (output.startsWith("Sending command")) {
-                        output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
-                    }
-                }
-                recovered
-            },
-            onTimeout = { executionId, timeoutMs ->
-                if (app != null) {
-                    app.persistenceScope.launch {
-                        app.experiment5DurableDispatchGate.timedOut(executionId, timeoutMs)
-                    }
-                } else {
-                    Experiment5Telemetry.producer.timedOut(executionId, timeoutMs)
+        Experiment5TimeoutMonitor.attach { executionId ->
+            val recovered = recoverLatestResult(silent = true)
+            if (!recovered && prefs.getString("latest_execution_id", null) == executionId.toString()) {
+                running = false
+                if (output.startsWith("Sending command")) {
+                    output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
                 }
             }
-        )
+            recovered
+        }
         val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
         if (observabilityRuntime != null) observabilityRuntime.foregroundObserved()
         else Experiment5Telemetry.producer.foregroundObserved()

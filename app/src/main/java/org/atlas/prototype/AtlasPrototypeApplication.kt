@@ -71,6 +71,30 @@ class AtlasPrototypeApplication : Application() {
             }
         }
 
+        Experiment5TimeoutMonitor.setTimeoutRecorder { executionId, timeoutMs ->
+            persistenceScope.launch {
+                val completed = try {
+                    TermuxResultFiles.inspectCompleted(this@AtlasPrototypeApplication, executionId.toString())
+                } catch (error: Exception) {
+                    observabilityRuntime?.producer?.diagnosticError(
+                        executionId,
+                        org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                        error,
+                        org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
+                        retryable = true
+                    )
+                    null
+                }
+                if (completed != null &&
+                    completed.inspection.authoritativeOutcome != TermuxResultOutcome.UNKNOWN
+                ) {
+                    experiment5DurableDispatchGate.resultFileRecovered(executionId, completed.inspection)
+                } else {
+                    experiment5DurableDispatchGate.timedOut(executionId, timeoutMs)
+                }
+            }
+        }
+
 
         databaseExecutor.execute {
             try {
@@ -107,6 +131,7 @@ class AtlasPrototypeApplication : Application() {
     }
 
     override fun onTerminate() {
+        Experiment5TimeoutMonitor.setTimeoutRecorder(null)
         executionScope.cancel()
         persistenceScope.cancel()
         databaseExecutor.shutdown()

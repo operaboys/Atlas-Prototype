@@ -19,20 +19,16 @@ internal object Experiment5TimeoutMonitor {
     private var timeoutRecorder: ((UUID, Long) -> Unit)? = null
 
     fun attach(observer: (UUID) -> Boolean) {
-        attach(observer, null)
+        timeoutObserver = observer
     }
 
-    fun attach(
-        observer: (UUID) -> Boolean,
-        onTimeout: ((UUID, Long) -> Unit)?
-    ) {
-        timeoutObserver = observer
+    /** Application-owned recorder survives Activity stop/recreation. */
+    fun setTimeoutRecorder(onTimeout: ((UUID, Long) -> Unit)?) {
         timeoutRecorder = onTimeout
     }
 
     fun detach() {
         timeoutObserver = null
-        timeoutRecorder = null
     }
 
     fun schedule(executionId: UUID, timeoutMs: Long) {
