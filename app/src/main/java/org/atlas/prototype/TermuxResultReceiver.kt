@@ -17,11 +17,17 @@ class TermuxResultReceiver : BroadcastReceiver() {
             PrototypeResultStore.publish("Termux callback received without a valid execution identifier.")
             return
         }
+        val app = context.applicationContext as? AtlasPrototypeApplication
         val root = intent.extras
         if (root == null) {
-            val pendingResult = goAsync()
-            val app = context.applicationContext as? AtlasPrototypeApplication
-            persistCallback(app, pendingResult, executionId, resultRecognized = false, exitCode = null)
+            if (app == null) {
+                // Direct Robolectric invocation has no framework PendingResult.
+                Experiment5Telemetry.producer.callbackReceived(executionId, false, null)
+                Experiment5Telemetry.producer.executionFinished(executionId, null)
+            } else {
+                val pendingResult = goAsync()
+                persistCallback(app, pendingResult, executionId, resultRecognized = false, exitCode = null)
+            }
             PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
             return
         }
@@ -89,26 +95,25 @@ class TermuxResultReceiver : BroadcastReceiver() {
         // A callback receipt without an authoritative exit code is not terminal.
         // Keep timeout observation alive so its recovery attempt still runs.
         if (exitCode != null) Experiment5TimeoutMonitor.cancel(executionId)
-        val pendingResult = goAsync()
-        val app = context.applicationContext as? AtlasPrototypeApplication
-        persistCallback(app, pendingResult, executionId, resultRecognized, exitCode)
+        if (app == null) {
+            // Direct Robolectric invocation has no framework PendingResult.
+            // Preserve the legacy telemetry fallback without entering the async receiver lifecycle.
+            Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized, exitCode)
+            Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
+        } else {
+            val pendingResult = goAsync()
+            persistCallback(app, pendingResult, executionId, resultRecognized, exitCode)
+        }
         PrototypeResultStore.publish(display)
     }
 
     private fun persistCallback(
-        app: AtlasPrototypeApplication?,
+        app: AtlasPrototypeApplication,
         pendingResult: BroadcastReceiver.PendingResult,
         executionId: UUID,
         resultRecognized: Boolean,
         exitCode: Int?
     ) {
-        if (app == null) {
-            // Robolectric/standalone receiver fallback; production always uses the durable Application gate.
-            Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized, exitCode)
-            Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
-            pendingResult.finish()
-            return
-        }
         app.persistenceScope.launch {
             try {
                 app.experiment5DurableDispatchGate.callbackReceived(executionId, exitCode)
