@@ -83,12 +83,6 @@ class ExecutionOutboxDeliveryWorker(
                                 }
                                 if (stillPending) return Result.retry()
                             }
-                            // Cleanup follows acknowledgement and uses a fresh, complete
-                            // Outbox-ID snapshot. Stale receipts are harmless if cleanup fails.
-                            val remainingIds = withContext(Dispatchers.IO) {
-                                outbox.getAllEventIds().toSet()
-                            }
-                            dependencies.cleanupOrphanOutboxReceipts(remainingIds)
                         }
 
                         is OutboxDeliveryDecision.Block ->
@@ -119,6 +113,15 @@ class ExecutionOutboxDeliveryWorker(
                         }
                     }
                 }
+            }
+            // Run cleanup even when the queue is empty. If the process died after an
+            // Outbox acknowledgement but before cleanup, the next Worker invocation can
+            // still remove the now-orphaned receipt.
+            val remainingIds = withContext(Dispatchers.IO) {
+                outbox.getAllEventIds().toSet()
+            }
+            if (dependencies.cleanupOrphanOutboxReceipts(remainingIds) == null) {
+                return Result.retry()
             }
             return Result.success()
         } catch (cancelled: CancellationException) {
