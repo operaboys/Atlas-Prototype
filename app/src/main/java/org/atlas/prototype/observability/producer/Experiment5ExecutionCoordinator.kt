@@ -21,6 +21,13 @@ internal sealed interface Experiment5DispatchResult {
 internal sealed interface Experiment5ExecutionResult {
     data object Accepted : Experiment5ExecutionResult
     data class Rejected(val failure: Experiment5PreflightFailure) : Experiment5ExecutionResult
+    data class DurableBlocked(
+        val stage: Experiment5DurableDispatchResult.Stage,
+        val persistenceResult: org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult
+    ) : Experiment5ExecutionResult
+    data class InvokedButNotRecorded(
+        val dispatchResult: Experiment5DispatchResult
+    ) : Experiment5ExecutionResult
 }
 
 /**
@@ -89,6 +96,65 @@ internal class Experiment5ExecutionCoordinator(
                 }
                 producer.dispatchRejected(executionId, securityRejection = dispatch.securityRejection)
                 Experiment5ExecutionResult.Rejected(failure)
+            }
+        }
+    }
+
+    suspend fun executeDurably(
+        executionId: UUID,
+        steps: Experiment5ExecutionSteps,
+        gate: Experiment5DurableDispatchGate
+    ): Experiment5ExecutionResult {
+        if (!safely { steps.resultFolderConfigured() }) {
+            return reject(executionId, Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED)
+        }
+
+        val termuxAvailable = safely { steps.termuxInstalled() }
+        producer.termuxInstalled(executionId, available = termuxAvailable)
+        if (!termuxAvailable) {
+            return reject(executionId, Experiment5PreflightFailure.TERMUX_NOT_INSTALLED)
+        }
+
+        if (!safely { steps.prepareResultDirectory() }) {
+            return reject(executionId, Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED)
+        }
+
+        val serviceAvailable = safely { steps.runCommandServiceAvailable() }
+        producer.runCommandServiceAvailable(executionId, available = serviceAvailable)
+        if (!serviceAvailable) {
+            return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE)
+        }
+
+        val permissionGranted = safely { steps.runCommandPermissionGranted() }
+        producer.runCommandPermissionGranted(executionId, granted = permissionGranted)
+        if (!permissionGranted) {
+            return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED)
+        }
+
+        return when (val durable = gate.dispatch(executionId) { steps.dispatch() }) {
+            is Experiment5DurableDispatchResult.Completed -> when (val dispatch = durable.dispatchResult) {
+                Experiment5DispatchResult.Accepted -> Experiment5ExecutionResult.Accepted
+                is Experiment5DispatchResult.Rejected -> Experiment5ExecutionResult.Rejected(
+                    if (dispatch.securityRejection) Experiment5PreflightFailure.DISPATCH_SECURITY_REJECTED
+                    else Experiment5PreflightFailure.DISPATCH_REJECTED
+                )
+            }
+            is Experiment5DurableDispatchResult.BlockedBeforeDispatch -> {
+                producer.preparationRejected(
+                    executionId,
+                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED
+                )
+                Experiment5ExecutionResult.DurableBlocked(durable.stage, durable.persistenceResult)
+            }
+            is Experiment5DurableDispatchResult.InvokedButNotRecorded -> {
+                producer.diagnosticError(
+                    executionId,
+                    org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                    IllegalStateException("Dispatch was invoked but its final durable projection was not committed"),
+                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED,
+                    retryable = true
+                )
+                Experiment5ExecutionResult.InvokedButNotRecorded(durable.dispatchResult)
             }
         }
     }

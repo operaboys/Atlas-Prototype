@@ -342,11 +342,28 @@ class MainActivity : ComponentActivity() {
             output = "An Experiment 5 execution is still pending. Wait for its callback or timeout recovery before starting another."
             return
         }
+        val app = application as? AtlasPrototypeApplication
+        if (app == null) {
+            output = "Durable execution storage is unavailable. No Termux command was sent."
+            return
+        }
         val executionId = UUID.randomUUID()
+        app.executionScope.launch {
+            executeTestCommand(executionId, app, background, useStdin, expectedFailure)
+        }
+    }
+
+    private suspend fun executeTestCommand(
+        executionId: UUID,
+        app: AtlasPrototypeApplication,
+        background: Boolean,
+        useStdin: Boolean,
+        expectedFailure: Boolean
+    ) {
         var resultDirectory: String? = null
         var command: Intent? = null
         var dispatchException: Exception? = null
-        val result = Experiment5ExecutionCoordinator(Experiment5Telemetry.producer).execute(
+        val result = Experiment5ExecutionCoordinator(Experiment5Telemetry.producer).executeDurably(
             executionId,
             object : Experiment5ExecutionSteps {
                 override fun resultFolderConfigured(): Boolean =
@@ -431,11 +448,20 @@ class MainActivity : ComponentActivity() {
                         Experiment5DispatchResult.Rejected(e is SecurityException)
                     }
                 }
-            }
+            },
+            app.experiment5DurableDispatchGate
         )
         when (result) {
             Experiment5ExecutionResult.Accepted ->
                 output = "Sending command. Result files will be written to: " + resultDirectory
+            is Experiment5ExecutionResult.DurableBlocked -> {
+                running = false
+                output = "No Termux command was sent because durable execution recording failed before dispatch (${result.stage})."
+            }
+            is Experiment5ExecutionResult.InvokedButNotRecorded -> {
+                running = true
+                output = "Android dispatch was invoked, but its final durable record failed. Outcome is uncertain; do not retry this command. Wait for callback or result-file recovery."
+            }
             is Experiment5ExecutionResult.Rejected -> {
                 running = false
                 output = when (result.failure) {
@@ -457,6 +483,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
     }
 
     @Suppress("DEPRECATION")

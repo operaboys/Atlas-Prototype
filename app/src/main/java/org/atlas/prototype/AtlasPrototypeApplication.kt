@@ -3,6 +3,10 @@ package org.atlas.prototype
 import android.app.Application
 import androidx.room.Room
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionDatabase
@@ -14,6 +18,7 @@ import org.atlas.prototype.observability.producer.Experiment5ExecutionTransition
 import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 
 class AtlasPrototypeApplication : Application() {
+    val executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val databaseExecutor = Executors.newSingleThreadExecutor()
 
     val executionDatabase: AtlasExecutionDatabase by lazy {
@@ -101,6 +106,7 @@ class AtlasPrototypeApplication : Application() {
     }
 
     override fun onTerminate() {
+        executionScope.cancel()
         databaseExecutor.shutdown()
         observabilityRuntime?.close()
         executionDatabase.close()
