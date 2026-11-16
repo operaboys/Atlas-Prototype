@@ -259,6 +259,6 @@ class RoomExperiment5ExecutionRepository(
         const val MAX_OUTBOX_BYTES = 4L * 1024L * 1024L
         const val MAX_ENCODED_EVENT_BYTES = 32 * 1024
         const val RESERVED_ROWS = 6
-        const val RESERVED_BYTES = RESERVED_ROWS.toLong() * MAX_ENCODED_EVENT_BYTES
+        const val RESERVED_BYTES = 6L * 32L * 1024L
     }
 }
