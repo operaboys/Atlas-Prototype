@@ -481,7 +481,7 @@ class MainActivity : ComponentActivity() {
             }
             is Experiment5ExecutionResult.InvokedButNotRecorded -> {
                 running = true
-                output = "Android dispatch was invoked, but its final durable record failed. Outcome is uncertain; do not retry this command. Wait for callback or result-file recovery."
+                output = "Dispatch was attempted, but its final durable record failed. Treat the outcome as uncertain; do not retry this command. Wait for callback or result-file recovery."
             }
             is Experiment5ExecutionResult.Rejected -> {
                 running = false

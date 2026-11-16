@@ -1,5 +1,6 @@
 package org.atlas.prototype.observability.producer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult
@@ -160,6 +161,8 @@ internal class Experiment5DurableDispatchGate(
 
             val dispatchResult = try {
                 dispatch()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 Experiment5DispatchResult.Rejected(securityRejection = error is SecurityException)
             }
