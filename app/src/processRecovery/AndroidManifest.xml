@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission
+        android:name="com.termux.permission.RUN_COMMAND"
+        tools:node="remove" />
+
+    <application
+        android:name="org.atlas.prototype.testing.ProcessRecoveryTestApplication"
+        tools:replace="android:name">
+
+        <activity
+            android:name="org.atlas.prototype.MainActivity"
+            tools:node="remove" />
+
+        <receiver
+            android:name="org.atlas.prototype.TermuxResultReceiver"
+            tools:node="remove" />
+    </application>
+</manifest>
