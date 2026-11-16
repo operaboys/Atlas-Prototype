@@ -9,8 +9,12 @@ import androidx.room.TypeConverters
  * AtlasExecutionDatabase and has no production builder or application wiring.
  */
 @Database(
-    entities = [ExecutionJournalEntity::class, JournalStreamStateEntity::class],
-    version = 3,
+    entities = [
+        ExecutionJournalEntity::class,
+        JournalStreamStateEntity::class,
+        ExecutionJournalOutboxReceiptEntity::class
+    ],
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(JournalConverters::class)
