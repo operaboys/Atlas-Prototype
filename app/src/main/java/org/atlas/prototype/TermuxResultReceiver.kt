@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.atlas.prototype.observability.producer.Experiment5Telemetry
 import java.util.UUID
 
 class TermuxResultReceiver : BroadcastReceiver() {
@@ -16,11 +17,11 @@ class TermuxResultReceiver : BroadcastReceiver() {
             PrototypeResultStore.publish("Termux callback received without a valid execution identifier.")
             return
         }
-        val pendingResult = goAsync()
-        val app = context.applicationContext as? AtlasPrototypeApplication
         val root = intent.extras
         if (root == null) {
-            persistCallback(app, pendingResult, executionId, exitCode = null)
+            val pendingResult = goAsync()
+            val app = context.applicationContext as? AtlasPrototypeApplication
+            persistCallback(app, pendingResult, executionId, resultRecognized = false, exitCode = null)
             PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
             return
         }
@@ -88,7 +89,9 @@ class TermuxResultReceiver : BroadcastReceiver() {
         // A callback receipt without an authoritative exit code is not terminal.
         // Keep timeout observation alive so its recovery attempt still runs.
         if (exitCode != null) Experiment5TimeoutMonitor.cancel(executionId)
-        persistCallback(app, pendingResult, executionId, exitCode)
+        val pendingResult = goAsync()
+        val app = context.applicationContext as? AtlasPrototypeApplication
+        persistCallback(app, pendingResult, executionId, resultRecognized, exitCode)
         PrototypeResultStore.publish(display)
     }
 
@@ -96,9 +99,13 @@ class TermuxResultReceiver : BroadcastReceiver() {
         app: AtlasPrototypeApplication?,
         pendingResult: BroadcastReceiver.PendingResult,
         executionId: UUID,
+        resultRecognized: Boolean,
         exitCode: Int?
     ) {
         if (app == null) {
+            // Robolectric/standalone receiver fallback; production always uses the durable Application gate.
+            Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized, exitCode)
+            Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
             pendingResult.finish()
             return
         }

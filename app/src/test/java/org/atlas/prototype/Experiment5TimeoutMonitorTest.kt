@@ -63,6 +63,28 @@ class Experiment5TimeoutMonitorTest {
     }
 
     @Test
+    fun durableTimeoutRecorderReplacesLegacyTimeoutEmission() {
+        installProducer()
+        val id = UUID.randomUUID()
+        var recordedId: UUID? = null
+        var recordedTimeout: Long? = null
+
+        Experiment5TimeoutMonitor.attach(
+            observer = { false },
+            onTimeout = { executionId, timeoutMs ->
+                recordedId = executionId
+                recordedTimeout = timeoutMs
+            }
+        )
+        Experiment5TimeoutMonitor.schedule(id, 1_000L)
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+
+        assertEquals(id, recordedId)
+        assertEquals(1_000L, recordedTimeout)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun matchingCallbackCancellationPreventsTimeoutButDoesNotCancelAnotherExecution() {
         installProducer()
         val first = UUID.randomUUID()

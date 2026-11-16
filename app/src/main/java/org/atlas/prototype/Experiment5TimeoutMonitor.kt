@@ -18,9 +18,13 @@ internal object Experiment5TimeoutMonitor {
     private var timeoutObserver: ((UUID) -> Boolean)? = null
     private var timeoutRecorder: ((UUID, Long) -> Unit)? = null
 
+    fun attach(observer: (UUID) -> Boolean) {
+        attach(observer, null)
+    }
+
     fun attach(
         observer: (UUID) -> Boolean,
-        onTimeout: ((UUID, Long) -> Unit)? = null
+        onTimeout: ((UUID, Long) -> Unit)?
     ) {
         timeoutObserver = observer
         timeoutRecorder = onTimeout
