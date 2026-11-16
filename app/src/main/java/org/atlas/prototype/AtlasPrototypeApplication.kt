@@ -19,6 +19,7 @@ import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 
 class AtlasPrototypeApplication : Application() {
     val executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val databaseExecutor = Executors.newSingleThreadExecutor()
 
     val executionDatabase: AtlasExecutionDatabase by lazy {
@@ -107,6 +108,7 @@ class AtlasPrototypeApplication : Application() {
 
     override fun onTerminate() {
         executionScope.cancel()
+        persistenceScope.cancel()
         databaseExecutor.shutdown()
         observabilityRuntime?.close()
         executionDatabase.close()

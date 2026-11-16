@@ -4,7 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import org.atlas.prototype.observability.producer.Experiment5Telemetry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 class TermuxResultReceiver : BroadcastReceiver() {
@@ -15,9 +16,11 @@ class TermuxResultReceiver : BroadcastReceiver() {
             PrototypeResultStore.publish("Termux callback received without a valid execution identifier.")
             return
         }
+        val pendingResult = goAsync()
+        val app = context.applicationContext as? AtlasPrototypeApplication
         val root = intent.extras
         if (root == null) {
-            Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized = false, exitCode = null)
+            persistCallback(app, pendingResult, executionId, exitCode = null)
             PrototypeResultStore.publish("Termux callback received without result data. Tap Copy debug log and share it for diagnosis.")
             return
         }
@@ -85,9 +88,37 @@ class TermuxResultReceiver : BroadcastReceiver() {
         // A callback receipt without an authoritative exit code is not terminal.
         // Keep timeout observation alive so its recovery attempt still runs.
         if (exitCode != null) Experiment5TimeoutMonitor.cancel(executionId)
-        Experiment5Telemetry.producer.callbackReceived(executionId, resultRecognized, exitCode)
-        Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
+        persistCallback(app, pendingResult, executionId, exitCode)
         PrototypeResultStore.publish(display)
+    }
+
+    private fun persistCallback(
+        app: AtlasPrototypeApplication?,
+        pendingResult: BroadcastReceiver.PendingResult,
+        executionId: UUID,
+        exitCode: Int?
+    ) {
+        if (app == null) {
+            pendingResult.finish()
+            return
+        }
+        app.persistenceScope.launch {
+            try {
+                app.experiment5DurableDispatchGate.callbackReceived(executionId, exitCode)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                app.observabilityRuntime?.producer?.diagnosticError(
+                    executionId,
+                    org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                    error,
+                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED,
+                    retryable = true
+                )
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 

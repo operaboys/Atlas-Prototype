@@ -16,13 +16,19 @@ internal object Experiment5TimeoutMonitor {
     private var pendingExecutionId: UUID? = null
     private var pendingRunnable: Runnable? = null
     private var timeoutObserver: ((UUID) -> Boolean)? = null
+    private var timeoutRecorder: ((UUID, Long) -> Unit)? = null
 
-    fun attach(observer: (UUID) -> Boolean) {
+    fun attach(
+        observer: (UUID) -> Boolean,
+        onTimeout: ((UUID, Long) -> Unit)? = null
+    ) {
         timeoutObserver = observer
+        timeoutRecorder = onTimeout
     }
 
     fun detach() {
         timeoutObserver = null
+        timeoutRecorder = null
     }
 
     fun schedule(executionId: UUID, timeoutMs: Long) {
@@ -35,7 +41,12 @@ internal object Experiment5TimeoutMonitor {
             val recovered = runCatching { timeoutObserver?.invoke(executionId) ?: false }
                 .getOrDefault(false)
             if (!recovered) {
-                Experiment5Telemetry.producer.timedOut(executionId, timeoutMs)
+                val recorder = timeoutRecorder
+                if (recorder != null) {
+                    runCatching { recorder(executionId, timeoutMs) }
+                } else {
+                    Experiment5Telemetry.producer.timedOut(executionId, timeoutMs)
+                }
             }
         }
         pendingRunnable = runnable

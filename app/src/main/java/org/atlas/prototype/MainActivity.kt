@@ -214,16 +214,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Experiment5TimeoutMonitor.attach { executionId ->
-            val recovered = recoverLatestResult(silent = true)
-            if (!recovered && prefs.getString("latest_execution_id", null) == executionId.toString()) {
-                running = false
-                if (output.startsWith("Sending command")) {
-                    output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
+        val app = application as? AtlasPrototypeApplication
+        Experiment5TimeoutMonitor.attach(
+            observer = { executionId ->
+                val recovered = recoverLatestResult(silent = true)
+                if (!recovered && prefs.getString("latest_execution_id", null) == executionId.toString()) {
+                    running = false
+                    if (output.startsWith("Sending command")) {
+                        output = "No callback or result file received within 30 seconds. Outcome remains UNKNOWN."
+                    }
+                }
+                recovered
+            },
+            onTimeout = { executionId, timeoutMs ->
+                if (app != null) {
+                    app.persistenceScope.launch {
+                        app.experiment5DurableDispatchGate.timedOut(executionId, timeoutMs)
+                    }
+                } else {
+                    Experiment5Telemetry.producer.timedOut(executionId, timeoutMs)
                 }
             }
-            recovered
-        }
+        )
         val observabilityRuntime = (application as? AtlasPrototypeApplication)?.observabilityRuntime
         if (observabilityRuntime != null) observabilityRuntime.foregroundObserved()
         else Experiment5Telemetry.producer.foregroundObserved()
@@ -264,13 +276,20 @@ class MainActivity : ComponentActivity() {
         val id = prefs.getString("latest_execution_id", null) ?: return false
         val executionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return false
         try {
-            val recovered = TermuxResultFiles.readCompleted(this, id)
+            val recovered = TermuxResultFiles.inspectCompleted(this, id)
             if (recovered != null) {
-                if (!silent) output = recovered
-                running = false
-                Experiment5TimeoutMonitor.cancel(executionId)
-                Experiment5Telemetry.producer.resultRecovery(executionId, recovered = true)
-                return true
+                if (!silent) output = recovered.displayText
+                val authoritative = recovered.inspection.authoritativeOutcome != TermuxResultOutcome.UNKNOWN
+                running = if (authoritative) false else Experiment5TimeoutMonitor.pendingExecutionId() == executionId
+                val app = application as? AtlasPrototypeApplication
+                if (app != null) {
+                    app.persistenceScope.launch {
+                        app.experiment5DurableDispatchGate.resultFileRecovered(executionId, recovered.inspection)
+                    }
+                }
+                if (authoritative) Experiment5TimeoutMonitor.cancel(executionId)
+                Experiment5Telemetry.producer.resultRecovery(executionId, recovered = authoritative)
+                return authoritative
             }
             if (!silent) {
                 output = "No completed result files found yet for execution $id. Check Termux storage permission and wait for the command to finish."
