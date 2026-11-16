@@ -117,7 +117,8 @@ class ExecutionOutboxDeliveryWorkerTest {
         val eventId = event.event.eventId.toString()
         assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
         assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-        assertNotNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
+        assertNull("Receipt must be removed after the acknowledged Outbox row is gone",
+            app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
     }
 
     @Test
@@ -255,10 +256,12 @@ class ExecutionOutboxDeliveryWorkerTest {
         assertEquals(ListenableWorker.Result.success(), secondResult.get(10, TimeUnit.SECONDS))
         assertEquals(2, app.journalDatabase.executionJournalDao().countAll())
         assertEquals(0, app.experiment5Database.executionOutboxDao().countAll())
-        assertNotNull(app.journalDatabase.executionJournalDao()
-            .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 1L))
-        assertNotNull(app.journalDatabase.executionJournalDao()
-            .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 2L))
+        assertNull("First receipt must be cleaned after its Outbox row is acknowledged",
+            app.journalDatabase.executionJournalDao()
+                .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 1L))
+        assertNull("Second receipt must be cleaned after its Outbox row is acknowledged",
+            app.journalDatabase.executionJournalDao()
+                .findOutboxReceiptByExecutionAndSequence(executionId.toString(), 2L))
     }
 }
 
