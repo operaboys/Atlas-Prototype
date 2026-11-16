@@ -243,6 +243,23 @@ class PrototypeObservabilityRuntime(
         } }
     }
 
+    /**
+     * Durable Outbox delivery entry point. Decode and revalidate the immutable payload
+     * before using the Journal's receipt-backed idempotent append transaction.
+     */
+    suspend fun appendOutboxEvent(
+        encodedEvent: String,
+        outboxSequence: Long
+    ): JournalAppendResult = when (val decoded = org.atlas.prototype.observability.codec.AtlasEventCodec.decode(encodedEvent)) {
+        is org.atlas.prototype.observability.codec.DecodeResult.Accepted ->
+            journalRepository.appendFromOutbox(decoded.snapshot, outboxSequence)
+        org.atlas.prototype.observability.codec.DecodeResult.Invalid ->
+            JournalAppendResult.Rejected(org.atlas.prototype.observability.journal.JournalRejection.INVALID_EVENT)
+    }
+
+    suspend fun cleanupOrphanOutboxReceipts(existingOutboxEventIds: Set<String>): Int? =
+        journalRepository.cleanupOrphanOutboxReceipts(existingOutboxEventIds)
+
     suspend fun readExecution(executionId: UUID): JournalReadResult =
         journalRepository.readExecution(executionId)
 

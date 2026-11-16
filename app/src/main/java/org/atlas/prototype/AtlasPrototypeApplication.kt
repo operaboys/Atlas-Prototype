@@ -29,6 +29,8 @@ class AtlasPrototypeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Recover durable diagnostic delivery after process recreation; this Worker never dispatches Termux commands.
+        org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker.enqueue(this)
         // Install the prototype logger before any component can emit telemetry.
         observabilityRuntime?.let { runtime ->
             runCatching {
