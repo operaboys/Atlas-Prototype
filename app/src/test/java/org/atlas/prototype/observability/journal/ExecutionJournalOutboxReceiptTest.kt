@@ -99,6 +99,18 @@ class ExecutionJournalOutboxReceiptTest {
         assertEquals(JournalAppendResult.Conflict, repository.appendFromOutbox(changed, 1L))
     }
 
+    @Test fun sameEventIdCannotBeReusedForAnotherOutboxSequence() = runBlocking {
+        val id = UUID.randomUUID()
+        val snapshot = execution(id)
+        assertEquals(JournalAppendResult.Appended(1L), repository.appendFromOutbox(snapshot, 1L))
+        assertEquals(JournalAppendResult.Conflict, repository.appendFromOutbox(snapshot, 2L))
+        assertEquals(
+            1L,
+            database.executionJournalDao()
+                .findOutboxReceiptByEventId(snapshot.event.eventId.toString())!!.outboxSequence
+        )
+    }
+
     @Test fun sameExecutionRevisionCannotBeClaimedByAnotherEventId() = runBlocking {
         val id = UUID.randomUUID()
         assertEquals(JournalAppendResult.Appended(1L), repository.appendFromOutbox(execution(id), 4L))
