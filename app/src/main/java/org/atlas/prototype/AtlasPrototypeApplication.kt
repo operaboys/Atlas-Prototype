@@ -18,7 +18,7 @@ import org.atlas.prototype.observability.producer.Experiment5DurableDispatchGate
 import org.atlas.prototype.observability.producer.Experiment5ExecutionTransitionReducer
 import org.atlas.prototype.observability.runtime.PrototypeObservabilityRuntime
 
-class AtlasPrototypeApplication : Application() {
+class AtlasPrototypeApplication : Application(), org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryDependencies {
     val executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val databaseExecutor = Executors.newSingleThreadExecutor()
@@ -36,7 +36,7 @@ class AtlasPrototypeApplication : Application() {
     }
 
     /** Dedicated Experiment 5 database; never aliases the G2 atlas-executions.db file. */
-    val experiment5Database: Experiment5ExecutionDatabase by lazy {
+    override val experiment5Database: Experiment5ExecutionDatabase by lazy {
         Room.databaseBuilder(
             applicationContext,
             Experiment5ExecutionDatabase::class.java,
@@ -61,6 +61,17 @@ class AtlasPrototypeApplication : Application() {
     val observabilityRuntime: PrototypeObservabilityRuntime? by lazy {
         runCatching { PrototypeObservabilityRuntime(applicationContext) }.getOrNull()
     }
+
+    override suspend fun appendOutboxEvent(
+        encodedEvent: String,
+        outboxSequence: Long
+    ): org.atlas.prototype.observability.journal.JournalAppendResult =
+        observabilityRuntime?.appendOutboxEvent(encodedEvent, outboxSequence)
+            ?: org.atlas.prototype.observability.journal.JournalAppendResult.Failed
+
+    override suspend fun cleanupOrphanOutboxReceipts(
+        existingOutboxEventIds: Set<String>
+    ): Int? = observabilityRuntime?.cleanupOrphanOutboxReceipts(existingOutboxEventIds)
 
     override fun onCreate() {
         super.onCreate()
