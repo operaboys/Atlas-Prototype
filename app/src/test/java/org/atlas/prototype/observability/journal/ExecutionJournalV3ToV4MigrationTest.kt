@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,7 +92,7 @@ class ExecutionJournalV3ToV4MigrationTest {
     ).addMigrations(ExecutionJournalMigrations.MIGRATION_3_4)
         .allowMainThreadQueries().build()
 
-    @Test fun migrationAddsReceiptTableAndPreservesExistingJournalRowsAndCheckpoints() {
+    @Test fun migrationAddsReceiptTableAndPreservesExistingJournalRowsAndCheckpoints() = runBlocking {
         val dir = Files.createTempDirectory("atlas-journal-v3-v4").toFile()
         try {
             val file = File(dir, "isolated-journal-test.db")
