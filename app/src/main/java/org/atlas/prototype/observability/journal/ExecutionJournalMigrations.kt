@@ -105,4 +105,38 @@ object ExecutionJournalMigrations {
             )
         }
     }
+
+    /**
+     * Adds durable delivery receipts for Experiment 5 Outbox events. Existing Journal
+     * rows and stream checkpoints are intentionally left untouched.
+     */
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL(
+                """
+                CREATE TABLE observability_journal_outbox_receipts (
+                    eventId TEXT NOT NULL,
+                    executionId TEXT NOT NULL,
+                    outboxSequence INTEGER NOT NULL,
+                    payloadSha256 TEXT NOT NULL,
+                    journalSequence INTEGER NOT NULL,
+                    storedAtEpochMs INTEGER NOT NULL,
+                    PRIMARY KEY(eventId)
+                )
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                CREATE UNIQUE INDEX index_observability_journal_outbox_receipts_executionId_outboxSequence
+                ON observability_journal_outbox_receipts (executionId, outboxSequence)
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                CREATE INDEX index_observability_journal_outbox_receipts_storedAtEpochMs
+                ON observability_journal_outbox_receipts (storedAtEpochMs)
+                """.trimIndent()
+            )
+        }
+    }
 }
