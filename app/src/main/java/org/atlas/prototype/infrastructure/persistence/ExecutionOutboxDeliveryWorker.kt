@@ -14,7 +14,7 @@ import org.atlas.prototype.observability.journal.JournalAppendResult
 import java.util.concurrent.TimeUnit
 
 /** Application boundary for delivering already-persisted diagnostics; never dispatches Termux. */
-internal interface ExecutionOutboxDeliveryDependencies {
+interface ExecutionOutboxDeliveryDependencies {
     val experiment5Database: Experiment5ExecutionDatabase
     suspend fun appendOutboxEvent(encodedEvent: String, outboxSequence: Long): JournalAppendResult
     suspend fun cleanupOrphanOutboxReceipts(existingOutboxEventIds: Set<String>): Int?
