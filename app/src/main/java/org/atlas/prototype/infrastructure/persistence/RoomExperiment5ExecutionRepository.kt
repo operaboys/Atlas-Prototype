@@ -39,7 +39,8 @@ enum class Experiment5ExecutionCommitRejection {
  * Atomically persists one Experiment 5 projection revision and its immutable Journal Outbox event.
  *
  * This repository receives an already-constructed event so its event ID is stable across any
- * delivery retry. The Outbox sequence is the projection revision: exactly one canonical
+ * delivery retry. It is injected with the dedicated Experiment5ExecutionDatabase, not the G2
+ * or Journal database. The Outbox sequence is the projection revision: exactly one canonical
  * Execution-scope event is committed for each successful projection revision. This remains
  * monotonic after acknowledged Outbox rows are deleted.
  *
