@@ -5,8 +5,8 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 /**
- * Isolated Observability Journal database. This database is deliberately not part of
- * AtlasExecutionDatabase and has no production builder or application wiring.
+ * Isolated Observability Journal database. PrototypeObservabilityRuntime owns its
+ * dedicated named instance; it remains separate from the Experiment 5 execution database.
  */
 @Database(
     entities = [
