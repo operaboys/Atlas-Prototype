@@ -9,6 +9,8 @@ val atlasKeystorePath = System.getenv("ATLAS_SIGNING_STORE_FILE")
 val atlasKeyAlias = System.getenv("ATLAS_SIGNING_KEY_ALIAS")
 val atlasKeystorePassword = System.getenv("ATLAS_SIGNING_STORE_PASSWORD")
 val atlasKeyPassword = System.getenv("ATLAS_SIGNING_KEY_PASSWORD")
+val selectedTestBuildType = providers.gradleProperty("atlasTestBuildType").orElse("debug").get()
+
 val hasAtlasSigning = listOf(
     atlasKeystorePath,
     atlasKeyAlias,
@@ -23,7 +25,7 @@ ksp {
 android {
     namespace = "org.atlas.prototype"
     compileSdk = 35
-    testBuildType = "processRecovery"
+    testBuildType = selectedTestBuildType
 
     defaultConfig {
         applicationId = "org.atlas.prototype"
@@ -56,12 +58,6 @@ android {
             applicationIdSuffix = ".processrecovery"
             isDebuggable = true
             matchingFallbacks += listOf("debug")
-        }
-    }
-
-    sourceSets {
-        getByName("androidTestProcessRecovery") {
-            java.filter.exclude("**/SourceSnapshotterInstrumentedTest.kt")
         }
     }
 
