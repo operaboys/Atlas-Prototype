@@ -18,6 +18,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
@@ -28,7 +29,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
             .targetContext.applicationContext as ProcessRecoveryTestApplication
 
     @Test
-    fun prepareBeforeWorkerStart() {
+    fun prepareBeforeWorkerStart() = runBlocking {
         seedOneEvent()
         enqueueWithInitialDelay(45)
 
@@ -39,7 +40,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
     }
 
     @Test
-    fun prepareJournalCommitCrash() {
+    fun prepareJournalCommitCrash() = runBlocking {
         app.armCheckpoint(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_JOURNAL_COMMIT)
         val eventId = seedOneEvent()
         ExecutionOutboxDeliveryWorker.enqueue(app)
@@ -51,7 +52,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
     }
 
     @Test
-    fun prepareAckBeforeReceiptCleanupCrash() {
+    fun prepareAckBeforeReceiptCleanupCrash() = runBlocking {
         app.armCheckpoint(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_OUTBOX_ACK)
         val eventId = seedOneEvent()
         ExecutionOutboxDeliveryWorker.enqueue(app)
@@ -63,7 +64,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
     }
 
     @Test
-    fun prepareRetryScheduling() {
+    fun prepareRetryScheduling() = runBlocking {
         app.setTransientFailuresRemaining(1)
         val eventId = seedOneEvent()
         ExecutionOutboxDeliveryWorker.enqueue(app)
@@ -79,7 +80,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
     }
 
     @Test
-    fun verifyRecoveryAfterProcessDeath() {
+    fun verifyRecoveryAfterProcessDeath() = runBlocking {
         val scenario = InstrumentationRegistry.getArguments().getString("scenario")
         assertNotNull("Host orchestrator must provide the recovery scenario", scenario)
 
