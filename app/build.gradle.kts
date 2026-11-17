@@ -23,6 +23,7 @@ ksp {
 android {
     namespace = "org.atlas.prototype"
     compileSdk = 35
+    testBuildType = "processRecovery"
 
     defaultConfig {
         applicationId = "org.atlas.prototype"
