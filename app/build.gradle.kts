@@ -59,6 +59,12 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("androidTestProcessRecovery") {
+            java.exclude("**/SourceSnapshotterInstrumentedTest.kt")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
