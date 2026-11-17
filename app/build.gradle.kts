@@ -61,7 +61,7 @@ android {
 
     sourceSets {
         getByName("androidTestProcessRecovery") {
-            java.exclude("**/SourceSnapshotterInstrumentedTest.kt")
+            java.filter.exclude("**/SourceSnapshotterInstrumentedTest.kt")
         }
     }
 
