@@ -89,7 +89,7 @@ run_recovery_scenario() {
 }
 
 echo "=== Building isolated processRecovery target and instrumentation APKs ==="
-gradle --no-daemon --info --stacktrace assembleProcessRecovery assembleProcessRecoveryAndroidTest 2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
+gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery assembleProcessRecovery assembleProcessRecoveryAndroidTest 2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
 
 TARGET_APK="$(find app/build/outputs/apk -type f -name '*.apk' ! -path '*/androidTest/*' | grep '/processRecovery/' | head -n 1)"
 TEST_APK="$(find app/build/outputs/apk/androidTest -type f -name '*.apk' | grep '/processRecovery/' | head -n 1)"
