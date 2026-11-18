@@ -107,7 +107,7 @@ echo "=== App-UID-controlled SIGKILL via run-as (no force-stop) ==="
 # The Android shell UID cannot signal an app-owned PID on this API 35 image.
 # The ProcessRecovery variant is debuggable, so run-as enters the target package UID
 # and sends SIGKILL without force-stopping the package or invoking package-manager state.
-adb shell run-as "$APP_ID" sh -c "kill -9 $pid_before"
+adb shell run-as "$APP_ID" kill -9 "$pid_before"
 echo "APP_UID_SIGKILL_SENT package=$APP_ID pid=$pid_before" \
   | tee -a "$OUTPUT_DIR/orchestrator.log"
 
