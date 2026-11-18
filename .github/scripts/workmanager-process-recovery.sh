@@ -99,7 +99,7 @@ read_process_start_ticks() {
     return 1
   fi
 
-  output="\${output//$'\\r'/}"
+  output="${output///}"\r'/}"
   case "$output" in
     "__ATLAS_PROC_ABSENT__")
       printf '%s\n' "$output"
@@ -114,7 +114,7 @@ read_process_start_ticks() {
       return 1
       ;;
     STAT:*)
-      output="\${output#STAT:}"
+      output="${output#STAT:}"
       ;;
     *)
       printf 'INVALID_PROCESS_STAT_PROBE pid=%s output=%s\n' "$pid" "$output" >&2
