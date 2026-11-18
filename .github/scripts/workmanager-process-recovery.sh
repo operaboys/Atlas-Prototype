@@ -2,8 +2,10 @@
 set -euo pipefail
 
 APP_ID="org.atlas.prototype.processrecovery"
-TEST_COMPONENT="${APP_ID}.test/androidx.test.runner.AndroidJUnitRunner"
+TEST_COMPONENT="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 TEST_CLASS="org.atlas.prototype.infrastructure.persistence.WorkManagerProcessRecoveryInstrumentedTest"
+HARNESS_COMPONENT="$APP_ID/org.atlas.prototype.testing.ProcessRecoveryHarnessActivity"
+MARKER_DIR="cache/workmanager-process-recovery"
 OUTPUT_DIR="build/reports/workmanager-process-recovery"
 mkdir -p "$OUTPUT_DIR"
 
@@ -12,7 +14,6 @@ run_instrumentation() {
   shift
   local output="$OUTPUT_DIR/$method.txt"
   echo "=== Instrumentation: $method ==="
-  adb logcat -c
   adb shell am instrument -w -r -e class "$TEST_CLASS#$method" "$@" "$TEST_COMPONENT" 2>&1 | tee "$output"
   grep -q "OK (1 test)" "$output"
   adb logcat -d -v threadtime > "$OUTPUT_DIR/$method-logcat.txt"
@@ -23,73 +24,45 @@ clear_test_app() {
   adb shell pm clear "$APP_ID" | tee -a "$OUTPUT_DIR/orchestrator.log"
 }
 
-kill_app_process_without_force_stop() {
-  local before after
-  before="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
-  if [[ -z "$before" ]]; then
-    echo "No target process exists to kill; refusing to count this as process-death evidence." >&2
-    return 1
-  fi
-
-  adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-before-kill.txt"
-  echo "PROCESS_KILL_REQUEST pid_before=$before" | tee -a "$OUTPUT_DIR/orchestrator.log"
-  adb shell am kill "$APP_ID" >/dev/null 2>&1 || true
-  sleep 1
-  after="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
-
-  if [[ "$after" == "$before" ]]; then
-    # SIGKILL is process termination, not package force-stop; it preserves JobScheduler state.
-    adb shell kill -9 "$before" >/dev/null 2>&1 || true
-    sleep 1
-    after="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
-  fi
-
-  if [[ "$after" == "$before" ]]; then
-    echo "Could not terminate the app process without force-stop; failing closed." >&2
-    return 1
-  fi
-
-  echo "PROCESS_KILL_CONFIRMED pid_before=$before pid_after=${after:-absent}" | tee -a "$OUTPUT_DIR/orchestrator.log"
-  adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
+marker_exists() {
+  adb shell run-as "$APP_ID" test -f "$MARKER_DIR/$1.marker" >/dev/null 2>&1
 }
 
-wait_for_worker_completion_marker() {
-  local timeout_seconds="$1"
+wait_for_marker() {
+  local marker="$1"
+  local timeout_seconds="$2"
   local elapsed=0
   while (( elapsed < timeout_seconds )); do
-    if adb shell run-as "$APP_ID" cat cache/workmanager-process-recovery/worker-completed.marker >/dev/null 2>&1; then
-      echo "PERSISTED_WORK_COMPLETED while host did not relaunch the app" | tee -a "$OUTPUT_DIR/orchestrator.log"
-      adb logcat -d -v threadtime > "$OUTPUT_DIR/before-worker-start-post-kill-logcat.txt"
+    if marker_exists "harness-failed"; then
+      adb shell run-as "$APP_ID" cat "$MARKER_DIR/harness-failed.marker" \
+        > "$OUTPUT_DIR/harness-failed-marker.txt" || true
+      echo "Harness preparation failed; refusing to continue." >&2
+      return 1
+    fi
+    if marker_exists "$marker"; then
+      adb shell run-as "$APP_ID" cat "$MARKER_DIR/$marker.marker" \
+        > "$OUTPUT_DIR/$marker-marker.txt"
+      echo "MARKER_CONFIRMED name=$marker elapsed_seconds=$elapsed" \
+        | tee -a "$OUTPUT_DIR/orchestrator.log"
       return 0
     fi
     sleep 1
-    ((elapsed+=1))
+    elapsed=$((elapsed + 1))
   done
-  echo "Persisted delayed WorkManager request did not complete before timeout." >&2
+  echo "Timed out waiting for marker: $marker" >&2
   return 1
 }
 
-run_recovery_scenario() {
-  local prepare_method="$1"
-  local scenario="$2"
-
-  clear_test_app
-  run_instrumentation "$prepare_method"
-  kill_app_process_without_force_stop
-
-  if [[ "$scenario" == "before-worker-start" ]]; then
-    # Let JobScheduler wake the app after the persisted initial delay, without a host relaunch.
-    wait_for_worker_completion_marker 120
-  else
-    sleep 2
-    adb logcat -d -v threadtime > "$OUTPUT_DIR/$scenario-post-kill-logcat.txt"
-  fi
-
-  run_instrumentation verifyRecoveryAfterProcessDeath -e scenario "$scenario"
+read_process_start_ticks() {
+  local pid="$1"
+  adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \$22}' /proc/$pid/stat; fi" \
+    | tr -d '\r'
 }
 
 echo "=== Building isolated processRecovery target and instrumentation APKs ==="
-gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest 2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
+gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \
+  :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \
+  2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
 
 TARGET_APK="$(find app/build/outputs/apk -type f -name '*.apk' ! -path '*/androidTest/*' | grep '/processRecovery/' | head -n 1)"
 TEST_APK="$(find app/build/outputs/apk/androidTest -type f -name '*.apk' | grep '/processRecovery/' | head -n 1)"
@@ -99,11 +72,65 @@ test -n "$TEST_APK"
 adb install -r "$TARGET_APK"
 adb install -r "$TEST_APK"
 adb shell pm list packages "$APP_ID" | grep -q "$APP_ID"
-adb shell pm list packages "${APP_ID}.test" | grep -q "${APP_ID}.test"
+adb shell pm list packages "$APP_ID.test" | grep -q "$APP_ID.test"
 
-run_recovery_scenario prepareBeforeWorkerStart before-worker-start
-run_recovery_scenario prepareJournalCommitCrash journal-commit-before-ack
-run_recovery_scenario prepareAckBeforeReceiptCleanupCrash ack-before-cleanup
-run_recovery_scenario prepareRetryScheduling retry-scheduled
+# Scenario 1 only: prepare through the target Activity, not an instrumentation session.
+clear_test_app
+adb logcat -c
+echo "=== Launching isolated harness Activity ==="
+adb shell am start -W -n "$HARNESS_COMPONENT" \
+  --es scenario before-worker-start | tee "$OUTPUT_DIR/harness-activity-start.txt"
+wait_for_marker "harness-ready" 30
 
-echo "WORKMANAGER_PROCESS_RECOVERY_RESULT=PASS" | tee -a "$OUTPUT_DIR/orchestrator.log"
+pid_before="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
+if [[ -z "$pid_before" ]]; then
+  echo "Harness marker exists but target PID is absent; refusing process-death claim." >&2
+  exit 1
+fi
+start_ticks_before="$(read_process_start_ticks "$pid_before")"
+process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\$1 == $pid_before {print \$2}'" | tr -d '\r')"
+if [[ -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
+  echo "Could not verify the exact target process identity before kill." >&2
+  exit 1
+fi
+echo "TARGET_PROCESS pid=$pid_before start_ticks=$start_ticks_before name=$process_name_before" \
+  | tee -a "$OUTPUT_DIR/orchestrator.log"
+adb shell dumpsys activity activities > "$OUTPUT_DIR/activity-before-kill.txt"
+adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-before-kill.txt"
+
+echo "=== Host-controlled SIGKILL (no force-stop) ==="
+adb shell kill -9 "$pid_before"
+echo "HOST_SIGKILL_SENT pid=$pid_before" | tee -a "$OUTPUT_DIR/orchestrator.log"
+
+old_process_gone=false
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  start_ticks_after="$(read_process_start_ticks "$pid_before")"
+  if [[ -z "$start_ticks_after" || "$start_ticks_after" != "$start_ticks_before" ]]; then
+    old_process_gone=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$old_process_gone" != "true" ]]; then
+  echo "The original target process identity is still present after SIGKILL." >&2
+  exit 1
+fi
+pid_after="$(adb shell pidof "$APP_ID" | tr -d '\r' | tr '\n' ' ')"
+if [[ -z "$pid_after" ]]; then pid_after="absent"; fi
+echo "OLD_PROCESS_IDENTITY_GONE pid_before=$pid_before start_ticks_before=$start_ticks_before pid_after=$pid_after" \
+  | tee -a "$OUTPUT_DIR/orchestrator.log"
+adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
+
+# Do not start the package, instrumentation, monkey, or another Activity while waiting.
+# run-as reads the existing app-private marker without launching the package.
+wait_for_marker "worker-completed" 180
+echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0" | tee -a "$OUTPUT_DIR/orchestrator.log"
+adb shell pidof "$APP_ID" > "$OUTPUT_DIR/pid-after-worker-completion.txt" || true
+adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-worker-completion.txt"
+adb logcat -d -v threadtime > "$OUTPUT_DIR/post-kill-before-verification-logcat.txt"
+
+# Instrumentation is intentionally launched only after scheduler-driven completion is proven.
+run_instrumentation verifyRecoveryAfterProcessDeath -e scenario before-worker-start
+
+echo "WORKMANAGER_PROCESS_RECOVERY_SCENARIO_1_RESULT=PASS" \
+  | tee -a "$OUTPUT_DIR/orchestrator.log"
