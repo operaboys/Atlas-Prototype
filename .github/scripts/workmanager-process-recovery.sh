@@ -82,6 +82,11 @@ adb shell am start -W -n "$HARNESS_COMPONENT" \
   --es scenario before-worker-start | tee "$OUTPUT_DIR/harness-activity-start.txt"
 wait_for_marker "harness-ready" 30
 
+if marker_exists "worker-started" || marker_exists "worker-completed"; then
+  echo "Worker delivery began before the host-controlled process kill." >&2
+  exit 1
+fi
+
 pid_before="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
 if [[ -z "$pid_before" ]]; then
   echo "Harness marker exists but target PID is absent; refusing process-death claim." >&2
@@ -121,8 +126,9 @@ echo "OLD_PROCESS_IDENTITY_GONE pid_before=$pid_before start_ticks_before=$start
   | tee -a "$OUTPUT_DIR/orchestrator.log"
 adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
 
-# Do not start the package, instrumentation, monkey, or another Activity while waiting.
-# run-as reads the existing app-private marker without launching the package.
+# The delivery-start marker must appear only after JobScheduler starts the Worker in the
+# post-kill process. Both marker reads use run-as and do not launch the target package.
+wait_for_marker "worker-started" 180
 wait_for_marker "worker-completed" 180
 echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0" | tee -a "$OUTPUT_DIR/orchestrator.log"
 adb shell pidof "$APP_ID" > "$OUTPUT_DIR/pid-after-worker-completion.txt" || true
