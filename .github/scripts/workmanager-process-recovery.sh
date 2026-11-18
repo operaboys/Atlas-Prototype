@@ -226,7 +226,26 @@ if [[ "$old_process_gone" != "true" ]]; then
   echo "The original target process identity is still present after SIGKILL." >&2
   exit 1
 fi
-pid_after="$(adb shell pidof "$APP_ID" | tr -d '\r' | tr '\n' ' ')"
+# Use the process table instead of pidof: toybox pidof returns status 1
+# when no matching process exists, which would abort this strict-mode script.
+# A successful empty process-table match means the package has no live process;
+# adb/ps failures and malformed snapshots remain fatal.
+process_snapshot_after="$(adb shell ps -A -o PID,NAME | tr -d '\r')"
+pid_after="$(printf '%s\n' "$process_snapshot_after" | awk -v target="$APP_ID" '
+  NR == 1 {
+    if ($1 != "PID" || $2 != "NAME") exit 2
+    next
+  }
+  $2 == target {
+    if ($1 !~ /^[0-9]+$/) exit 3
+    printf "%s%s", separator, $1
+    separator = ","
+  }
+  END {
+    if (NR < 1) exit 4
+    print ""
+  }
+')"
 if [[ -z "$pid_after" ]]; then pid_after="absent"; fi
 echo "OLD_PROCESS_IDENTITY_GONE pid_before=$pid_before start_ticks_before=$start_ticks_before pid_after=$pid_after" \
   | tee -a "$OUTPUT_DIR/orchestrator.log"
