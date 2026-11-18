@@ -156,6 +156,7 @@ class ProcessRecoveryTestApplication : Application(),
         encodedEvent: String,
         outboxSequence: Long
     ): JournalAppendResult {
+        signalMarker(MARKER_WORKER_STARTED)
         if (consumeTransientFailure()) return JournalAppendResult.Failed
 
         val result = when (val decoded = AtlasEventCodec.decode(encodedEvent)) {
@@ -234,6 +235,7 @@ class ProcessRecoveryTestApplication : Application(),
         const val CHECKPOINT_AFTER_JOURNAL_COMMIT = "journal-commit-before-ack"
         const val CHECKPOINT_AFTER_OUTBOX_ACK = "ack-before-receipt-cleanup"
         const val MARKER_WORKER_COMPLETED = "worker-completed"
+        const val MARKER_WORKER_STARTED = "worker-started"
         const val MARKER_HARNESS_READY = "harness-ready"
         const val MARKER_HARNESS_FAILED = "harness-failed"
 
