@@ -14,6 +14,9 @@ import android.util.Log
  */
 class ProcessRecoveryHarnessActivity : Activity() {
 
+    private var signalReadyWhenStopped = false
+    private var readyMarkerWritten = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as? ProcessRecoveryTestApplication
@@ -37,11 +40,11 @@ class ProcessRecoveryHarnessActivity : Activity() {
                 app.prepareBeforeWorkerStart()
                 runOnUiThread {
                     try {
+                        signalReadyWhenStopped = true
                         check(moveTaskToBack(true)) {
+                            signalReadyWhenStopped = false
                             "Could not move the harness Activity task to the background"
                         }
-                        app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_READY)
-                        Log.i(TAG, "HARNESS_READY background=true pid=" + Process.myPid())
                     } catch (failure: Throwable) {
                         app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_FAILED)
                         Log.e(TAG, "HARNESS_FAILED while backgrounding", failure)
@@ -52,6 +55,16 @@ class ProcessRecoveryHarnessActivity : Activity() {
                 Log.e(TAG, "HARNESS_FAILED during preparation", failure)
             }
         }, "process-recovery-prepare").start()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (signalReadyWhenStopped && !readyMarkerWritten) {
+            readyMarkerWritten = true
+            val app = application as ProcessRecoveryTestApplication
+            app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_READY)
+            Log.i(TAG, "HARNESS_READY activityStopped=true pid=" + Process.myPid())
+        }
     }
 
     companion object {
