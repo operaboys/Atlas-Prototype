@@ -56,21 +56,82 @@ wait_for_marker() {
 read_process_start_ticks() {
   local pid="$1"
   local output
+  local remote_command
+  local start_ticks
 
-  # Missing /proc is an explicit result. ADB/transport failures and malformed
-  # stat output remain errors and must never be interpreted as process death.
-  if ! output="$(adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \$22}' /proc/$pid/stat; else printf '__ATLAS_PROC_ABSENT__\n'; fi" 2>&1)"; then
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+    printf 'INVALID_PROCESS_PID pid=%s\n' "$pid" >&2
+    return 2
+  fi
+
+  # Read /proc/<pid>/stat exactly once. If that read races with process exit,
+  # use a fresh process-table check to distinguish a vanished PID from a
+  # still-existing PID whose stat data is unavailable. Never infer death from
+  # a failed cat, an inaccessible proc entry, or an ADB transport error.
+  remote_command="if [ -d /proc/$pid ]; then
+    if stat_line=\$(cat /proc/$pid/stat 2>/dev/null); then
+      printf 'STAT:%s\n' \"\$stat_line\"
+    else
+      ps_output=\$(ps -A -o PID,NAME 2>&1)
+      ps_status=\$?
+      if [ \"\$ps_status\" -ne 0 ]; then
+        printf '__ATLAS_PROC_PS_PROBE_FAILED__\n'
+      elif printf '%s\n' \"\$ps_output\" | awk -v target=\"$pid\" '\$1 == target {found=1} END {exit !found}'; then
+        printf '__ATLAS_PROC_STAT_UNREADABLE__\n'
+      else
+        printf '__ATLAS_PROC_ABSENT__\n'
+      fi
+    fi
+  else
+    ps_output=\$(ps -A -o PID,NAME 2>&1)
+    ps_status=\$?
+    if [ \"\$ps_status\" -ne 0 ]; then
+      printf '__ATLAS_PROC_PS_PROBE_FAILED__\n'
+    elif printf '%s\n' \"\$ps_output\" | awk -v target=\"$pid\" '\$1 == target {found=1} END {exit !found}'; then
+      printf '__ATLAS_PROC_STAT_UNREADABLE__\n'
+    else
+      printf '__ATLAS_PROC_ABSENT__\n'
+    fi
+  fi"
+
+  if ! output="$(adb shell "$remote_command" 2>&1)"; then
     printf 'ADB_PROCESS_PROBE_FAILED pid=%s output=%s\n' "$pid" "$output" >&2
     return 1
   fi
 
-  output="${output//$'\r'/}"
-  if [[ "$output" == "__ATLAS_PROC_ABSENT__" ]]; then
-    printf '%s\n' "$output"
-    return 0
+  output="\${output//$'\\r'/}"
+  case "$output" in
+    "__ATLAS_PROC_ABSENT__")
+      printf '%s\n' "$output"
+      return 0
+      ;;
+    "__ATLAS_PROC_STAT_UNREADABLE__")
+      printf 'PROC_STAT_UNREADABLE pid=%s; process-table confirms PID still exists\n' "$pid" >&2
+      return 1
+      ;;
+    "__ATLAS_PROC_PS_PROBE_FAILED__")
+      printf 'PROC_PROCESS_TABLE_PROBE_FAILED pid=%s\n' "$pid" >&2
+      return 1
+      ;;
+    STAT:*)
+      output="\${output#STAT:}"
+      ;;
+    *)
+      printf 'INVALID_PROCESS_STAT_PROBE pid=%s output=%s\n' "$pid" "$output" >&2
+      return 2
+      ;;
+  esac
+
+  if [[ "$output" == *$'\n'* ]]; then
+    printf 'INVALID_PROCESS_STAT_PROBE_MULTILINE pid=%s\n' "$pid" >&2
+    return 2
   fi
-  if [[ "$output" =~ ^[0-9]+$ ]]; then
-    printf '%s\n' "$output"
+
+  # Linux stat field 22 is the 20th field after the final ") " delimiter,
+  # because the process comm field (field 2) may itself contain spaces.
+  start_ticks="$(printf '%s\n' "$output" | awk '{sub(/^.*\) /, ""); print $20}')"
+  if [[ "$start_ticks" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$start_ticks"
     return 0
   fi
 
