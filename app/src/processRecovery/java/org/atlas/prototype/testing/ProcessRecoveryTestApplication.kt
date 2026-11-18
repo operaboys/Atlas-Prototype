@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryDependencies
 import org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker
@@ -146,7 +147,7 @@ class ProcessRecoveryTestApplication : Application(),
         check(experiment5Database.executionOutboxDao().get(eventIdText) != null) {
             "The ProcessRecovery Outbox fixture was not persisted"
         }
-        check(journalDatabase.executionJournalDao().countAll() == 0) {
+        check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 0) {
             "Journal must be empty before the delayed Worker starts"
         }
         Log.i(LOG_TAG, "HARNESS_PREPARED eventId=" + eventIdText + " workState=" + workInfo.state)
