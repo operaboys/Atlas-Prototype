@@ -11,6 +11,11 @@
         tools:replace="android:name">
 
         <activity
+            android:name="org.atlas.prototype.testing.ProcessRecoveryHarnessActivity"
+            android:exported="true"
+            android:excludeFromRecents="true" />
+
+        <activity
             android:name="org.atlas.prototype.MainActivity"
             tools:node="remove" />
 
