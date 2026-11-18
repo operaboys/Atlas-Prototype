@@ -4,17 +4,29 @@ import android.app.Application
 import android.os.Process
 import android.util.Log
 import androidx.room.Room
+import androidx.work.BackoffPolicy
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryDependencies
+import org.atlas.prototype.infrastructure.persistence.ExecutionOutboxDeliveryWorker
+import org.atlas.prototype.infrastructure.persistence.ExecutionOutboxEntity
 import org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionDatabase
 import org.atlas.prototype.observability.codec.AtlasEventCodec
 import org.atlas.prototype.observability.codec.DecodeResult
+import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotResult
+import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
  * Isolated Application used only by the processRecovery build type.
@@ -66,6 +78,78 @@ class ProcessRecoveryTestApplication : Application(),
     override fun onCreate() {
         super.onCreate()
         Log.i(LOG_TAG, "APPLICATION_CREATED pid=" + Process.myPid())
+    }
+
+    /**
+     * Seeds the isolated database and schedules the delayed first delivery for the host-driven
+     * process-death scenario. Called only by ProcessRecoveryHarnessActivity in this build variant.
+     */
+    fun prepareBeforeWorkerStart() {
+        val executionId = UUID.randomUUID()
+        val eventId = UUID.randomUUID()
+        val event = AtlasEvent(
+            eventId = eventId,
+            occurredAtEpochMs = System.currentTimeMillis(),
+            scope = EventScope.EXECUTION,
+            eventType = EventType.EXECUTION_PHASE_CHANGED,
+            source = ComponentCode.TERMUX_ADAPTER,
+            executionId = executionId,
+            severity = EventSeverity.INFO,
+            recordingClass = RecordingClass.DIAGNOSTIC,
+            phase = EventPhase.EXECUTING,
+            diagnosticCode = DiagnosticCode.NONE,
+            payload = ExecutionAttributes(
+                AdapterCode.FAKE,
+                ExecutionPhase.RUNNING,
+                DispatchState.DISPATCHED,
+                1
+            )
+        )
+        val snapshot = (SafeEventSnapshot.capture(event) as? SnapshotResult.Accepted)?.snapshot
+            ?: error("Could not create the ProcessRecovery fixture event")
+        val encoded = AtlasEventCodec.encode(snapshot)
+        val eventIdText = eventId.toString()
+        rememberExpectedEvent(eventIdText)
+        experiment5Database.executionOutboxDao().insert(
+            ExecutionOutboxEntity(
+                eventId = eventIdText,
+                executionId = executionId.toString(),
+                sequence = 1L,
+                occurredAtEpochMs = event.occurredAtEpochMs,
+                createdAtEpochMs = event.occurredAtEpochMs,
+                encodedEvent = encoded
+            )
+        )
+
+        val workManager = WorkManager.getInstance(applicationContext)
+        val request = OneTimeWorkRequestBuilder<ExecutionOutboxDeliveryWorker>()
+            .setInitialDelay(INITIAL_WORK_DELAY_SECONDS, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniqueWork(
+            ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        ).result.get(15, TimeUnit.SECONDS)
+
+        val workInfo = workManager
+            .getWorkInfosForUniqueWork(ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME)
+            .get(15, TimeUnit.SECONDS)
+            .lastOrNull()
+            ?: error("WorkManager did not persist the delayed delivery request")
+        check(workInfo.state == WorkInfo.State.ENQUEUED) {
+            "Expected delayed delivery to be ENQUEUED, got " + workInfo.state
+        }
+        check(workInfo.runAttemptCount == 0) {
+            "Expected no delivery attempt before host-controlled process death"
+        }
+        check(experiment5Database.executionOutboxDao().get(eventIdText) != null) {
+            "The ProcessRecovery Outbox fixture was not persisted"
+        }
+        check(journalDatabase.executionJournalDao().countAll() == 0) {
+            "Journal must be empty before the delayed Worker starts"
+        }
+        Log.i(LOG_TAG, "HARNESS_PREPARED eventId=" + eventIdText + " workState=" + workInfo.state)
     }
 
     override suspend fun appendOutboxEvent(
@@ -150,6 +234,10 @@ class ProcessRecoveryTestApplication : Application(),
         const val CHECKPOINT_AFTER_JOURNAL_COMMIT = "journal-commit-before-ack"
         const val CHECKPOINT_AFTER_OUTBOX_ACK = "ack-before-receipt-cleanup"
         const val MARKER_WORKER_COMPLETED = "worker-completed"
+        const val MARKER_HARNESS_READY = "harness-ready"
+        const val MARKER_HARNESS_FAILED = "harness-failed"
+
+        private const val INITIAL_WORK_DELAY_SECONDS = 45L
 
         private const val PREFERENCES_NAME = "process-recovery-fixtures"
         private const val MARKER_DIRECTORY = "workmanager-process-recovery"
