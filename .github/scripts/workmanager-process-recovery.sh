@@ -55,8 +55,27 @@ wait_for_marker() {
 
 read_process_start_ticks() {
   local pid="$1"
-  adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \$22}' /proc/$pid/stat; fi" \
-    | tr -d '\r'
+  local output
+
+  # Missing /proc is an explicit result. ADB/transport failures and malformed
+  # stat output remain errors and must never be interpreted as process death.
+  if ! output="$(adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \\$22}' /proc/$pid/stat; else printf '__ATLAS_PROC_ABSENT__\\n'; fi" 2>&1)"; then
+    printf 'ADB_PROCESS_PROBE_FAILED pid=%s output=%s\\n' "$pid" "$output" >&2
+    return 1
+  fi
+
+  output="${output//$'\\r'/}"
+  if [[ "$output" == "__ATLAS_PROC_ABSENT__" ]]; then
+    printf '%s\\n' "$output"
+    return 0
+  fi
+  if [[ "$output" =~ ^[0-9]+$ ]]; then
+    printf '%s\\n' "$output"
+    return 0
+  fi
+
+  printf 'INVALID_PROCESS_STAT_PROBE pid=%s output=%s\\n' "$pid" "$output" >&2
+  return 2
 }
 
 echo "=== Building isolated processRecovery target and instrumentation APKs ==="
@@ -92,10 +111,14 @@ if [[ -z "$pid_before" ]]; then
   echo "Harness marker exists but target PID is absent; refusing process-death claim." >&2
   exit 1
 fi
-start_ticks_before="$(read_process_start_ticks "$pid_before")"
-process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\$1 == $pid_before {print \$2}'" | tr -d '\r')"
-if [[ -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
-  echo "Could not verify the exact target process identity before kill." >&2
+if ! start_ticks_before="$(read_process_start_ticks "$pid_before" 2>"$OUTPUT_DIR/process-probe-before-kill.stderr")"; then
+  cat "$OUTPUT_DIR/process-probe-before-kill.stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+  echo "Process identity probe failed before SIGKILL; refusing to continue." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+  exit 1
+fi
+process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\\$1 == $pid_before {print \\$2}'" | tr -d '\r')"
+if [[ "$start_ticks_before" == "__ATLAS_PROC_ABSENT__" || -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
+  echo "Could not verify the exact target process identity before kill." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
   exit 1
 fi
 echo "TARGET_PROCESS pid=$pid_before start_ticks=$start_ticks_before name=$process_name_before" \
@@ -113,11 +136,29 @@ echo "APP_UID_SIGKILL_SENT package=$APP_ID pid=$pid_before" \
 
 old_process_gone=false
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  start_ticks_after="$(read_process_start_ticks "$pid_before")"
-  if [[ -z "$start_ticks_after" || "$start_ticks_after" != "$start_ticks_before" ]]; then
+  probe_stderr="$OUTPUT_DIR/process-probe-after-kill-$attempt.stderr"
+  if ! start_ticks_after="$(read_process_start_ticks "$pid_before" 2>"$probe_stderr")"; then
+    cat "$probe_stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    echo "PROCESS_IDENTITY_PROBE_ERROR attempt=$attempt pid=$pid_before; refusing to infer process death." \
+      | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    exit 1
+  fi
+
+  if [[ "$start_ticks_after" == "__ATLAS_PROC_ABSENT__" ]]; then
+    echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=PROC_ABSENT" \
+      | tee -a "$OUTPUT_DIR/orchestrator.log"
     old_process_gone=true
     break
   fi
+  if [[ "$start_ticks_after" != "$start_ticks_before" ]]; then
+    echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=PID_REUSED old_ticks=$start_ticks_before new_ticks=$start_ticks_after" \
+      | tee -a "$OUTPUT_DIR/orchestrator.log"
+    old_process_gone=true
+    break
+  fi
+
+  echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=ORIGINAL_PROCESS_PRESENT start_ticks=$start_ticks_after" \
+    | tee -a "$OUTPUT_DIR/orchestrator.log"
   sleep 1
 done
 if [[ "$old_process_gone" != "true" ]]; then
