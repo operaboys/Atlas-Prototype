@@ -59,22 +59,22 @@ read_process_start_ticks() {
 
   # Missing /proc is an explicit result. ADB/transport failures and malformed
   # stat output remain errors and must never be interpreted as process death.
-  if ! output="$(adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \\$22}' /proc/$pid/stat; else printf '__ATLAS_PROC_ABSENT__\\n'; fi" 2>&1)"; then
-    printf 'ADB_PROCESS_PROBE_FAILED pid=%s output=%s\\n' "$pid" "$output" >&2
+  if ! output="$(adb shell "if [ -r /proc/$pid/stat ]; then awk '{print \$22}' /proc/$pid/stat; else printf '__ATLAS_PROC_ABSENT__\n'; fi" 2>&1)"; then
+    printf 'ADB_PROCESS_PROBE_FAILED pid=%s output=%s\n' "$pid" "$output" >&2
     return 1
   fi
 
-  output="${output//$'\\r'/}"
+  output="${output//$'\r'/}"
   if [[ "$output" == "__ATLAS_PROC_ABSENT__" ]]; then
-    printf '%s\\n' "$output"
+    printf '%s\n' "$output"
     return 0
   fi
   if [[ "$output" =~ ^[0-9]+$ ]]; then
-    printf '%s\\n' "$output"
+    printf '%s\n' "$output"
     return 0
   fi
 
-  printf 'INVALID_PROCESS_STAT_PROBE pid=%s output=%s\\n' "$pid" "$output" >&2
+  printf 'INVALID_PROCESS_STAT_PROBE pid=%s output=%s\n' "$pid" "$output" >&2
   return 2
 }
 
@@ -116,7 +116,7 @@ if ! start_ticks_before="$(read_process_start_ticks "$pid_before" 2>"$OUTPUT_DIR
   echo "Process identity probe failed before SIGKILL; refusing to continue." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
   exit 1
 fi
-process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\\$1 == $pid_before {print \\$2}'" | tr -d '\r')"
+process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\$1 == $pid_before {print \$2}'" | tr -d '\r')"
 if [[ "$start_ticks_before" == "__ATLAS_PROC_ABSENT__" || -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
   echo "Could not verify the exact target process identity before kill." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
   exit 1
