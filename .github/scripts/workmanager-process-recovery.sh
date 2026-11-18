@@ -9,14 +9,156 @@ MARKER_DIR="cache/workmanager-process-recovery"
 OUTPUT_DIR="build/reports/workmanager-process-recovery"
 mkdir -p "$OUTPUT_DIR"
 
+
+RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+CURRENT_PHASE="script-initialization"
+PHASE_EVENTS="$OUTPUT_DIR/phase-events.tsv"
+: > "$PHASE_EVENTS"
+
+phase_event() {
+  local event="$1"
+  local exit_code="${2:-}"
+  local timestamp
+  timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '%s\t%s\t%s\t%s\n' "$timestamp" "$event" "$CURRENT_PHASE" "$exit_code" >> "$PHASE_EVENTS"
+}
+
+phase_start() {
+  CURRENT_PHASE="$1"
+  phase_event "started"
+  printf 'PHASE_STARTED name=%s timestamp=%s\n' "$CURRENT_PHASE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$OUTPUT_DIR/orchestrator.log"
+}
+
+phase_complete() {
+  phase_event "completed"
+  printf 'PHASE_COMPLETED name=%s timestamp=%s\n' "$CURRENT_PHASE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$OUTPUT_DIR/orchestrator.log"
+}
+
+capture_adb() {
+  local output_name="$1"
+  shift
+  local status
+  if ! command -v adb >/dev/null 2>&1; then
+    printf 'adb executable unavailable\n' > "$OUTPUT_DIR/$output_name"
+    return 127
+  fi
+  timeout 20s adb "$@" > "$OUTPUT_DIR/$output_name" 2>&1
+  status=$?
+  printf 'CAPTURE name=%s exit_code=%s\n' "$output_name" "$status" >> "$OUTPUT_DIR/diagnostic-collection.log"
+  return 0
+}
+
+collect_diagnostics() {
+  local final_exit_code="$1"
+  local logcat_file="logcat-tail.txt"
+
+  : > "$OUTPUT_DIR/diagnostic-collection.log"
+  capture_adb "adb-devices.txt" devices -l
+  capture_adb "device-build-fingerprint.txt" shell getprop ro.build.fingerprint
+  capture_adb "device-api-level.txt" shell getprop ro.build.version.sdk
+  capture_adb "package-state-target.txt" shell dumpsys package "$APP_ID"
+  capture_adb "package-state-test.txt" shell dumpsys package "$APP_ID.test"
+  capture_adb "process-state.txt" shell ps -A -o PID,NAME
+  capture_adb "jobscheduler-final.txt" shell dumpsys jobscheduler
+  capture_adb "activity-state-final.txt" shell dumpsys activity activities
+
+  if [[ "$final_exit_code" -ne 0 ]]; then
+    logcat_file="logcat-full-on-failure.txt"
+    capture_adb "$logcat_file" logcat -d -v threadtime
+  else
+    capture_adb "$logcat_file" logcat -d -t 2000 -v threadtime
+  fi
+
+  {
+    while IFS= read -r -d '' apk; do
+      printf 'APK_PATH=%s\n' "$apk"
+      if [[ -f "$apk" ]]; then
+        sha256sum "$apk"
+        stat -c 'APK_SIZE_BYTES=%s APK_MTIME=%y' "$apk"
+      fi
+    done < <(find app/build/outputs/apk -type f -name '*.apk' -print0 2>/dev/null | sort -z)
+  } > "$OUTPUT_DIR/apk-inventory-and-sha256.txt" 2>&1
+
+  printf 'DIAGNOSTIC_COLLECTION_FINISHED exit_code=%s logcat_file=%s\n' "$final_exit_code" "$logcat_file" >> "$OUTPUT_DIR/diagnostic-collection.log"
+}
+
+on_exit() {
+  local original_exit_code="$1"
+  local finished_at
+  trap - EXIT
+  set +e
+
+  finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  phase_event "script-exit" "$original_exit_code"
+  collect_diagnostics "$original_exit_code"
+
+  python3 - "$OUTPUT_DIR/phase-summary.json" "${GITHUB_RUN_ID:-}" "${GITHUB_REF_NAME:-}" "${GITHUB_SHA:-}" \
+    "$original_exit_code" "$CURRENT_PHASE" "$RUN_STARTED_AT" "$finished_at" "$PHASE_EVENTS" <<'PY'
+import json
+import os
+import sys
+
+(
+    output_path, run_id, branch, commit_sha, exit_code_text,
+    final_phase, started_at, finished_at, events_path,
+) = sys.argv[1:]
+
+events = []
+try:
+    with open(events_path, encoding="utf-8") as source:
+        for line in source:
+            timestamp, event, phase, status = line.rstrip("\n").split("\t", 3)
+            item = {"timestamp": timestamp, "event": event, "phase": phase}
+            if status:
+                item["exitCode"] = int(status)
+            events.append(item)
+except (OSError, ValueError):
+    events.append({"event": "phase-history-unavailable"})
+
+exit_code = int(exit_code_text)
+summary = {
+    "schemaVersion": 1,
+    "workflow": "WorkManager Process Recovery",
+    "runId": run_id,
+    "branch": branch,
+    "testedCommitSha": commit_sha,
+    "scenario": "scenario-1-before-worker-start",
+    "result": "PASS" if exit_code == 0 else "FAIL",
+    "exitCode": exit_code,
+    "failurePhase": None if exit_code == 0 else final_phase,
+    "startedAtUtc": started_at,
+    "finishedAtUtc": finished_at,
+    "phaseEvents": events,
+}
+temporary_path = output_path + ".tmp"
+with open(temporary_path, "w", encoding="utf-8") as destination:
+    json.dump(summary, destination, indent=2)
+    destination.write("\n")
+os.replace(temporary_path, output_path)
+PY
+  local summary_status=$?
+  if [[ "$summary_status" -ne 0 ]]; then
+    printf 'PHASE_SUMMARY_WRITE_FAILED exit_code=%s\n' "$summary_status" >&2
+  fi
+
+  printf 'ORCHESTRATOR_EXIT exit_code=%s final_phase=%s\n' "$original_exit_code" "$CURRENT_PHASE" | tee -a "$OUTPUT_DIR/orchestrator.log"
+  exit "$original_exit_code"
+}
+
+trap 'on_exit "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 run_instrumentation() {
   local method="$1"
   shift
   local output="$OUTPUT_DIR/$method.txt"
   echo "=== Instrumentation: $method ==="
+  phase_event "instrumentation-started:$method"
   adb shell am instrument -w -r -e class "$TEST_CLASS#$method" "$@" "$TEST_COMPONENT" 2>&1 | tee "$output"
   grep -q "OK (1 test)" "$output"
   adb logcat -d -v threadtime > "$OUTPUT_DIR/$method-logcat.txt"
+  phase_event "instrumentation-passed:$method"
 }
 
 clear_test_app() {
@@ -139,22 +281,78 @@ read_process_start_ticks() {
   return 2
 }
 
+phase_start "preflight"
+for required_command in adb gradle find sort sha256sum python3 timeout; do
+  if ! command -v "$required_command" >/dev/null 2>&1; then
+    echo "Required command is unavailable: $required_command" >&2
+    exit 1
+  fi
+done
+phase_complete
+
+phase_start "emulator-ready"
+timeout 60s adb wait-for-device
+adb devices -l | tee "$OUTPUT_DIR/adb-devices-at-start.txt"
+boot_completed=""
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  boot_completed="$(timeout 5s adb shell getprop sys.boot_completed | tr -d '\r')"
+  if [[ "$boot_completed" == "1" ]]; then
+    break
+  fi
+  sleep 1
+done
+if [[ "$boot_completed" != "1" ]]; then
+  echo "Android emulator did not report sys.boot_completed=1." >&2
+  exit 1
+fi
+device_api_level="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r')"
+device_fingerprint="$(timeout 10s adb shell getprop ro.build.fingerprint | tr -d '\r')"
+if [[ -z "$device_api_level" || -z "$device_fingerprint" ]]; then
+  echo "Could not capture emulator API level and build fingerprint." >&2
+  exit 1
+fi
+printf 'EMULATOR_READY api_level=%s fingerprint=%s\n' "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
+phase_complete
+
+phase_start "build"
 echo "=== Building isolated processRecovery target and instrumentation APKs ==="
 gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \
   :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \
   2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
+phase_complete
 
-TARGET_APK="$(find app/build/outputs/apk -type f -name '*.apk' ! -path '*/androidTest/*' | grep '/processRecovery/' | head -n 1)"
-TEST_APK="$(find app/build/outputs/apk/androidTest -type f -name '*.apk' | grep '/processRecovery/' | head -n 1)"
-test -n "$TARGET_APK"
-test -n "$TEST_APK"
+phase_start "apk-discovery"
+find app/build/outputs/apk -type f -name '*.apk' -path '*/processRecovery/*' \
+  ! -path '*/androidTest/*' -print0 | sort -z > "$OUTPUT_DIR/target-apk-candidates.nul"
+find app/build/outputs/apk/androidTest -type f -name '*.apk' -path '*/processRecovery/*' \
+  -print0 | sort -z > "$OUTPUT_DIR/test-apk-candidates.nul"
+mapfile -d '' -t TARGET_APKS < "$OUTPUT_DIR/target-apk-candidates.nul"
+mapfile -d '' -t TEST_APKS < "$OUTPUT_DIR/test-apk-candidates.nul"
+if (( ${#TARGET_APKS[@]} != 1 )); then
+  printf 'Expected exactly one ProcessRecovery target APK; found %s\n' "${#TARGET_APKS[@]}" >&2
+  printf 'TARGET_CANDIDATE=%s\n' "${TARGET_APKS[@]}" >&2
+  exit 1
+fi
+if (( ${#TEST_APKS[@]} != 1 )); then
+  printf 'Expected exactly one ProcessRecovery instrumentation APK; found %s\n' "${#TEST_APKS[@]}" >&2
+  printf 'TEST_CANDIDATE=%s\n' "${TEST_APKS[@]}" >&2
+  exit 1
+fi
+TARGET_APK="${TARGET_APKS[0]}"
+TEST_APK="${TEST_APKS[0]}"
+printf 'TARGET_APK=%s\nTEST_APK=%s\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
+sha256sum "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apk-sha256.txt"
+phase_complete
 
+phase_start "install"
 adb install -r "$TARGET_APK"
 adb install -r "$TEST_APK"
-adb shell pm list packages "$APP_ID" | grep -q "$APP_ID"
-adb shell pm list packages "$APP_ID.test" | grep -q "$APP_ID.test"
+adb shell pm list packages "$APP_ID" | tr -d '\r' | grep -Fx "package:$APP_ID" >/dev/null
+adb shell pm list packages "$APP_ID.test" | tr -d '\r' | grep -Fx "package:$APP_ID.test" >/dev/null
+phase_complete
 
 # Scenario 1 only: prepare through the target Activity, not an instrumentation session.
+phase_start "harness-entry"
 clear_test_app
 adb logcat -c
 echo "=== Launching isolated harness Activity ==="
@@ -182,11 +380,14 @@ if [[ "$start_ticks_before" == "__ATLAS_PROC_ABSENT__" || -z "$start_ticks_befor
   echo "Could not verify the exact target process identity before kill." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
   exit 1
 fi
+phase_event "harness-process-identified"
 echo "TARGET_PROCESS pid=$pid_before start_ticks=$start_ticks_before name=$process_name_before" \
   | tee -a "$OUTPUT_DIR/orchestrator.log"
 adb shell dumpsys activity activities > "$OUTPUT_DIR/activity-before-kill.txt"
 adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-before-kill.txt"
+phase_complete
 
+phase_start "scenario-1-process-death"
 echo "=== App-UID-controlled SIGKILL via run-as (no force-stop) ==="
 # The Android shell UID cannot signal an app-owned PID on this API 35 image.
 # The ProcessRecovery variant is debuggable, so run-as enters the target package UID
@@ -259,9 +460,11 @@ echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0" | tee -a "$OUTPUT_DIR/orchestrator.log
 adb shell pidof "$APP_ID" > "$OUTPUT_DIR/pid-after-worker-completion.txt" || true
 adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-worker-completion.txt"
 adb logcat -d -v threadtime > "$OUTPUT_DIR/post-kill-before-verification-logcat.txt"
+phase_complete
 
 # Instrumentation is intentionally launched only after scheduler-driven completion is proven.
+phase_start "scenario-1-instrumentation-verification"
 run_instrumentation verifyRecoveryAfterProcessDeath -e scenario before-worker-start
-
 echo "WORKMANAGER_PROCESS_RECOVERY_SCENARIO_1_RESULT=PASS" \
   | tee -a "$OUTPUT_DIR/orchestrator.log"
+phase_complete
