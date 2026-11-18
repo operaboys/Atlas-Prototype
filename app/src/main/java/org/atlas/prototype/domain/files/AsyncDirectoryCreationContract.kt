@@ -23,7 +23,7 @@ data class DirectoryExecution(
 sealed interface DirectoryExecutionEvent {
     val executionId: ExecutionId
     data class DispatchAccepted(override val executionId: ExecutionId) : DirectoryExecutionEvent
-    data class DispatchRejected(override val executionId: ExecutionId, val reason: String? = null) : DirectoryExecutionEvent
+    data class DispatchRejected(override val executionId: ExecutionId, val reason: String? = null, val error: ActionError? = null) : DirectoryExecutionEvent
     data class CompletionVerified(override val executionId: ExecutionId, val location: CreatedLocationRef) : DirectoryExecutionEvent
     data class CompletionFailed(override val executionId: ExecutionId, val error: ActionError) : DirectoryExecutionEvent
     data class OutcomeUncertain(override val executionId: ExecutionId, val reason: String? = null) : DirectoryExecutionEvent
@@ -39,7 +39,7 @@ object DirectoryExecutionReducer {
                     current.copy(status = DirectoryExecutionStatus.DISPATCHED) else current
             is DirectoryExecutionEvent.DispatchRejected ->
                 if (current.status == DirectoryExecutionStatus.PREPARED)
-                    current.copy(status = DirectoryExecutionStatus.FAILED, error = ActionError(
+                    current.copy(status = DirectoryExecutionStatus.FAILED, error = event.error ?: ActionError(
                         ActionErrorCategory.ADAPTER_REJECTED, ActionErrorSource.ADAPTER,
                         "The operation was rejected before it started.", event.reason
                     )) else current

@@ -219,11 +219,15 @@ A fake adapter test or successful APK build is not device evidence.
 
 ## 12. Current status and next action
 
-The Room repository, schema v1, startup recovery and their CI tests are implemented. The Termux adapter and exact-target verifier are not implemented.
+The Room repository, schema v1, startup recovery and their CI tests are implemented. A first infrastructure implementation of the G2 Termux adapter, staged exact-target verification, and durable BroadcastReceiver result processing now exists on branch `g2/termux-createdirectory-adapter`. It is not yet merged, built, or device-validated.
 
-The local Termux executable behavior probe is now recorded in §13. The next action is a read-only check of the effective `allow-external-apps` setting, followed by device-side confirmation that the Android permission is granted. No Termux settings are to be changed automatically.
+The local Termux probes in §§13, 16 and 17 establish executable behavior in the Termux shell only. Experiment 5 establishes that the installed Atlas build previously passed RUN_COMMAND permission/service preflight and completed other RUN_COMMAND experiments. The new adapter's exact `realpath`/`test`/`mkdir`/`stat` RUN_COMMAND sequence still requires APK/device validation.
 
-After those checks, validate service resolution and the complete RUN_COMMAND request/result contract on-device. Do not treat manifest declarations as proof that runtime permission or service availability is ready.
+The adapter is deliberately restricted to the opaque reference `termux:g2-createdirectory-fixture:v1`, which resolves to `/data/data/com.termux/files/home/atlas-g2-createdirectory-fixture`. The user must prepare this exact disposable fixture manually before device acceptance tests; the adapter never creates or cleans up the parent.
+
+Current implementation limits: callbacks advance a staged protocol and persist terminal outcomes through Room. If the process dies after one stage callback is consumed but before the next stage is dispatched, the record remains UNKNOWN; it is not automatically retried. The sequential path checks do not claim race-free protection against a hostile concurrent filesystem mutator. The Fake adapter path remains unchanged.
+
+Next: compile and run the new parser/unit tests, fix any build failures, then validate the exact staged RUN_COMMAND sequence on-device using the existing TCD card. Do not claim a successful device CreateDirectory until TCD evidence is captured.
 
 End.
 
@@ -371,3 +375,57 @@ WRITABLE
 This establishes that the tested Termux installation exposes `test` at `$PREFIX/bin/test` (a symlink to `coreutils`) and that the current Termux identity can write to the exact probe fixture directory.
 
 Limitations: this is local shell evidence for this one fixture and current Termux identity. It does not prove that the future Atlas RUN_COMMAND process can execute `test`, nor that other paths are writable. The adapter must use the fixed observed executable path only after its own RUN_COMMAND preflight and must treat an ambiguous command result as uncertainty.
+
+
+## 18. Initial adapter implementation (feature branch)
+
+Date: 2026-10-31
+
+Branch: `g2/termux-createdirectory-adapter`
+
+Initial implementation files:
+
+- `app/src/main/java/org/atlas/prototype/infrastructure/termux/TermuxCreateDirectoryAdapter.kt`
+- `app/src/main/java/org/atlas/prototype/TermuxResultReceiver.kt` (G2 callback route; existing Experiment 5 receiver path retained)
+- `app/src/main/java/org/atlas/prototype/AtlasPrototypeApplication.kt` (application composition root and serialized database executor)
+- `app/src/main/java/org/atlas/prototype/presentation/createdirectory/AsyncCreateDirectoryPresenter.kt` (presentation boundary; UI does not call the coordinator or repository directly)
+- `app/src/test/java/org/atlas/prototype/infrastructure/termux/TermuxCommandResultParserTest.kt`
+- `.github/workflows/g2-termux-adapter.yml`
+
+Protocol stages use fixed executable paths and argument arrays; no shell command string is assembled:
+
+1. `realpath -e -- <fixed fixture parent>`; returned canonical path must equal the one approved fixture path.
+2. `test -d <parent>`.
+3. `test -w <parent>`.
+4. `mkdir -- <exact target>` (single non-recursive CREATE_ONLY operation).
+5. `stat -c %F -- <exact target>`; only the exact `directory` type after a successful mkdir permits SUCCEEDED.
+6. If mkdir fails, a separate stat classifies an already-existing filesystem object as CONFLICT; otherwise the result is a filesystem failure.
+
+Each stage receives a fresh SAF result directory and an explicit mutable PendingIntent whose data URI and extras carry the original execution ID, phase and result-directory ID. The non-exported receiver prefers the correlated callback payload, falls back to the per-stage SAF result files when required stdout/exit evidence is absent, and advances the next stage on the application's serialized database executor. Terminal state transitions are applied through the existing domain reducer and Room repository. Dispatch receipts can carry semantic `ActionError` values; the reducer preserves INVALID_INPUT, CAPABILITY_UNAVAILABLE and PERMISSION_DENIED instead of collapsing every preflight rejection into ADAPTER_REJECTED. A missing or malformed result becomes UNKNOWN. Each dispatched phase has a 30-second watchdog that moves a stalled non-terminal execution to UNKNOWN; a later correlated authoritative result may still reconcile it.
+
+Important validation still outstanding:
+
+- Compile and unit-test the implementation; this branch workflow is configured to run `testDebugUnitTest` and `assembleDebug` on feature-branch changes.
+- Verify that the Termux result-file writer accepts the exact per-stage SAF directories and that callbacks arrive with files complete.
+- Prepare the fixed disposable fixture path manually and execute TCD-01/TCD-02 plus failure and callback-loss cases.
+- Review the race window between `realpath`/preflight and `mkdir`; no atomic no-symlink traversal guarantee is claimed.
+- The UI submits through `AsyncCreateDirectoryPresenter` on the application's serialized executor. The adapter performs SAF result-folder creation and the Android service-start call synchronously within that background task, so `Accepted` is returned only after the start call succeeds. Never invoke synchronous Room repository operations from the UI thread.
+
+
+## 19. CI build evidence
+
+Date: 2026-10-31
+
+Workflow run: `41228527449`
+
+Built commit: `af4e6fa2ba2f71fc7aac5b6d6bcfb13ed9f3f572`
+
+Results:
+
+- `testDebugUnitTest`: SUCCESS
+- `assembleDebug` with the repository's stable Atlas signing key: SUCCESS
+- Artifact upload: SUCCESS
+
+Artifact: `atlas-g2-termux-adapter-apk` (9,291,259 bytes; ZIP SHA-256 `cc824df276505fa9e6dcc75f9498f03675aa4b9735a2a1d2a496d352cd93f7e1`)
+
+Artifact is available from GitHub Actions run `41228527449` and expires 2026-11-07. The feature branch is still a draft PR and has not been merged. A successful CI build is not device acceptance; the Termux TCD tests remain outstanding.

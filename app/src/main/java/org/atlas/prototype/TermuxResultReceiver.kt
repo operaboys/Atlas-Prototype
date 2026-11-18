@@ -6,7 +6,85 @@ import android.content.Intent
 import android.os.Bundle
 
 class TermuxResultReceiver : BroadcastReceiver() {
+
+    private fun parseG2CallbackResult(intent: Intent): org.atlas.prototype.infrastructure.termux.ParsedCommandResult? {
+        val root = intent.extras ?: return null
+        val bundles = mutableListOf(root)
+        root.keySet().forEach { key ->
+            val value = runCatching { root.get(key) }.getOrNull()
+            if (value is Bundle) bundles += value
+        }
+        fun value(vararg keys: String): Any? {
+            for (bundle in bundles) for (key in keys) {
+                val found = runCatching { bundle.get(key) }.getOrNull()
+                if (found != null) return found
+            }
+            return null
+        }
+        val exitCode = value("com.termux.plugin_result_bundle_exit_code", "exitCode", "exit_code") as? Int
+            ?: return null
+        val stdout = value("com.termux.plugin_result_bundle_stdout", "stdout") as? String ?: ""
+        return org.atlas.prototype.infrastructure.termux.ParsedCommandResult(exitCode, stdout)
+    }
+
+    private fun handleG2Result(context: Context, intent: Intent) {
+        val executionId = intent.getStringExtra(
+            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_EXECUTION_ID
+        ) ?: return
+        val phaseName = intent.getStringExtra(
+            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_PHASE
+        ) ?: return
+        val resultDirectoryId = intent.getStringExtra(
+            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.EXTRA_G2_RESULT_DIRECTORY_ID
+        ) ?: return
+        val phase = runCatching {
+            org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.valueOf(phaseName)
+        }.getOrNull() ?: return
+        val id = org.atlas.prototype.domain.files.ExecutionId(executionId)
+        val app = context.applicationContext as? AtlasPrototypeApplication ?: return
+        app.clearTermuxStageTimeout(id)
+        val pending = goAsync()
+        app.executeDatabaseTask {
+            try {
+                // Prefer callback data, but require stdout for phases whose evidence is the command output.
+                val callbackResult = parseG2CallbackResult(intent)
+                val callbackHasRequiredEvidence = callbackResult != null && (
+                    callbackResult.exitCode != 0 ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_DIRECTORY ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.PARENT_WRITABLE ||
+                        phase == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryPhase.CREATE ||
+                        callbackResult.stdout.isNotBlank()
+                    )
+                val parsed = if (callbackHasRequiredEvidence) callbackResult else
+                    TermuxResultFiles.readCompleted(context, resultDirectoryId)?.let {
+                        org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.parseResult(it, resultDirectoryId)
+                    }
+                if (parsed == null) {
+                    org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
+                        app.executionRepository, id, "Termux callback arrived without a complete, parseable result record."
+                    )
+                } else {
+                    org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.handlePhaseResult(
+                        context, id, phase, parsed
+                    )
+                }
+            } catch (error: Exception) {
+                org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.markUnknown(
+                    app.executionRepository, id,
+                    "Termux result processing failed: ${error.javaClass.simpleName}"
+                )
+                AtlasLogger.log("g2_callback", "Result processing failed; executionId=$executionId; phase=$phaseName; error=${error.javaClass.simpleName}")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter.ACTION_G2_RESULT) {
+            handleG2Result(context, intent)
+            return
+        }
         AtlasLogger.initializeIfNeeded(context)
         val executionId = intent.getStringExtra("org.atlas.prototype.EXTRA_EXECUTION_ID") ?: "missing"
         AtlasLogger.log("callback", "Receiver entered; executionId=$executionId; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}; action=${intent.action}; extrasPresent=${intent.extras != null}")

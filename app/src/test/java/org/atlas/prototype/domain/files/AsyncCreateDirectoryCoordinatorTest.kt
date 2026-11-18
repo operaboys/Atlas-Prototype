@@ -138,4 +138,19 @@ class AsyncCreateDirectoryCoordinatorTest {
         assertNull(repo.get(result.executionId))
         assertEquals(0, calls)
     }
+    @Test fun semanticDispatchRejectionIsPersistedWithoutLosingCategory() {
+        val error = ActionError(
+            ActionErrorCategory.CAPABILITY_UNAVAILABLE,
+            ActionErrorSource.ADAPTER,
+            "Termux RUN_COMMAND is unavailable."
+        )
+        val (subject, _) = coordinator(AsyncDirectoryCreationPort { _, _ ->
+            DirectoryDispatchReceipt.Rejected("service missing", error)
+        })
+        val result = subject.submit(input())
+        assertEquals(DirectoryExecutionStatus.FAILED, result.execution?.status)
+        assertEquals(ActionErrorCategory.CAPABILITY_UNAVAILABLE, result.execution?.error?.category)
+        assertEquals(error.userMessage, result.execution?.error?.userMessage)
+    }
+
 }

@@ -14,6 +14,12 @@ import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
 import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
+import org.atlas.prototype.domain.files.CreateDirectoryInput
+import org.atlas.prototype.domain.files.ParentLocationRef
+import org.atlas.prototype.domain.files.LocationKind
+import org.atlas.prototype.domain.files.ContextProvenance
+import org.atlas.prototype.domain.files.ExecutionId
+import org.atlas.prototype.infrastructure.termux.TermuxCreateDirectoryAdapter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -45,6 +51,11 @@ class MainActivity : ComponentActivity() {
     private var selectedFolder by mutableStateOf("No result folder selected")
     private var demoDirectoryName by mutableStateOf("AtlasDemo")
     private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
+    private var g2FixtureSelected by mutableStateOf(false)
+    private var realDirectoryName by mutableStateOf("atlas-g2-createdirectory-smoke")
+    private var realExecutionId by mutableStateOf<String?>(null)
+    private var realActionRunning by mutableStateOf(false)
+    private var realActionResult by mutableStateOf("The real Termux adapter has not been run.")
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
@@ -74,6 +85,7 @@ class MainActivity : ComponentActivity() {
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
+        realExecutionId = prefs.getString("g2_latest_execution_id", null)
 
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
 
@@ -117,6 +129,37 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Run CreateDirectory (Fake)") }
                             Text(demoActionResult, style = MaterialTheme.typography.bodySmall)
+                            Text("G2 · CreateDirectory (real Termux adapter)", style = MaterialTheme.typography.titleMedium)
+                            Text("Disposable parent: ${TermuxCreateDirectoryAdapter.FIXTURE_PARENT_PATH}", style = MaterialTheme.typography.bodySmall)
+                            Text("Create this empty parent manually in Termux first. Atlas will not create or clean up the parent.", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                if (g2FixtureSelected) "Parent context explicitly selected."
+                                else "Parent context not selected. Select it before running.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(
+                                onClick = { g2FixtureSelected = true },
+                                enabled = !g2FixtureSelected,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (g2FixtureSelected) "G2 fixture selected" else "Select approved G2 fixture") }
+                            OutlinedTextField(
+                                value = realDirectoryName,
+                                onValueChange = { realDirectoryName = it },
+                                label = { Text("Real directory name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = { runRealCreateDirectory() },
+                                enabled = g2FixtureSelected && selectedFolder != "No result folder selected" && !realActionRunning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (realActionRunning) "Submitting…" else "Run CreateDirectory (Termux)") }
+                            Button(
+                                onClick = { refreshRealCreateDirectory() },
+                                enabled = realExecutionId != null && !realActionRunning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Refresh real execution status") }
+                            Text(realActionResult, style = MaterialTheme.typography.bodySmall)
                             Text("Experiment 5 · callback + file recovery", style = MaterialTheme.typography.titleMedium)
                             Text("Result folder: $selectedFolder", style = MaterialTheme.typography.bodySmall)
                             Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
@@ -168,6 +211,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AtlasLogger.log("lifecycle", "MainActivity resumed; elapsedSinceRequestMs=${PrototypeResultStore.elapsedSinceRequest()}")
         recoverLatestResult(silent = true)
+        if (realExecutionId != null) refreshRealCreateDirectory()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -182,6 +226,78 @@ class MainActivity : ComponentActivity() {
         cancelPendingTimeout()
         AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
         super.onDestroy()
+    }
+
+
+    private fun runRealCreateDirectory() {
+        if (!g2FixtureSelected) {
+            realActionResult = "Select the approved G2 fixture parent first."
+            return
+        }
+        if (selectedFolder == "No result folder selected") {
+            realActionResult = "Choose Documents/AtlasResults first; the adapter needs the existing SAF result channel."
+            return
+        }
+        val directoryName = realDirectoryName
+        realActionRunning = true
+        realActionResult = "Submitting CreateDirectory to the durable execution coordinator…"
+        val app = application as AtlasPrototypeApplication
+        app.executeDatabaseTask {
+            try {
+                val submission = app.asyncCreateDirectoryPresenter.submit(
+                    CreateDirectoryInput(
+                        parent = ParentLocationRef(
+                            TermuxCreateDirectoryAdapter.FIXTURE_REFERENCE_ID,
+                            LocationKind.TERMUX_PATH,
+                            ContextProvenance.EXPLICIT_SELECTION
+                        ),
+                        directoryName = directoryName
+                    )
+                )
+                runOnUiThread {
+                    realActionRunning = false
+                    realExecutionId = submission.executionId.value
+                    prefs.edit().putString("g2_latest_execution_id", submission.executionId.value).apply()
+                    val execution = submission.execution
+                    realActionResult = if (execution == null) {
+                        "Execution record could not be persisted.\nExecution: ${submission.executionId.value}"
+                    } else {
+                        buildString {
+                            append("Execution: ").append(execution.executionId.value)
+                            append("\nStatus: ").append(execution.status)
+                            execution.error?.let { append("\nError: ").append(it.category).append(" — ").append(it.userMessage) }
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    realActionRunning = false
+                    realActionResult = "Submission failed: ${error.javaClass.simpleName}: ${error.message ?: "no details"}"
+                }
+            }
+        }
+    }
+
+    private fun refreshRealCreateDirectory() {
+        val rawId = realExecutionId ?: return
+        realActionRunning = true
+        val app = application as AtlasPrototypeApplication
+        app.executeDatabaseTask {
+            val execution = app.asyncCreateDirectoryPresenter.execution(ExecutionId(rawId))
+            runOnUiThread {
+                realActionRunning = false
+                realActionResult = if (execution == null) {
+                    "No durable execution record found for $rawId."
+                } else {
+                    buildString {
+                        append("Execution: ").append(execution.executionId.value)
+                        append("\\nStatus: ").append(execution.status)
+                        execution.createdLocation?.let { append("\\nCreated reference: ").append(it.referenceId) }
+                        execution.error?.let { append("\\nError: ").append(it.category).append(" — ").append(it.userMessage) }
+                    }
+                }
+            }
+        }
     }
 
     private fun recoverLatestResult(silent: Boolean = false) {
