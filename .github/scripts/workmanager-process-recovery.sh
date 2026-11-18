@@ -99,7 +99,7 @@ read_process_start_ticks() {
     return 1
   fi
 
-  output="${output///}"\r'/}"
+  output="${output//$'\r'/}"
   case "$output" in
     "__ATLAS_PROC_ABSENT__")
       printf '%s\n' "$output"
