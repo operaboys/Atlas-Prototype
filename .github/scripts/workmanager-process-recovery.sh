@@ -305,20 +305,65 @@ case "$ATLAS_INJECT_FAILURE" in
   true|false) ;;
   *) echo "ATLAS_INJECT_FAILURE must be true or false." >&2; exit 2 ;;
 esac
-for required_command in adb gradle find sort sha256sum python3 timeout; do
+for required_command in adb find sort sha256sum python3 timeout; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "Required command is unavailable: $required_command" >&2
     exit 1
   fi
 done
+MANIFEST_PATH="$OUTPUT_DIR/validated-apks.json"
+if [[ ! -s "$MANIFEST_PATH" ]]; then
+  echo "Host-validated APK manifest is missing: $MANIFEST_PATH" >&2
+  exit 1
+fi
+mapfile -t VALIDATED_APKS < <(python3 - "$MANIFEST_PATH" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    manifest = json.load(source)
+if manifest.get("schemaVersion") != 1:
+    raise SystemExit("Unsupported APK manifest schema.")
+for key in ("targetApk", "instrumentationApk"):
+    item = manifest.get(key)
+    if not isinstance(item, dict):
+        raise SystemExit(f"Missing manifest entry: {key}")
+    path = item.get("path")
+    expected_hash = item.get("sha256")
+    expected_size = item.get("sizeBytes")
+    if not isinstance(path, str) or not path or "\\n" in path:
+        raise SystemExit(f"Invalid APK path in manifest: {key}")
+    if not os.path.isfile(path):
+        raise SystemExit(f"Validated APK no longer exists: {path}")
+    digest = hashlib.sha256()
+    with open(path, "rb") as apk:
+        for chunk in iter(lambda: apk.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected_hash:
+        raise SystemExit(f"APK SHA-256 mismatch: {path}")
+    if os.path.getsize(path) != expected_size:
+        raise SystemExit(f"APK size mismatch: {path}")
+    print(path)
+PY
+)
+if (( ${#VALIDATED_APKS[@]} != 2 )); then
+  echo "Expected exactly two paths from the host-validated APK manifest." >&2
+  exit 1
+fi
+TARGET_APK="${VALIDATED_APKS[0]}"
+TEST_APK="${VALIDATED_APKS[1]}"
+printf 'HOST_VALIDATED_TARGET_APK=%s\\nHOST_VALIDATED_TEST_APK=%s\\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
 phase_complete
 
 phase_start "emulator-ready"
 timeout 60s adb wait-for-device
 adb devices -l | tee "$OUTPUT_DIR/adb-devices-at-start.txt"
+device_serial="$(timeout 10s adb get-serialno | tr -d '\\r')"
 boot_completed=""
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-  boot_completed="$(timeout 5s adb shell getprop sys.boot_completed | tr -d '\r')"
+  boot_completed="$(timeout 5s adb shell getprop sys.boot_completed | tr -d '\\r')"
   if [[ "$boot_completed" == "1" ]]; then
     break
   fi
@@ -328,43 +373,24 @@ if [[ "$boot_completed" != "1" ]]; then
   echo "Android emulator did not report sys.boot_completed=1." >&2
   exit 1
 fi
-device_api_level="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r')"
-device_fingerprint="$(timeout 10s adb shell getprop ro.build.fingerprint | tr -d '\r')"
-if [[ -z "$device_api_level" || -z "$device_fingerprint" ]]; then
-  echo "Could not capture emulator API level and build fingerprint." >&2
+device_api_level="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\\r')"
+device_fingerprint="$(timeout 10s adb shell getprop ro.build.fingerprint | tr -d '\\r')"
+if [[ "$device_serial" != "emulator-5554" || -z "$device_api_level" || -z "$device_fingerprint" ]]; then
+  echo "Emulator-ready identity is incomplete or unexpected: serial=$device_serial api=$device_api_level fingerprint=$device_fingerprint" >&2
   exit 1
 fi
-printf 'EMULATOR_READY api_level=%s fingerprint=%s\n' "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
-phase_complete
+emulator_ready_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+python3 - "$OUTPUT_DIR/emulator-ready.json" "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" <<'PY'
+import json
+import sys
 
-phase_start "build"
-echo "=== Building isolated processRecovery target and instrumentation APKs ==="
-gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \
-  :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \
-  2>&1 | tee "$OUTPUT_DIR/gradle-build.log"
-phase_complete
-
-phase_start "apk-discovery"
-find app/build/outputs/apk -type f -name '*.apk' -path '*/processRecovery/*' \
-  ! -path '*/androidTest/*' -print0 | sort -z > "$OUTPUT_DIR/target-apk-candidates.nul"
-find app/build/outputs/apk/androidTest -type f -name '*.apk' -path '*/processRecovery/*' \
-  -print0 | sort -z > "$OUTPUT_DIR/test-apk-candidates.nul"
-mapfile -d '' -t TARGET_APKS < "$OUTPUT_DIR/target-apk-candidates.nul"
-mapfile -d '' -t TEST_APKS < "$OUTPUT_DIR/test-apk-candidates.nul"
-if (( ${#TARGET_APKS[@]} != 1 )); then
-  printf 'Expected exactly one ProcessRecovery target APK; found %s\n' "${#TARGET_APKS[@]}" >&2
-  printf 'TARGET_CANDIDATE=%s\n' "${TARGET_APKS[@]}" >&2
-  exit 1
-fi
-if (( ${#TEST_APKS[@]} != 1 )); then
-  printf 'Expected exactly one ProcessRecovery instrumentation APK; found %s\n' "${#TEST_APKS[@]}" >&2
-  printf 'TEST_CANDIDATE=%s\n' "${TEST_APKS[@]}" >&2
-  exit 1
-fi
-TARGET_APK="${TARGET_APKS[0]}"
-TEST_APK="${TEST_APKS[0]}"
-printf 'TARGET_APK=%s\nTEST_APK=%s\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
-sha256sum "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apk-sha256.txt"
+path, timestamp, serial, api_level, fingerprint = sys.argv[1:]
+record = {"readyAtUtc": timestamp, "serial": serial, "apiLevel": api_level, "buildFingerprint": fingerprint}
+with open(path, "w", encoding="utf-8") as destination:
+    json.dump(record, destination, indent=2)
+    destination.write("\\n")
+PY
+printf 'EMULATOR_READY timestamp=%s serial=%s api_level=%s fingerprint=%s\\n' "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
 phase_complete
 
 phase_start "install"
