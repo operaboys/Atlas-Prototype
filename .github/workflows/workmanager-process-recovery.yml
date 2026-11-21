@@ -2,6 +2,12 @@ name: WorkManager Process Recovery
 
 on:
   workflow_dispatch:
+    inputs:
+      inject_failure:
+        description: 'Inject a controlled exit-37 failure after Scenario 1 succeeds (diagnostic test only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -46,8 +52,18 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm -a -w /dev/kvm
 
+      - name: Record pre-emulator phase marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports/workmanager-process-recovery
+          date -u +%Y-%m-%dT%H:%M:%SZ > build/reports/workmanager-process-recovery/pre-emulator-marker.txt
+          printf 'PRE_EMULATOR_MARKER timestamp=%s\n' "$(cat build/reports/workmanager-process-recovery/pre-emulator-marker.txt)"
+
       - name: Run WorkManager scheduler and process-death recovery harness
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ATLAS_INJECT_FAILURE: ${{ inputs.inject_failure }}
         with:
           api-level: 35
           target: aosp_atd
