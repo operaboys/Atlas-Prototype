@@ -69,7 +69,7 @@ jobs:
             echo "sdkmanager is unavailable on PATH." >&2
             exit 1
           fi
-          printf 'ANDROID_SDK_ROOT=%s\\nSDKMANAGER=%s\\n' "$SDK_ROOT" "$SDKMANAGER" | tee "$OUTPUT_DIR/sdk-preflight.txt"
+          printf 'ANDROID_SDK_ROOT=%s\nSDKMANAGER=%s\n' "$SDK_ROOT" "$SDKMANAGER" | tee "$OUTPUT_DIR/sdk-preflight.txt"
 
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
@@ -88,9 +88,9 @@ jobs:
             test -x "$SDK_ROOT/build-tools/35.0.0/$tool"
           done
           {
-            printf 'SDK_PREFLIGHT=PASS\\n'
-            printf 'ANDROID_PLATFORM=35\\nANDROID_BUILD_TOOLS=35.0.0\\n'
-            printf 'VERIFIED_BUILD_TOOLS_PATH=%s\\n' "$SDK_ROOT/build-tools/35.0.0"
+            printf 'SDK_PREFLIGHT=PASS\n'
+            printf 'ANDROID_PLATFORM=35\nANDROID_BUILD_TOOLS=35.0.0\n'
+            printf 'VERIFIED_BUILD_TOOLS_PATH=%s\n' "$SDK_ROOT/build-tools/35.0.0"
           } | tee -a "$OUTPUT_DIR/sdk-preflight.txt"
 
       - name: Build ProcessRecovery APKs on host runner
@@ -100,8 +100,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/reports/workmanager-process-recovery
-          gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \\
-            :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \\
+          gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \
+            :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \
             2>&1 | tee build/reports/workmanager-process-recovery/gradle-build.log
 
       - name: Validate and inventory ProcessRecovery APKs
@@ -120,13 +120,13 @@ jobs:
           mapfile -d '' -t TARGET_APKS < "$OUTPUT_DIR/target-apk-candidates.nul"
           mapfile -d '' -t TEST_APKS < "$OUTPUT_DIR/test-apk-candidates.nul"
           if (( ${#TARGET_APKS[@]} != 1 )); then
-            printf 'Expected exactly one ProcessRecovery target APK; found %s\\n' "${#TARGET_APKS[@]}" >&2
-            printf 'TARGET_CANDIDATE=%s\\n' "${TARGET_APKS[@]}" >&2
+            printf 'Expected exactly one ProcessRecovery target APK; found %s\n' "${#TARGET_APKS[@]}" >&2
+            printf 'TARGET_CANDIDATE=%s\n' "${TARGET_APKS[@]}" >&2
             exit 1
           fi
           if (( ${#TEST_APKS[@]} != 1 )); then
-            printf 'Expected exactly one ProcessRecovery instrumentation APK; found %s\\n' "${#TEST_APKS[@]}" >&2
-            printf 'TEST_CANDIDATE=%s\\n' "${TEST_APKS[@]}" >&2
+            printf 'Expected exactly one ProcessRecovery instrumentation APK; found %s\n' "${#TEST_APKS[@]}" >&2
+            printf 'TEST_CANDIDATE=%s\n' "${TEST_APKS[@]}" >&2
             exit 1
           fi
           python3 - "$OUTPUT_DIR/validated-apks.json" "${TARGET_APKS[0]}" "${TEST_APKS[0]}" <<'PY'
@@ -148,7 +148,7 @@ jobs:
           manifest = {"schemaVersion": 1, "targetApk": describe(target_path), "instrumentationApk": describe(test_path)}
           with open(output_path, "w", encoding="utf-8") as destination:
               json.dump(manifest, destination, indent=2)
-              destination.write("\\n")
+              destination.write("\n")
           for key in ("targetApk", "instrumentationApk"):
               item = manifest[key]
               print(f"{key}={item['path']} sha256={item['sha256']} sizeBytes={item['sizeBytes']}")
@@ -162,7 +162,7 @@ jobs:
           set -euo pipefail
           mkdir -p build/reports/workmanager-process-recovery
           date -u +%Y-%m-%dT%H:%M:%SZ > build/reports/workmanager-process-recovery/pre-emulator-marker.txt
-          printf 'PRE_EMULATOR_MARKER timestamp=%s\\n' "$(cat build/reports/workmanager-process-recovery/pre-emulator-marker.txt)"
+          printf 'PRE_EMULATOR_MARKER timestamp=%s\n' "$(cat build/reports/workmanager-process-recovery/pre-emulator-marker.txt)"
 
       - name: Run WorkManager scheduler and process-death recovery harness
         id: emulator-runner
@@ -209,7 +209,7 @@ jobs:
           }
           with open(sys.argv[1], "w", encoding="utf-8") as destination:
               json.dump(result, destination, indent=2)
-              destination.write("\\n")
+              destination.write("\n")
           print(json.dumps(result, sort_keys=True))
           PY
 
