@@ -52,15 +52,121 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm -a -w /dev/kvm
 
+      - name: Preflight Android SDK prerequisites
+        id: sdk-preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUTPUT_DIR="build/reports/workmanager-process-recovery"
+          mkdir -p "$OUTPUT_DIR"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT" ]]; then
+            echo "ANDROID_SDK_ROOT/ANDROID_HOME is unavailable." >&2
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "sdkmanager is unavailable on PATH." >&2
+            exit 1
+          fi
+          printf 'ANDROID_SDK_ROOT=%s\\nSDKMANAGER=%s\\n' "$SDK_ROOT" "$SDKMANAGER" | tee "$OUTPUT_DIR/sdk-preflight.txt"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          if [[ "$license_status" -ne 0 ]]; then
+            echo "Android SDK license acceptance failed (sdkmanager exit $license_status)." >&2
+            exit "$license_status"
+          fi
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "platform-tools" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed > "$OUTPUT_DIR/sdk-inventory.txt"
+          test -d "$SDK_ROOT/platforms/android-35"
+          test -x "$SDK_ROOT/platform-tools/adb"
+          for tool in aapt aapt2 zipalign apksigner; do
+            test -x "$SDK_ROOT/build-tools/35.0.0/$tool"
+          done
+          {
+            printf 'SDK_PREFLIGHT=PASS\\n'
+            printf 'ANDROID_PLATFORM=35\\nANDROID_BUILD_TOOLS=35.0.0\\n'
+            printf 'VERIFIED_BUILD_TOOLS_PATH=%s\\n' "$SDK_ROOT/build-tools/35.0.0"
+          } | tee -a "$OUTPUT_DIR/sdk-preflight.txt"
+
+      - name: Build ProcessRecovery APKs on host runner
+        id: host-build
+        if: steps.sdk-preflight.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports/workmanager-process-recovery
+          gradle --no-daemon --info --stacktrace -PatlasTestBuildType=processRecovery \\
+            :app:assembleProcessRecovery :app:assembleProcessRecoveryAndroidTest \\
+            2>&1 | tee build/reports/workmanager-process-recovery/gradle-build.log
+
+      - name: Validate and inventory ProcessRecovery APKs
+        id: apk-validation
+        if: steps.host-build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUTPUT_DIR="build/reports/workmanager-process-recovery"
+          if [[ ! -d app/build/outputs/apk ]]; then
+            echo "Gradle APK output directory is missing." >&2
+            exit 1
+          fi
+          find app/build/outputs/apk -type f -name '*.apk' -path '*/processRecovery/*' ! -path '*/androidTest/*' -print0 | sort -z > "$OUTPUT_DIR/target-apk-candidates.nul"
+          find app/build/outputs/apk/androidTest -type f -name '*.apk' -path '*/processRecovery/*' -print0 | sort -z > "$OUTPUT_DIR/test-apk-candidates.nul"
+          mapfile -d '' -t TARGET_APKS < "$OUTPUT_DIR/target-apk-candidates.nul"
+          mapfile -d '' -t TEST_APKS < "$OUTPUT_DIR/test-apk-candidates.nul"
+          if (( ${#TARGET_APKS[@]} != 1 )); then
+            printf 'Expected exactly one ProcessRecovery target APK; found %s\\n' "${#TARGET_APKS[@]}" >&2
+            printf 'TARGET_CANDIDATE=%s\\n' "${TARGET_APKS[@]}" >&2
+            exit 1
+          fi
+          if (( ${#TEST_APKS[@]} != 1 )); then
+            printf 'Expected exactly one ProcessRecovery instrumentation APK; found %s\\n' "${#TEST_APKS[@]}" >&2
+            printf 'TEST_CANDIDATE=%s\\n' "${TEST_APKS[@]}" >&2
+            exit 1
+          fi
+          python3 - "$OUTPUT_DIR/validated-apks.json" "${TARGET_APKS[0]}" "${TEST_APKS[0]}" <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+
+          output_path, target_path, test_path = sys.argv[1:]
+          def describe(path):
+              if not os.path.isfile(path):
+                  raise SystemExit(f"APK is not a regular file: {path}")
+              digest = hashlib.sha256()
+              with open(path, "rb") as source:
+                  for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return {"path": os.path.relpath(path), "sha256": digest.hexdigest(), "sizeBytes": os.path.getsize(path)}
+
+          manifest = {"schemaVersion": 1, "targetApk": describe(target_path), "instrumentationApk": describe(test_path)}
+          with open(output_path, "w", encoding="utf-8") as destination:
+              json.dump(manifest, destination, indent=2)
+              destination.write("\\n")
+          for key in ("targetApk", "instrumentationApk"):
+              item = manifest[key]
+              print(f"{key}={item['path']} sha256={item['sha256']} sizeBytes={item['sizeBytes']}")
+          PY
+
       - name: Record pre-emulator phase marker
+        id: pre-emulator-marker
+        if: steps.apk-validation.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/reports/workmanager-process-recovery
           date -u +%Y-%m-%dT%H:%M:%SZ > build/reports/workmanager-process-recovery/pre-emulator-marker.txt
-          printf 'PRE_EMULATOR_MARKER timestamp=%s\n' "$(cat build/reports/workmanager-process-recovery/pre-emulator-marker.txt)"
+          printf 'PRE_EMULATOR_MARKER timestamp=%s\\n' "$(cat build/reports/workmanager-process-recovery/pre-emulator-marker.txt)"
 
       - name: Run WorkManager scheduler and process-death recovery harness
+        id: emulator-runner
+        if: steps.pre-emulator-marker.outcome == 'success'
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ATLAS_INJECT_FAILURE: ${{ inputs.inject_failure }}
@@ -77,6 +183,36 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: bash .github/scripts/workmanager-process-recovery.sh
 
+      - name: Record host and emulator stage outcomes
+        id: host-stage-summary
+        if: always()
+        shell: bash
+        env:
+          SDK_PREFLIGHT_OUTCOME: ${{ steps.sdk-preflight.outcome }}
+          GRADLE_BUILD_OUTCOME: ${{ steps.host-build.outcome }}
+          APK_VALIDATION_OUTCOME: ${{ steps.apk-validation.outcome }}
+          EMULATOR_RUNNER_OUTCOME: ${{ steps.emulator-runner.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports/workmanager-process-recovery
+          python3 - build/reports/workmanager-process-recovery/host-stage-summary.json <<'PY'
+          import json
+          import os
+          import sys
+
+          result = {
+              "schemaVersion": 1,
+              "sdkPreflight": os.environ.get("SDK_PREFLIGHT_OUTCOME", "unknown"),
+              "gradleBuild": os.environ.get("GRADLE_BUILD_OUTCOME", "unknown"),
+              "apkValidation": os.environ.get("APK_VALIDATION_OUTCOME", "unknown"),
+              "emulatorRunner": os.environ.get("EMULATOR_RUNNER_OUTCOME", "unknown"),
+          }
+          with open(sys.argv[1], "w", encoding="utf-8") as destination:
+              json.dump(result, destination, indent=2)
+              destination.write("\\n")
+          print(json.dumps(result, sort_keys=True))
+          PY
+
       - name: Upload WorkManager process-recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,6 +220,7 @@ jobs:
           name: workmanager-process-recovery-${{ github.run_id }}
           path: |
             build/reports/workmanager-process-recovery/
+            app/build/outputs/apk/**/*.apk
             app/build/outputs/androidTest-results/connected/**
             app/build/reports/androidTests/connected/**
           if-no-files-found: warn
