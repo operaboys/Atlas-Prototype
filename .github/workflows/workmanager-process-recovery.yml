@@ -64,12 +64,38 @@ jobs:
             echo "ANDROID_SDK_ROOT/ANDROID_HOME is unavailable." >&2
             exit 1
           fi
-          SDKMANAGER="$(command -v sdkmanager)"
+          SDK_ROOT="$(cd "$SDK_ROOT" && pwd -P)"
+          SDKMANAGER=""
+          SDKMANAGER_SOURCE=""
+          SDKMANAGER_CANDIDATES=(
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager
+            "$SDK_ROOT"/tools/bin/sdkmanager
+          )
+          for candidate in "${SDKMANAGER_CANDIDATES[@]}"; do
+            if [[ -f "$candidate" && -x "$candidate" ]]; then
+              SDKMANAGER="$candidate"
+              SDKMANAGER_SOURCE="ANDROID_SDK_ROOT"
+              break
+            fi
+          done
+
+          {
+            printf 'ANDROID_SDK_ROOT=%s\n' "$SDK_ROOT"
+            printf 'SDKMANAGER_CANDIDATES:\n'
+            for candidate in "${SDKMANAGER_CANDIDATES[@]}"; do
+              printf '  %s (exists=%s executable=%s)\n' "$candidate" \
+                "$([[ -f "$candidate" ]] && echo yes || echo no)" \
+                "$([[ -x "$candidate" ]] && echo yes || echo no)"
+            done
+            printf 'SDKMANAGER_DISCOVERED_FILES:\n'
+            find "$SDK_ROOT" -maxdepth 5 -type f -name sdkmanager -print 2>/dev/null || true
+          } | tee "$OUTPUT_DIR/sdk-preflight.txt"
+
           if [[ -z "$SDKMANAGER" ]]; then
-            echo "sdkmanager is unavailable on PATH." >&2
+            echo "No executable sdkmanager was found under ANDROID_SDK_ROOT. Checked cmdline-tools/*/bin/sdkmanager and tools/bin/sdkmanager; see sdk-preflight.txt for discovered files." >&2
             exit 1
           fi
-          printf 'ANDROID_SDK_ROOT=%s\nSDKMANAGER=%s\n' "$SDK_ROOT" "$SDKMANAGER" | tee "$OUTPUT_DIR/sdk-preflight.txt"
+          printf 'SDKMANAGER=%s\nSDKMANAGER_SOURCE=%s\n' "$SDKMANAGER" "$SDKMANAGER_SOURCE" | tee -a "$OUTPUT_DIR/sdk-preflight.txt"
 
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
