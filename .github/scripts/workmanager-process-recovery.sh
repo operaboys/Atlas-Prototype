@@ -333,7 +333,7 @@ for key in ("targetApk", "instrumentationApk"):
     path = item.get("path")
     expected_hash = item.get("sha256")
     expected_size = item.get("sizeBytes")
-    if not isinstance(path, str) or not path or "\\n" in path:
+    if not isinstance(path, str) or not path or "\n" in path:
         raise SystemExit(f"Invalid APK path in manifest: {key}")
     if not os.path.isfile(path):
         raise SystemExit(f"Validated APK no longer exists: {path}")
@@ -354,16 +354,16 @@ if (( ${#VALIDATED_APKS[@]} != 2 )); then
 fi
 TARGET_APK="${VALIDATED_APKS[0]}"
 TEST_APK="${VALIDATED_APKS[1]}"
-printf 'HOST_VALIDATED_TARGET_APK=%s\\nHOST_VALIDATED_TEST_APK=%s\\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
+printf 'HOST_VALIDATED_TARGET_APK=%s\nHOST_VALIDATED_TEST_APK=%s\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
 phase_complete
 
 phase_start "emulator-ready"
 timeout 60s adb wait-for-device
 adb devices -l | tee "$OUTPUT_DIR/adb-devices-at-start.txt"
-device_serial="$(timeout 10s adb get-serialno | tr -d '\\r')"
+device_serial="$(timeout 10s adb get-serialno | tr -d '\r')"
 boot_completed=""
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-  boot_completed="$(timeout 5s adb shell getprop sys.boot_completed | tr -d '\\r')"
+  boot_completed="$(timeout 5s adb shell getprop sys.boot_completed | tr -d '\r')"
   if [[ "$boot_completed" == "1" ]]; then
     break
   fi
@@ -373,8 +373,8 @@ if [[ "$boot_completed" != "1" ]]; then
   echo "Android emulator did not report sys.boot_completed=1." >&2
   exit 1
 fi
-device_api_level="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\\r')"
-device_fingerprint="$(timeout 10s adb shell getprop ro.build.fingerprint | tr -d '\\r')"
+device_api_level="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r')"
+device_fingerprint="$(timeout 10s adb shell getprop ro.build.fingerprint | tr -d '\r')"
 if [[ "$device_serial" != "emulator-5554" || -z "$device_api_level" || -z "$device_fingerprint" ]]; then
   echo "Emulator-ready identity is incomplete or unexpected: serial=$device_serial api=$device_api_level fingerprint=$device_fingerprint" >&2
   exit 1
@@ -388,9 +388,9 @@ path, timestamp, serial, api_level, fingerprint = sys.argv[1:]
 record = {"readyAtUtc": timestamp, "serial": serial, "apiLevel": api_level, "buildFingerprint": fingerprint}
 with open(path, "w", encoding="utf-8") as destination:
     json.dump(record, destination, indent=2)
-    destination.write("\\n")
+    destination.write("\n")
 PY
-printf 'EMULATOR_READY timestamp=%s serial=%s api_level=%s fingerprint=%s\\n' "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
+printf 'EMULATOR_READY timestamp=%s serial=%s api_level=%s fingerprint=%s\n' "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
 phase_complete
 
 phase_start "install"
