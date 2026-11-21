@@ -7,10 +7,13 @@ TEST_CLASS="org.atlas.prototype.infrastructure.persistence.WorkManagerProcessRec
 HARNESS_COMPONENT="$APP_ID/org.atlas.prototype.testing.ProcessRecoveryHarnessActivity"
 MARKER_DIR="cache/workmanager-process-recovery"
 OUTPUT_DIR="build/reports/workmanager-process-recovery"
+PRE_EMULATOR_MARKER="$OUTPUT_DIR/pre-emulator-marker.txt"
 mkdir -p "$OUTPUT_DIR"
 
 
 RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+PRE_EMULATOR_STARTED_AT=""
+SCENARIO_RESULT="NOT_RUN"
 CURRENT_PHASE="script-initialization"
 PHASE_EVENTS="$OUTPUT_DIR/phase-events.tsv"
 : > "$PHASE_EVENTS"
@@ -93,7 +96,8 @@ on_exit() {
   collect_diagnostics "$original_exit_code"
 
   python3 - "$OUTPUT_DIR/phase-summary.json" "${GITHUB_RUN_ID:-}" "${GITHUB_REF_NAME:-}" "${GITHUB_SHA:-}" \
-    "$original_exit_code" "$CURRENT_PHASE" "$RUN_STARTED_AT" "$finished_at" "$PHASE_EVENTS" <<'PY'
+    "$original_exit_code" "$CURRENT_PHASE" "$RUN_STARTED_AT" "$finished_at" "$PHASE_EVENTS" \
+    "$PRE_EMULATOR_STARTED_AT" "$SCENARIO_RESULT" <<'PY'
 import json
 import os
 import sys
@@ -101,6 +105,7 @@ import sys
 (
     output_path, run_id, branch, commit_sha, exit_code_text,
     final_phase, started_at, finished_at, events_path,
+    pre_emulator_started_at, scenario_result,
 ) = sys.argv[1:]
 
 events = []
@@ -123,9 +128,11 @@ summary = {
     "branch": branch,
     "testedCommitSha": commit_sha,
     "scenario": "scenario-1-before-worker-start",
+    "scenarioResult": scenario_result,
     "result": "PASS" if exit_code == 0 else "FAIL",
     "exitCode": exit_code,
     "failurePhase": None if exit_code == 0 else final_phase,
+    "preEmulatorStartedAtUtc": pre_emulator_started_at or None,
     "startedAtUtc": started_at,
     "finishedAtUtc": finished_at,
     "phaseEvents": events,
@@ -148,6 +155,17 @@ PY
 trap 'on_exit "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+if [[ ! -s "$PRE_EMULATOR_MARKER" ]]; then
+  echo "Required pre-emulator marker is missing: $PRE_EMULATOR_MARKER" >&2
+  exit 1
+fi
+IFS= read -r PRE_EMULATOR_STARTED_AT < "$PRE_EMULATOR_MARKER"
+if [[ ! "$PRE_EMULATOR_STARTED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+  echo "Pre-emulator marker has an invalid UTC timestamp." >&2
+  exit 1
+fi
+printf '%s\tstarted\tpre-emulator\t\n' "$PRE_EMULATOR_STARTED_AT" >> "$PHASE_EVENTS"
 
 run_instrumentation() {
   local method="$1"
@@ -282,6 +300,11 @@ read_process_start_ticks() {
 }
 
 phase_start "preflight"
+ATLAS_INJECT_FAILURE="${ATLAS_INJECT_FAILURE:-false}"
+case "$ATLAS_INJECT_FAILURE" in
+  true|false) ;;
+  *) echo "ATLAS_INJECT_FAILURE must be true or false." >&2; exit 2 ;;
+esac
 for required_command in adb gradle find sort sha256sum python3 timeout; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "Required command is unavailable: $required_command" >&2
@@ -465,6 +488,14 @@ phase_complete
 # Instrumentation is intentionally launched only after scheduler-driven completion is proven.
 phase_start "scenario-1-instrumentation-verification"
 run_instrumentation verifyRecoveryAfterProcessDeath -e scenario before-worker-start
+SCENARIO_RESULT="PASS"
 echo "WORKMANAGER_PROCESS_RECOVERY_SCENARIO_1_RESULT=PASS" \
   | tee -a "$OUTPUT_DIR/orchestrator.log"
 phase_complete
+
+if [[ "$ATLAS_INJECT_FAILURE" == "true" ]]; then
+  phase_start "controlled-failure-injection"
+  echo "CONTROLLED_FAILURE_INJECTION enabled=true exit_code=37" \
+    | tee -a "$OUTPUT_DIR/orchestrator.log"
+  exit 37
+fi
