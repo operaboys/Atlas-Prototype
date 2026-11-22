@@ -8,6 +8,11 @@ on:
         required: false
         default: false
         type: boolean
+      boot_only:
+        description: 'Boot the fixed Android 15 AOSP ATD emulator and collect boot evidence without building/installing APKs or running Scenario 1'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -121,7 +126,7 @@ jobs:
 
       - name: Build ProcessRecovery APKs on host runner
         id: host-build
-        if: steps.sdk-preflight.outcome == 'success'
+        if: inputs.boot_only != true && steps.sdk-preflight.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -132,7 +137,7 @@ jobs:
 
       - name: Validate and inventory ProcessRecovery APKs
         id: apk-validation
-        if: steps.host-build.outcome == 'success'
+        if: inputs.boot_only != true && steps.host-build.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -182,7 +187,7 @@ jobs:
 
       - name: Record pre-emulator phase marker
         id: pre-emulator-marker
-        if: steps.apk-validation.outcome == 'success'
+        if: steps.sdk-preflight.outcome == 'success' && (inputs.boot_only == true || steps.apk-validation.outcome == 'success')
         shell: bash
         run: |
           set -euo pipefail
@@ -196,6 +201,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ATLAS_INJECT_FAILURE: ${{ inputs.inject_failure }}
+          ATLAS_BOOT_ONLY: ${{ inputs.boot_only }}
         with:
           api-level: 35
           target: aosp_atd
@@ -218,6 +224,7 @@ jobs:
           GRADLE_BUILD_OUTCOME: ${{ steps.host-build.outcome }}
           APK_VALIDATION_OUTCOME: ${{ steps.apk-validation.outcome }}
           EMULATOR_RUNNER_OUTCOME: ${{ steps.emulator-runner.outcome }}
+          BOOT_ONLY: ${{ inputs.boot_only }}
         run: |
           set -euo pipefail
           mkdir -p build/reports/workmanager-process-recovery
@@ -228,6 +235,7 @@ jobs:
 
           result = {
               "schemaVersion": 1,
+              "runMode": "boot_only" if os.environ.get("BOOT_ONLY", "false").lower() == "true" else "scenario",
               "sdkPreflight": os.environ.get("SDK_PREFLIGHT_OUTCOME", "unknown"),
               "gradleBuild": os.environ.get("GRADLE_BUILD_OUTCOME", "unknown"),
               "apkValidation": os.environ.get("APK_VALIDATION_OUTCOME", "unknown"),
