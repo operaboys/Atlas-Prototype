@@ -442,12 +442,12 @@ if [[ "$BOOT_ONLY" == "true" ]]; then
   capture_boot_command "boot-logcat-all.txt" adb logcat -b all -d -v threadtime
 
   for required_capture in boot-sys-boot-completed.txt boot-properties.txt boot-uptime.txt; do
-    if ! awk -F '\\t' -v target="$required_capture" '$1 == target && $2 == "0" { found=1 } END { exit !found }' "$OUTPUT_DIR/boot-evidence-capture-status.tsv"; then
+    if ! awk -F '\t' -v target="$required_capture" '$1 == target && $2 == "0" { found=1 } END { exit !found }' "$OUTPUT_DIR/boot-evidence-capture-status.tsv"; then
       echo "Required boot evidence capture failed: $required_capture" >&2
       exit 1
     fi
   done
-  boot_completed_capture="$(tr -d '\\r\\n' < "$OUTPUT_DIR/boot-sys-boot-completed.txt")"
+  boot_completed_capture="$(tr -d '\r\n' < "$OUTPUT_DIR/boot-sys-boot-completed.txt")"
   if [[ "$boot_completed_capture" != "1" ]]; then
     echo "Captured sys.boot_completed value is not 1: $boot_completed_capture" >&2
     exit 1
