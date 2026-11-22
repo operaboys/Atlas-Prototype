@@ -14,6 +14,7 @@ mkdir -p "$OUTPUT_DIR"
 RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 PRE_EMULATOR_STARTED_AT=""
 SCENARIO_RESULT="NOT_RUN"
+BOOT_ONLY="${ATLAS_BOOT_ONLY:-false}"
 CURRENT_PHASE="script-initialization"
 PHASE_EVENTS="$OUTPUT_DIR/phase-events.tsv"
 : > "$PHASE_EVENTS"
@@ -97,7 +98,7 @@ on_exit() {
 
   python3 - "$OUTPUT_DIR/phase-summary.json" "${GITHUB_RUN_ID:-}" "${GITHUB_REF_NAME:-}" "${GITHUB_SHA:-}" \
     "$original_exit_code" "$CURRENT_PHASE" "$RUN_STARTED_AT" "$finished_at" "$PHASE_EVENTS" \
-    "$PRE_EMULATOR_STARTED_AT" "$SCENARIO_RESULT" <<'PY'
+    "$PRE_EMULATOR_STARTED_AT" "$SCENARIO_RESULT" "$BOOT_ONLY" <<'PY'
 import json
 import os
 import sys
@@ -105,8 +106,9 @@ import sys
 (
     output_path, run_id, branch, commit_sha, exit_code_text,
     final_phase, started_at, finished_at, events_path,
-    pre_emulator_started_at, scenario_result,
+    pre_emulator_started_at, scenario_result, boot_only_text,
 ) = sys.argv[1:]
+boot_only = boot_only_text.lower() == "true"
 
 events = []
 try:
@@ -127,8 +129,9 @@ summary = {
     "runId": run_id,
     "branch": branch,
     "testedCommitSha": commit_sha,
-    "scenario": "scenario-1-before-worker-start",
-    "scenarioResult": scenario_result,
+    "scenario": "boot-only" if boot_only else "scenario-1-before-worker-start",
+    "runMode": "boot_only" if boot_only else "scenario",
+    "scenarioResult": "NOT_APPLICABLE" if boot_only else scenario_result,
     "result": "PASS" if exit_code == 0 else "FAIL",
     "exitCode": exit_code,
     "failurePhase": None if exit_code == 0 else final_phase,
@@ -305,18 +308,26 @@ case "$ATLAS_INJECT_FAILURE" in
   true|false) ;;
   *) echo "ATLAS_INJECT_FAILURE must be true or false." >&2; exit 2 ;;
 esac
+case "$BOOT_ONLY" in
+  true|false) ;;
+  *) echo "ATLAS_BOOT_ONLY must be true or false." >&2; exit 2 ;;
+esac
 for required_command in adb find sort sha256sum python3 timeout; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "Required command is unavailable: $required_command" >&2
     exit 1
   fi
 done
-MANIFEST_PATH="$OUTPUT_DIR/validated-apks.json"
-if [[ ! -s "$MANIFEST_PATH" ]]; then
-  echo "Host-validated APK manifest is missing: $MANIFEST_PATH" >&2
-  exit 1
-fi
-mapfile -t VALIDATED_APKS < <(python3 - "$MANIFEST_PATH" <<'PY'
+
+if [[ "$BOOT_ONLY" == "true" ]]; then
+  echo "RUN_MODE=boot_only; APK manifest validation and installation will be skipped."
+else
+  MANIFEST_PATH="$OUTPUT_DIR/validated-apks.json"
+  if [[ ! -s "$MANIFEST_PATH" ]]; then
+    echo "Host-validated APK manifest is missing: $MANIFEST_PATH" >&2
+    exit 1
+  fi
+  mapfile -t VALIDATED_APKS < <(python3 - "$MANIFEST_PATH" <<'PY'
 import hashlib
 import json
 import os
@@ -347,14 +358,15 @@ for key in ("targetApk", "instrumentationApk"):
         raise SystemExit(f"APK size mismatch: {path}")
     print(path)
 PY
-)
-if (( ${#VALIDATED_APKS[@]} != 2 )); then
-  echo "Expected exactly two paths from the host-validated APK manifest." >&2
-  exit 1
+  )
+  if (( ${#VALIDATED_APKS[@]} != 2 )); then
+    echo "Expected exactly two paths from the host-validated APK manifest." >&2
+    exit 1
+  fi
+  TARGET_APK="${VALIDATED_APKS[0]}"
+  TEST_APK="${VALIDATED_APKS[1]}"
+  printf 'HOST_VALIDATED_TARGET_APK=%s\nHOST_VALIDATED_TEST_APK=%s\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
 fi
-TARGET_APK="${VALIDATED_APKS[0]}"
-TEST_APK="${VALIDATED_APKS[1]}"
-printf 'HOST_VALIDATED_TARGET_APK=%s\nHOST_VALIDATED_TEST_APK=%s\n' "$TARGET_APK" "$TEST_APK" | tee "$OUTPUT_DIR/selected-apks.txt"
 phase_complete
 
 phase_start "emulator-ready"
@@ -385,13 +397,94 @@ import json
 import sys
 
 path, timestamp, serial, api_level, fingerprint = sys.argv[1:]
-record = {"readyAtUtc": timestamp, "serial": serial, "apiLevel": api_level, "buildFingerprint": fingerprint}
+record = {
+    "readyAtUtc": timestamp,
+    "serial": serial,
+    "apiLevel": api_level,
+    "buildFingerprint": fingerprint,
+    "bootOnly": __import__("os").environ.get("ATLAS_BOOT_ONLY", "false").lower() == "true",
+}
 with open(path, "w", encoding="utf-8") as destination:
     json.dump(record, destination, indent=2)
     destination.write("\n")
 PY
 printf 'EMULATOR_READY timestamp=%s serial=%s api_level=%s fingerprint=%s\n' "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" | tee -a "$OUTPUT_DIR/orchestrator.log"
 phase_complete
+
+if [[ "$BOOT_ONLY" == "true" ]]; then
+  phase_start "boot-only-evidence"
+
+  capture_boot_command() {
+    local output_name="$1"
+    shift
+    local status=0
+    if timeout 30s "$@" > "$OUTPUT_DIR/$output_name" 2>&1; then
+      status=0
+    else
+      status=$?
+    fi
+    printf '%s\t%s\n' "$output_name" "$status" >> "$OUTPUT_DIR/boot-evidence-capture-status.tsv"
+    printf 'BOOT_CAPTURE name=%s exit_code=%s\n' "$output_name" "$status"
+    return 0
+  }
+
+  : > "$OUTPUT_DIR/boot-evidence-capture-status.tsv"
+  capture_boot_command "boot-sys-boot-completed.txt" adb shell getprop sys.boot_completed
+  capture_boot_command "boot-animation-state.txt" adb shell getprop init.svc.bootanim
+  capture_boot_command "boot-properties.txt" adb shell getprop
+  capture_boot_command "boot-uptime.txt" adb shell cat /proc/uptime
+  capture_boot_command "bootstat-dump.txt" adb shell dumpsys bootstat
+  capture_boot_command "boot-logcat-all.txt" adb logcat -b all -d -v threadtime
+
+  python3 - "$OUTPUT_DIR/boot-evidence.json" "$PRE_EMULATOR_STARTED_AT" "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" "$OUTPUT_DIR" <<'PY'
+import json
+import os
+import sys
+
+output_path, workflow_marker, ready_at, serial, api_level, fingerprint, output_dir = sys.argv[1:]
+def read(name):
+    try:
+        with open(os.path.join(output_dir, name), encoding="utf-8", errors="replace") as source:
+            return source.read().strip()
+    except OSError:
+        return None
+
+capture_status = {}
+status_path = os.path.join(output_dir, "boot-evidence-capture-status.tsv")
+try:
+    with open(status_path, encoding="utf-8") as source:
+        for line in source:
+            name, status = line.rstrip("\n").split("\t", 1)
+            capture_status[name] = int(status)
+except (OSError, ValueError):
+    pass
+
+record = {
+    "schemaVersion": 1,
+    "runMode": "boot_only",
+    "workflowMarkerBeforeEmulatorActionUtc": workflow_marker,
+    "adbReadyObservedAtUtc": ready_at,
+    "serial": serial,
+    "apiLevel": api_level,
+    "buildFingerprint": fingerprint,
+    "sysBootCompleted": read("boot-sys-boot-completed.txt"),
+    "bootAnimationState": read("boot-animation-state.txt"),
+    "uptime": read("boot-uptime.txt"),
+    "bootEvidenceCaptureExitCodes": capture_status,
+    "bootstatCapture": "captured" if capture_status.get("bootstat-dump.txt") == 0 else "unavailable_or_failed",
+    "allBuffersLogcatCapture": "captured" if capture_status.get("boot-logcat-all.txt") == 0 else "unavailable_or_failed",
+}
+with open(output_path, "w", encoding="utf-8") as destination:
+    json.dump(record, destination, indent=2)
+    destination.write("\n")
+print(json.dumps(record, sort_keys=True))
+PY
+
+  SCENARIO_RESULT="NOT_APPLICABLE"
+  phase_complete
+  echo "WORKMANAGER_PROCESS_RECOVERY_RUN_MODE=boot_only RESULT=PASS SCENARIO=NOT_APPLICABLE"
+  exit 0
+fi
 
 phase_start "install"
 adb install -r "$TARGET_APK"
