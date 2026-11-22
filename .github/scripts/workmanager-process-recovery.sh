@@ -312,6 +312,10 @@ case "$BOOT_ONLY" in
   true|false) ;;
   *) echo "ATLAS_BOOT_ONLY must be true or false." >&2; exit 2 ;;
 esac
+if [[ "$BOOT_ONLY" == "true" && "$ATLAS_INJECT_FAILURE" == "true" ]]; then
+  echo "ATLAS_INJECT_FAILURE cannot be enabled in boot-only mode." >&2
+  exit 2
+fi
 for required_command in adb find sort sha256sum python3 timeout; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "Required command is unavailable: $required_command" >&2
@@ -394,6 +398,7 @@ fi
 emulator_ready_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 - "$OUTPUT_DIR/emulator-ready.json" "$emulator_ready_at" "$device_serial" "$device_api_level" "$device_fingerprint" <<'PY'
 import json
+import os
 import sys
 
 path, timestamp, serial, api_level, fingerprint = sys.argv[1:]
@@ -402,7 +407,7 @@ record = {
     "serial": serial,
     "apiLevel": api_level,
     "buildFingerprint": fingerprint,
-    "bootOnly": __import__("os").environ.get("ATLAS_BOOT_ONLY", "false").lower() == "true",
+    "bootOnly": os.environ.get("ATLAS_BOOT_ONLY", "false").lower() == "true",
 }
 with open(path, "w", encoding="utf-8") as destination:
     json.dump(record, destination, indent=2)
