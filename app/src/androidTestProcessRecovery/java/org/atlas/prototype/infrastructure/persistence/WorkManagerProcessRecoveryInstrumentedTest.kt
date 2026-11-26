@@ -50,10 +50,20 @@ class WorkManagerProcessRecoveryInstrumentedTest {
                 "Recovery replay must be recognized as an idempotent Duplicate",
                 app.markerExists(ProcessRecoveryTestApplication.MARKER_JOURNAL_DUPLICATE)
             )
-            "ack-before-receipt-cleanup" -> assertTrue(
-                "Recovery must remove the orphaned receipt after ACK",
-                app.markerExists(ProcessRecoveryTestApplication.MARKER_ORPHAN_RECEIPT_CLEANED)
-            )
+            "ack-before-receipt-cleanup" -> {
+                assertTrue(
+                    "Recovery must enter orphan-receipt cleanup in the new process",
+                    app.markerExists(ProcessRecoveryTestApplication.MARKER_CLEANUP_STARTED)
+                )
+                assertTrue(
+                    "Recovery must complete orphan-receipt cleanup",
+                    app.markerExists(ProcessRecoveryTestApplication.MARKER_CLEANUP_COMPLETED)
+                )
+                assertTrue(
+                    "Recovery must remove the orphaned receipt after ACK",
+                    app.markerExists(ProcessRecoveryTestApplication.MARKER_ORPHAN_RECEIPT_CLEANED)
+                )
+            }
             "retry-scheduled" -> assertTrue(
                 "WorkManager retry attempt count must survive process recreation",
                 completed.runAttemptCount >= 1
