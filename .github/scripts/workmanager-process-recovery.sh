@@ -544,10 +544,20 @@ marker_process_instance() {
 wait_for_new_process_marker() {
   local marker="$1"
   local previous_instance="$2"
-  local timeout_seconds="$3"
+  local previous_pid="$3"
+  local previous_start_ticks="$4"
+  local timeout_seconds="$5"
   local elapsed=0
   local current_instance=""
+  local current_marker_pid=""
+  local current_pid=""
+  local current_start_ticks=""
+  local new_process_identity_seen=false
   local marker_output="$OUTPUT_DIR/$marker-post-recovery-marker.txt"
+  local process_timeline="$OUTPUT_DIR/process-recovery-observations.tsv"
+  local scheduler_dir="$OUTPUT_DIR/jobscheduler-recovery-timeline"
+  mkdir -p "$scheduler_dir"
+  printf 'elapsed_seconds\tpid\tstart_ticks\tnew_process_identity_seen\tmarker_instance\n' > "$process_timeline"
   POST_RECOVERY_PROCESS_INSTANCE=""
   while (( elapsed < timeout_seconds )); do
     if marker_exists "harness-failed"; then
@@ -556,13 +566,35 @@ wait_for_new_process_marker() {
       echo "Harness failed after process death; refusing recovery claim." >&2
       return 1
     fi
+
+    current_pid="$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+    current_start_ticks=""
+    if [[ -n "$current_pid" ]]; then
+      current_start_ticks="$(read_process_start_ticks "$current_pid" 2>/dev/null || true)"
+      if [[ -n "$current_start_ticks" && "$current_start_ticks" != "__ATLAS_PROC_ABSENT__" && \
+          ( "$current_pid" != "$previous_pid" || "$current_start_ticks" != "$previous_start_ticks" ) ]]; then
+        new_process_identity_seen=true
+      fi
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$elapsed" "${current_pid:-absent}" \
+      "${current_start_ticks:-unavailable}" "$new_process_identity_seen" "$current_instance" >> "$process_timeline"
+
+    if (( elapsed == 0 || elapsed % 15 == 0 )); then
+      {
+        printf '=== elapsed_seconds=%s captured_at_utc=%s ===\n' "$elapsed" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        adb shell dumpsys jobscheduler
+      } > "$scheduler_dir/at-${elapsed}s.txt" 2>&1 || true
+    fi
+
     if marker_exists "$marker"; then
       adb shell run-as "$APP_ID" cat "$MARKER_DIR/$marker.marker" > "$marker_output"
       current_instance="$(awk -F= '$1 == "processInstanceId" { print $2; exit }' "$marker_output")"
-      if [[ -n "$current_instance" && "$current_instance" != "$previous_instance" ]]; then
+      current_marker_pid="$(awk -F= '$1 == "pid" { print $2; exit }' "$marker_output")"
+      if [[ "$new_process_identity_seen" == "true" && -n "$current_instance" && \
+          "$current_instance" != "$previous_instance" && "$current_marker_pid" == "$current_pid" ]]; then
         POST_RECOVERY_PROCESS_INSTANCE="$current_instance"
-        printf 'POST_RECOVERY_MARKER name=%s old_process_instance=%s new_process_instance=%s elapsed_seconds=%s\n' \
-          "$marker" "$previous_instance" "$current_instance" "$elapsed" |
+        printf 'POST_RECOVERY_MARKER name=%s old_process_instance=%s new_process_instance=%s old_pid=%s new_pid=%s elapsed_seconds=%s\n' \
+          "$marker" "$previous_instance" "$current_instance" "$previous_pid" "$current_pid" "$elapsed" |
           tee -a "$OUTPUT_DIR/orchestrator.log"
         return 0
       fi
@@ -570,7 +602,7 @@ wait_for_new_process_marker() {
     sleep 1
     elapsed=$((elapsed + 1))
   done
-  echo "Timed out waiting for a new-process marker: $marker" >&2
+  echo "Timed out waiting for a new-process identity and marker: $marker" >&2
   return 1
 }
 
@@ -708,9 +740,14 @@ run_scenario() {
     tee -a "$OUTPUT_DIR/orchestrator.log"
   adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
 
-  # Marker existence alone is stale evidence for Scenarios 2–4. Require a new Application
-  # process instance to publish the Worker-started marker after the old identity is gone.
-  wait_for_new_process_marker "worker-started" "$harness_instance" "$marker_timeout"
+  # Scenario 3 has no Outbox row after ACK, so appendOutboxEvent is not entered.
+  # Observe scheduler/process state independently and wait for cleanup-entry instead.
+  recovery_marker="worker-started"
+  if [[ "$scenario_index" == "3" ]]; then
+    recovery_marker="cleanup-started"
+  fi
+  wait_for_new_process_marker "$recovery_marker" "$harness_instance" "$pid_before" \
+    "$start_ticks_before" "$marker_timeout"
   wait_for_marker "worker-completed" "$marker_timeout"
   echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0 scenario=$scenario_index" |
     tee -a "$OUTPUT_DIR/orchestrator.log"
