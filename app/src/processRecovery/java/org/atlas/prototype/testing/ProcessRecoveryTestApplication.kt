@@ -303,8 +303,16 @@ class ProcessRecoveryTestApplication : Application(),
     ): Int? {
         // The Worker has already acknowledged all delivered Outbox rows when this is reached.
         pauseAtArmedCheckpoint(CHECKPOINT_AFTER_OUTBOX_ACK)
+        signalMarker(
+            MARKER_CLEANUP_STARTED,
+            mapOf("existingOutboxEventCount" to existingOutboxEventIds.size.toString())
+        )
         val deleted = journalRepository.cleanupOrphanOutboxReceipts(existingOutboxEventIds)
         if (deleted != null) {
+            signalMarker(
+                MARKER_CLEANUP_COMPLETED,
+                mapOf("deletedReceiptCount" to deleted.toString())
+            )
             if (deleted > 0) signalMarker(MARKER_ORPHAN_RECEIPT_CLEANED)
             signalMarker(MARKER_WORKER_COMPLETED)
         }
@@ -388,6 +396,8 @@ class ProcessRecoveryTestApplication : Application(),
         const val MARKER_TRANSIENT_FAILURE = "transient-failure"
         const val MARKER_JOURNAL_DUPLICATE = "journal-duplicate"
         const val MARKER_ORPHAN_RECEIPT_CLEANED = "orphan-receipt-cleaned"
+        const val MARKER_CLEANUP_STARTED = "cleanup-started"
+        const val MARKER_CLEANUP_COMPLETED = "cleanup-completed"
         const val MARKER_FIXTURE_STATE = "fixture-state"
 
         private const val INITIAL_WORK_DELAY_SECONDS = 45L
