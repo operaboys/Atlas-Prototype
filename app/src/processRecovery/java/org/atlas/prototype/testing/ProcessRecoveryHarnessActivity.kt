@@ -9,8 +9,8 @@ import android.util.Log
  * Test-only preparation surface for host-controlled WorkManager process-death experiments.
  *
  * This Activity exists only in the processRecovery build variant. It prepares the fixture,
- * moves its task to the background, and remains alive until the independent ADB host kills
- * the target process. It never dispatches a Termux command.
+ * signals when preparation is complete, and remains alive until the independent ADB host
+ * sends HOME and later kills the target process. It never dispatches a Termux command.
  */
 class ProcessRecoveryHarnessActivity : Activity() {
 
@@ -38,17 +38,15 @@ class ProcessRecoveryHarnessActivity : Activity() {
         Thread({
             try {
                 app.prepareScenario(scenario)
+                check(app.markerExists(ProcessRecoveryTestApplication.MARKER_FIXTURE_STATE)) {
+                    "Fixture-state marker missing after scenario preparation"
+                }
                 runOnUiThread {
-                    try {
-                        signalReadyWhenStopped = true
-                        check(moveTaskToBack(true)) {
-                            signalReadyWhenStopped = false
-                            "Could not move the harness Activity task to the background"
-                        }
-                    } catch (failure: Throwable) {
-                        app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_FAILED)
-                        Log.e(TAG, "HARNESS_FAILED while backgrounding", failure)
-                    }
+                    signalReadyWhenStopped = true
+                    Log.i(
+                        TAG,
+                        "HARNESS_PREPARED fixtureStateReady=true pid=" + Process.myPid()
+                    )
                 }
             } catch (failure: Throwable) {
                 app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_FAILED)
