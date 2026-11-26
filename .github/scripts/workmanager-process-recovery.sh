@@ -603,19 +603,26 @@ run_scenario() {
   echo "=== Launching isolated harness Activity for scenario $scenario_index ==="
   adb shell am start -W -n "$HARNESS_COMPONENT" \
     --es scenario "$scenario_name" | tee "$OUTPUT_DIR/harness-activity-start.txt"
-  wait_for_marker "harness-ready" 90
-  harness_instance="$(marker_process_instance "harness-ready")"
-  if [[ -z "$harness_instance" ]]; then
-    echo "Harness-ready marker lacks a process instance ID." >&2
-    return 1
-  fi
+  wait_for_marker "fixture-state" 90
   adb shell run-as "$APP_ID" cat "$MARKER_DIR/fixture-state.marker" \
     > "$OUTPUT_DIR/fixture-state-pre-kill.txt"
   fixture_instance="$(awk -F= '$1 == "processInstanceId" { print $2; exit }' "$OUTPUT_DIR/fixture-state-pre-kill.txt")"
-  if [[ -z "$fixture_instance" || "$fixture_instance" != "$harness_instance" ]]; then
-    echo "Fixture-state evidence is missing or belongs to a different process instance." >&2
+  if [[ -z "$fixture_instance" ]]; then
+    echo "Fixture-state evidence lacks a process instance ID." >&2
     return 1
   fi
+  printf 'FIXTURE_PREPARED_PROCESS_INSTANCE=%s\n' "$fixture_instance" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+
+  echo "=== Sending HOME after fixture preparation ==="
+  adb shell input keyevent KEYCODE_HOME | tee "$OUTPUT_DIR/home-keyevent.txt"
+  wait_for_marker "harness-ready" 30
+  harness_instance="$(marker_process_instance "harness-ready")"
+  if [[ -z "$harness_instance" || "$harness_instance" != "$fixture_instance" ]]; then
+    echo "Harness-ready marker is missing or belongs to a different process instance." >&2
+    return 1
+  fi
+  adb shell dumpsys activity activities > "$OUTPUT_DIR/activity-after-home.txt"
   printf 'HARNESS_PROCESS_INSTANCE=%s\n' "$harness_instance" |
     tee -a "$OUTPUT_DIR/orchestrator.log"
 
