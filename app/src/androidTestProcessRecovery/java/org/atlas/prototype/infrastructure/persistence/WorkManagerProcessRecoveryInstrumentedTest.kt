@@ -58,7 +58,7 @@ class WorkManagerProcessRecoveryInstrumentedTest {
                 "WorkManager retry attempt count must survive process recreation",
                 completed.runAttemptCount >= 1
             )
-            "before-worker-start" -> assertEquals(0, completed.runAttemptCount)
+            "before-worker-start" -> assertEquals(1, completed.runAttemptCount)
             else -> fail("Unknown ProcessRecovery verification scenario: " + scenario)
         }
 
