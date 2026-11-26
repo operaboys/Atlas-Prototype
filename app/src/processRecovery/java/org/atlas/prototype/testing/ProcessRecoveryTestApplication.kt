@@ -47,6 +47,9 @@ class ProcessRecoveryTestApplication : Application(),
         File(cacheDir, MARKER_DIRECTORY).apply { mkdirs() }
     }
 
+    /** Unique for this Application process; changes after every genuine process recreation. */
+    private val processInstanceId: String = UUID.randomUUID().toString()
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setMinimumLoggingLevel(Log.DEBUG)
@@ -82,15 +85,120 @@ class ProcessRecoveryTestApplication : Application(),
     }
 
     /**
-     * Seeds the isolated database and schedules the delayed first delivery for the host-driven
-     * process-death scenario. Called only by ProcessRecoveryHarnessActivity in this build variant.
+     * Dispatches one isolated fixture preparation path. Invoked only by the ProcessRecovery
+     * Activity; all databases and markers belong to this disposable build variant.
      */
-    fun prepareBeforeWorkerStart() {
+    fun prepareScenario(scenario: String) {
+        when (scenario) {
+            ProcessRecoveryHarnessActivity.SCENARIO_BEFORE_WORKER_START -> prepareBeforeWorkerStart()
+            ProcessRecoveryHarnessActivity.SCENARIO_JOURNAL_COMMIT_BEFORE_ACK -> prepareJournalCommitCrash()
+            ProcessRecoveryHarnessActivity.SCENARIO_ACK_BEFORE_RECEIPT_CLEANUP -> prepareAckBeforeReceiptCleanupCrash()
+            ProcessRecoveryHarnessActivity.SCENARIO_RETRY_SCHEDULED -> prepareRetryScheduling()
+            else -> error("Unsupported ProcessRecovery scenario: " + scenario)
+        }
+    }
+
+    private fun prepareBeforeWorkerStart() {
+        val eventId = seedOneEvent()
+        val request = OneTimeWorkRequestBuilder<ExecutionOutboxDeliveryWorker>()
+            .setInitialDelay(INITIAL_WORK_DELAY_SECONDS, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+            ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        ).result.get(15, TimeUnit.SECONDS)
+
+        val workInfo = latestWorkInfo()
+            ?: error("WorkManager did not persist the delayed delivery request")
+        check(workInfo.state == WorkInfo.State.ENQUEUED && workInfo.runAttemptCount == 0) {
+            "Expected delayed delivery ENQUEUED with zero attempts; got " +
+                workInfo.state + " attempts=" + workInfo.runAttemptCount
+        }
+        check(experiment5Database.executionOutboxDao().get(eventId) != null) {
+            "The ProcessRecovery Outbox fixture was not persisted"
+        }
+        check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 0) {
+            "Journal must be empty before the delayed Worker starts"
+        }
+        signalFixtureState("before-worker-start", eventId)
+        Log.i(LOG_TAG, "HARNESS_PREPARED scenario=before-worker-start eventId=" + eventId)
+    }
+
+    private fun prepareJournalCommitCrash() {
+        armCheckpoint(CHECKPOINT_AFTER_JOURNAL_COMMIT)
+        val eventId = seedOneEvent()
+        ExecutionOutboxDeliveryWorker.enqueue(applicationContext)
+        awaitMarker(CHECKPOINT_AFTER_JOURNAL_COMMIT)
+
+        check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 1)
+        check(runBlocking {
+            journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId)
+        } != null)
+        check(experiment5Database.executionOutboxDao().get(eventId) != null)
+        signalFixtureState("journal-commit-before-ack", eventId)
+        Log.i(LOG_TAG, "HARNESS_PREPARED scenario=journal-commit-before-ack eventId=" + eventId)
+    }
+
+    private fun prepareAckBeforeReceiptCleanupCrash() {
+        armCheckpoint(CHECKPOINT_AFTER_OUTBOX_ACK)
+        val eventId = seedOneEvent()
+        ExecutionOutboxDeliveryWorker.enqueue(applicationContext)
+        awaitMarker(CHECKPOINT_AFTER_OUTBOX_ACK)
+
+        check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 1)
+        check(experiment5Database.executionOutboxDao().get(eventId) == null)
+        check(runBlocking {
+            journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId)
+        } != null)
+        signalFixtureState("ack-before-receipt-cleanup", eventId)
+        Log.i(LOG_TAG, "HARNESS_PREPARED scenario=ack-before-receipt-cleanup eventId=" + eventId)
+    }
+
+    private fun prepareRetryScheduling() {
+        setTransientFailuresRemaining(1)
+        val eventId = seedOneEvent()
+        ExecutionOutboxDeliveryWorker.enqueue(applicationContext)
+        val deadline = System.currentTimeMillis() + RETRY_FIXTURE_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            val info = latestWorkInfo()
+            val row = experiment5Database.executionOutboxDao().get(eventId)
+            if (info != null &&
+                info.state == WorkInfo.State.ENQUEUED &&
+                info.runAttemptCount >= 1 &&
+                row != null &&
+                row.attemptCount == 1 &&
+                row.nextAttemptAtEpochMs > System.currentTimeMillis()
+            ) {
+                check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 0) {
+                    "Journal must remain empty before the persisted retry is recovered"
+                }
+                signalFixtureState("retry-scheduled", eventId)
+                signalMarker(MARKER_RETRY_SCHEDULED)
+                Log.i(
+                    LOG_TAG,
+                    "HARNESS_PREPARED scenario=retry-scheduled eventId=" + eventId +
+                        " runAttemptCount=" + info.runAttemptCount +
+                        " nextAttemptAtEpochMs=" + row.nextAttemptAtEpochMs
+                )
+                return
+            }
+            if (info?.state == WorkInfo.State.FAILED) {
+                error("WorkManager retry fixture failed before the host-controlled kill")
+            }
+            Thread.sleep(200)
+        }
+        error("Timed out waiting for persisted WorkManager retry scheduling")
+    }
+
+    private fun seedOneEvent(): String {
         val executionId = UUID.randomUUID()
         val eventId = UUID.randomUUID()
+        val occurredAt = System.currentTimeMillis()
         val event = AtlasEvent(
             eventId = eventId,
-            occurredAtEpochMs = System.currentTimeMillis(),
+            occurredAtEpochMs = occurredAt,
             scope = EventScope.EXECUTION,
             eventType = EventType.EXECUTION_PHASE_CHANGED,
             source = ComponentCode.TERMUX_ADAPTER,
@@ -116,41 +224,50 @@ class ProcessRecoveryTestApplication : Application(),
                 eventId = eventIdText,
                 executionId = executionId.toString(),
                 sequence = 1L,
-                occurredAtEpochMs = event.occurredAtEpochMs,
-                createdAtEpochMs = event.occurredAtEpochMs,
+                occurredAtEpochMs = occurredAt,
+                createdAtEpochMs = occurredAt,
                 encodedEvent = encoded
             )
         )
+        return eventIdText
+    }
 
-        val workManager = WorkManager.getInstance(applicationContext)
-        val request = OneTimeWorkRequestBuilder<ExecutionOutboxDeliveryWorker>()
-            .setInitialDelay(INITIAL_WORK_DELAY_SECONDS, TimeUnit.SECONDS)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        workManager.enqueueUniqueWork(
-            ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request
-        ).result.get(15, TimeUnit.SECONDS)
-
-        val workInfo = workManager
+    private fun latestWorkInfo(): WorkInfo? =
+        WorkManager.getInstance(applicationContext)
             .getWorkInfosForUniqueWork(ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME)
             .get(15, TimeUnit.SECONDS)
             .lastOrNull()
-            ?: error("WorkManager did not persist the delayed delivery request")
-        check(workInfo.state == WorkInfo.State.ENQUEUED) {
-            "Expected delayed delivery to be ENQUEUED, got " + workInfo.state
+
+    private fun signalFixtureState(scenario: String, eventId: String) {
+        val outbox = experiment5Database.executionOutboxDao().get(eventId)
+        val journalCount = runBlocking { journalDatabase.executionJournalDao().countAll() }
+        val receiptCount = runBlocking {
+            journalDatabase.executionJournalDao().getAllOutboxReceipts().size
         }
-        check(workInfo.runAttemptCount == 0) {
-            "Expected no delivery attempt before host-controlled process death"
+        val workInfo = latestWorkInfo()
+        signalMarker(
+            MARKER_FIXTURE_STATE,
+            mapOf(
+                "scenario" to scenario,
+                "eventId" to eventId,
+                "journalCount" to journalCount.toString(),
+                "outboxCount" to experiment5Database.executionOutboxDao().countAll().toString(),
+                "receiptCount" to receiptCount.toString(),
+                "outboxAttemptCount" to (outbox?.attemptCount ?: 0).toString(),
+                "nextAttemptAtEpochMs" to (outbox?.nextAttemptAtEpochMs ?: 0L).toString(),
+                "workState" to (workInfo?.state?.name ?: "UNKNOWN"),
+                "workRunAttemptCount" to (workInfo?.runAttemptCount ?: -1).toString()
+            )
+        )
+    }
+
+    private fun awaitMarker(marker: String, timeoutMs: Long = 60_000L) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (markerExists(marker)) return
+            Thread.sleep(100)
         }
-        check(experiment5Database.executionOutboxDao().get(eventIdText) != null) {
-            "The ProcessRecovery Outbox fixture was not persisted"
-        }
-        check(runBlocking { journalDatabase.executionJournalDao().countAll() } == 0) {
-            "Journal must be empty before the delayed Worker starts"
-        }
-        Log.i(LOG_TAG, "HARNESS_PREPARED eventId=" + eventIdText + " workState=" + workInfo.state)
+        error("Timed out waiting for ProcessRecovery checkpoint: " + marker)
     }
 
     override suspend fun appendOutboxEvent(
@@ -158,7 +275,10 @@ class ProcessRecoveryTestApplication : Application(),
         outboxSequence: Long
     ): JournalAppendResult {
         signalMarker(MARKER_WORKER_STARTED)
-        if (consumeTransientFailure()) return JournalAppendResult.Failed
+        if (consumeTransientFailure()) {
+            signalMarker(MARKER_TRANSIENT_FAILURE)
+            return JournalAppendResult.Failed
+        }
 
         val result = when (val decoded = AtlasEventCodec.decode(encodedEvent)) {
             is DecodeResult.Accepted ->
@@ -169,6 +289,9 @@ class ProcessRecoveryTestApplication : Application(),
                 )
         }
 
+        if (result is JournalAppendResult.Duplicate) {
+            signalMarker(MARKER_JOURNAL_DUPLICATE)
+        }
         if (result is JournalAppendResult.Appended || result is JournalAppendResult.Duplicate) {
             pauseAtArmedCheckpoint(CHECKPOINT_AFTER_JOURNAL_COMMIT)
         }
@@ -181,7 +304,10 @@ class ProcessRecoveryTestApplication : Application(),
         // The Worker has already acknowledged all delivered Outbox rows when this is reached.
         pauseAtArmedCheckpoint(CHECKPOINT_AFTER_OUTBOX_ACK)
         val deleted = journalRepository.cleanupOrphanOutboxReceipts(existingOutboxEventIds)
-        if (deleted != null) signalMarker(MARKER_WORKER_COMPLETED)
+        if (deleted != null) {
+            if (deleted > 0) signalMarker(MARKER_ORPHAN_RECEIPT_CLEANED)
+            signalMarker(MARKER_WORKER_COMPLETED)
+        }
         return deleted
     }
 
@@ -202,9 +328,28 @@ class ProcessRecoveryTestApplication : Application(),
 
     fun markerExists(marker: String): Boolean = markerFile(marker).isFile
 
-    fun signalMarker(marker: String) {
-        markerFile(marker).writeText(System.currentTimeMillis().toString())
-        Log.i(LOG_TAG, "MARKER:" + marker)
+    fun signalMarker(marker: String, details: Map<String, String> = emptyMap()) {
+        val payload = (
+            listOf(
+                "processInstanceId=" + processInstanceId,
+                "pid=" + Process.myPid(),
+                "timestampEpochMs=" + System.currentTimeMillis()
+            ) + details.map { (key, value) -> key + "=" + value }
+        ).joinToString("\n", postfix = "\n")
+        val destination = markerFile(marker)
+        val temporary = File(markerDirectory, marker + ".marker.tmp")
+        temporary.writeText(payload)
+        if (destination.exists()) {
+            check(destination.delete()) { "Could not replace ProcessRecovery marker: " + marker }
+        }
+        check(temporary.renameTo(destination)) {
+            "Could not atomically publish ProcessRecovery marker: " + marker
+        }
+        Log.i(
+            LOG_TAG,
+            "MARKER:" + marker + " processInstanceId=" + processInstanceId +
+                " pid=" + Process.myPid()
+        )
     }
 
     private suspend fun pauseAtArmedCheckpoint(checkpoint: String) {
@@ -239,8 +384,14 @@ class ProcessRecoveryTestApplication : Application(),
         const val MARKER_WORKER_STARTED = "worker-started"
         const val MARKER_HARNESS_READY = "harness-ready"
         const val MARKER_HARNESS_FAILED = "harness-failed"
+        const val MARKER_RETRY_SCHEDULED = "retry-scheduled"
+        const val MARKER_TRANSIENT_FAILURE = "transient-failure"
+        const val MARKER_JOURNAL_DUPLICATE = "journal-duplicate"
+        const val MARKER_ORPHAN_RECEIPT_CLEANED = "orphan-receipt-cleaned"
+        const val MARKER_FIXTURE_STATE = "fixture-state"
 
         private const val INITIAL_WORK_DELAY_SECONDS = 45L
+        private const val RETRY_FIXTURE_TIMEOUT_MS = 25_000L
 
         private const val PREFERENCES_NAME = "process-recovery-fixtures"
         private const val MARKER_DIRECTORY = "workmanager-process-recovery"

@@ -27,17 +27,17 @@ class ProcessRecoveryHarnessActivity : Activity() {
         }
 
         val scenario = intent.getStringExtra(EXTRA_SCENARIO)
-        if (scenario != SCENARIO_BEFORE_WORKER_START) {
+        if (scenario == null || scenario !in SUPPORTED_SCENARIOS) {
             app.signalMarker(ProcessRecoveryTestApplication.MARKER_HARNESS_FAILED)
             Log.e(TAG, "HARNESS_FAILED unsupported scenario=" + scenario)
             finish()
             return
         }
 
-        Log.i(TAG, "HARNESS_ACTIVITY_STARTED pid=" + Process.myPid())
+        Log.i(TAG, "HARNESS_ACTIVITY_STARTED pid=" + Process.myPid() + " scenario=" + scenario)
         Thread({
             try {
-                app.prepareBeforeWorkerStart()
+                app.prepareScenario(scenario)
                 runOnUiThread {
                     try {
                         signalReadyWhenStopped = true
@@ -70,6 +70,15 @@ class ProcessRecoveryHarnessActivity : Activity() {
     companion object {
         const val EXTRA_SCENARIO = "scenario"
         const val SCENARIO_BEFORE_WORKER_START = "before-worker-start"
+        const val SCENARIO_JOURNAL_COMMIT_BEFORE_ACK = "journal-commit-before-ack"
+        const val SCENARIO_ACK_BEFORE_RECEIPT_CLEANUP = "ack-before-receipt-cleanup"
+        const val SCENARIO_RETRY_SCHEDULED = "retry-scheduled"
+        private val SUPPORTED_SCENARIOS = setOf(
+            SCENARIO_BEFORE_WORKER_START,
+            SCENARIO_JOURNAL_COMMIT_BEFORE_ACK,
+            SCENARIO_ACK_BEFORE_RECEIPT_CLEANUP,
+            SCENARIO_RETRY_SCHEDULED
+        )
         private const val TAG = "AtlasProcessRecovery"
     }
 }

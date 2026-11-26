@@ -29,57 +29,6 @@ class WorkManagerProcessRecoveryInstrumentedTest {
             .targetContext.applicationContext as ProcessRecoveryTestApplication
 
     @Test
-    fun prepareBeforeWorkerStart() = runBlocking {
-        seedOneEvent()
-        enqueueWithInitialDelay(45)
-
-        val info = awaitWorkInfo { it.state == WorkInfo.State.ENQUEUED }
-        assertEquals(WorkInfo.State.ENQUEUED, info.state)
-        assertEquals(0, app.journalDatabase.executionJournalDao().countAll())
-        assertEquals(1, app.experiment5Database.executionOutboxDao().countAll())
-    }
-
-    @Test
-    fun prepareJournalCommitCrash() = runBlocking {
-        app.armCheckpoint(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_JOURNAL_COMMIT)
-        val eventId = seedOneEvent()
-        ExecutionOutboxDeliveryWorker.enqueue(app)
-        awaitMarker(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_JOURNAL_COMMIT)
-
-        assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-        assertNotNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
-        assertNotNull(app.experiment5Database.executionOutboxDao().get(eventId))
-    }
-
-    @Test
-    fun prepareAckBeforeReceiptCleanupCrash() = runBlocking {
-        app.armCheckpoint(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_OUTBOX_ACK)
-        val eventId = seedOneEvent()
-        ExecutionOutboxDeliveryWorker.enqueue(app)
-        awaitMarker(ProcessRecoveryTestApplication.CHECKPOINT_AFTER_OUTBOX_ACK)
-
-        assertEquals(1, app.journalDatabase.executionJournalDao().countAll())
-        assertNull(app.experiment5Database.executionOutboxDao().get(eventId))
-        assertNotNull(app.journalDatabase.executionJournalDao().findOutboxReceiptByEventId(eventId))
-    }
-
-    @Test
-    fun prepareRetryScheduling() = runBlocking {
-        app.setTransientFailuresRemaining(1)
-        val eventId = seedOneEvent()
-        ExecutionOutboxDeliveryWorker.enqueue(app)
-
-        val info = awaitWorkInfo {
-            it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount >= 1
-        }
-        assertTrue("WorkManager must persist a retry attempt", info.runAttemptCount >= 1)
-        val row = app.experiment5Database.executionOutboxDao().get(eventId)
-        assertNotNull(row)
-        assertEquals(1, row!!.attemptCount)
-        assertEquals(0, app.journalDatabase.executionJournalDao().countAll())
-    }
-
-    @Test
     fun verifyRecoveryAfterProcessDeath() = runBlocking {
         val scenario = InstrumentationRegistry.getArguments().getString("scenario")
         assertNotNull("Host orchestrator must provide the recovery scenario", scenario)
@@ -96,11 +45,21 @@ class WorkManagerProcessRecoveryInstrumentedTest {
         assertEquals(0, app.experiment5Database.executionOutboxDao().countAll())
         assertTrue(app.journalDatabase.executionJournalDao().getAllOutboxReceipts().isEmpty())
 
-        if (scenario == "retry-scheduled") {
-            assertTrue(
+        when (scenario) {
+            "journal-commit-before-ack" -> assertTrue(
+                "Recovery replay must be recognized as an idempotent Duplicate",
+                app.markerExists(ProcessRecoveryTestApplication.MARKER_JOURNAL_DUPLICATE)
+            )
+            "ack-before-receipt-cleanup" -> assertTrue(
+                "Recovery must remove the orphaned receipt after ACK",
+                app.markerExists(ProcessRecoveryTestApplication.MARKER_ORPHAN_RECEIPT_CLEANED)
+            )
+            "retry-scheduled" -> assertTrue(
                 "WorkManager retry attempt count must survive process recreation",
                 completed.runAttemptCount >= 1
             )
+            "before-worker-start" -> assertEquals(0, completed.runAttemptCount)
+            else -> fail("Unknown ProcessRecovery verification scenario: " + scenario)
         }
 
         assertEquals(
@@ -111,69 +70,6 @@ class WorkManagerProcessRecoveryInstrumentedTest {
                 app.packageName
             )
         )
-    }
-
-    private fun seedOneEvent(): String {
-        val executionId = UUID.randomUUID()
-        val eventId = UUID.randomUUID()
-        val event = AtlasEvent(
-            eventId = eventId,
-            occurredAtEpochMs = System.currentTimeMillis(),
-            scope = EventScope.EXECUTION,
-            eventType = EventType.EXECUTION_PHASE_CHANGED,
-            source = ComponentCode.TERMUX_ADAPTER,
-            executionId = executionId,
-            severity = EventSeverity.INFO,
-            recordingClass = RecordingClass.DIAGNOSTIC,
-            phase = EventPhase.EXECUTING,
-            diagnosticCode = DiagnosticCode.NONE,
-            payload = ExecutionAttributes(
-                AdapterCode.FAKE,
-                ExecutionPhase.RUNNING,
-                DispatchState.DISPATCHED,
-                1
-            )
-        )
-        val snapshot = (SafeEventSnapshot.capture(event) as SnapshotResult.Accepted).snapshot
-        val encoded = AtlasEventCodec.encode(snapshot)
-        val eventIdText = eventId.toString()
-        app.rememberExpectedEvent(eventIdText)
-        app.experiment5Database.executionOutboxDao().insert(
-            ExecutionOutboxEntity(
-                eventId = eventIdText,
-                executionId = executionId.toString(),
-                sequence = 1L,
-                occurredAtEpochMs = event.occurredAtEpochMs,
-                createdAtEpochMs = event.occurredAtEpochMs,
-                encodedEvent = encoded
-            )
-        )
-        return eventIdText
-    }
-
-    private fun enqueueWithInitialDelay(delaySeconds: Long) {
-        val request = OneTimeWorkRequestBuilder<ExecutionOutboxDeliveryWorker>()
-            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
-            .setBackoffCriteria(
-                BackoffPolicy.EXPONENTIAL,
-                30,
-                TimeUnit.SECONDS
-            )
-            .build()
-        WorkManager.getInstance(app).enqueueUniqueWork(
-            ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request
-        ).result.get(15, TimeUnit.SECONDS)
-    }
-
-    private fun awaitMarker(marker: String, timeoutMs: Long = 60_000L) {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (app.markerExists(marker)) return
-            SystemClock.sleep(100)
-        }
-        fail("Timed out waiting for WorkManager checkpoint marker: " + marker)
     }
 
     private fun awaitWorkInfo(

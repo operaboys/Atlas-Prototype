@@ -7,7 +7,9 @@ TEST_CLASS="org.atlas.prototype.infrastructure.persistence.WorkManagerProcessRec
 HARNESS_COMPONENT="$APP_ID/org.atlas.prototype.testing.ProcessRecoveryHarnessActivity"
 MARKER_DIR="cache/workmanager-process-recovery"
 OUTPUT_DIR="build/reports/workmanager-process-recovery"
+ROOT_OUTPUT_DIR="$OUTPUT_DIR"
 PRE_EMULATOR_MARKER="$OUTPUT_DIR/pre-emulator-marker.txt"
+SCENARIO_SELECTION="${ATLAS_SCENARIO:-scenario1}"
 mkdir -p "$OUTPUT_DIR"
 
 
@@ -93,12 +95,16 @@ on_exit() {
   set +e
 
   finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  OUTPUT_DIR="$ROOT_OUTPUT_DIR"
+  if [[ "$original_exit_code" -ne 0 && "$BOOT_ONLY" != "true" ]]; then
+    SCENARIO_RESULT="FAIL"
+  fi
   phase_event "script-exit" "$original_exit_code"
   collect_diagnostics "$original_exit_code"
 
   python3 - "$OUTPUT_DIR/phase-summary.json" "${GITHUB_RUN_ID:-}" "${GITHUB_REF_NAME:-}" "${GITHUB_SHA:-}" \
     "$original_exit_code" "$CURRENT_PHASE" "$RUN_STARTED_AT" "$finished_at" "$PHASE_EVENTS" \
-    "$PRE_EMULATOR_STARTED_AT" "$SCENARIO_RESULT" "$BOOT_ONLY" <<'PY'
+    "$PRE_EMULATOR_STARTED_AT" "$SCENARIO_RESULT" "$BOOT_ONLY" "$SCENARIO_SELECTION" <<'PY'
 import json
 import os
 import sys
@@ -106,7 +112,7 @@ import sys
 (
     output_path, run_id, branch, commit_sha, exit_code_text,
     final_phase, started_at, finished_at, events_path,
-    pre_emulator_started_at, scenario_result, boot_only_text,
+    pre_emulator_started_at, scenario_result, boot_only_text, scenario_selection,
 ) = sys.argv[1:]
 boot_only = boot_only_text.lower() == "true"
 
@@ -129,7 +135,7 @@ summary = {
     "runId": run_id,
     "branch": branch,
     "testedCommitSha": commit_sha,
-    "scenario": "boot-only" if boot_only else "scenario-1-before-worker-start",
+    "scenario": "boot-only" if boot_only else scenario_selection,
     "runMode": "boot_only" if boot_only else "scenario",
     "scenarioResult": "NOT_APPLICABLE" if boot_only else scenario_result,
     "result": "PASS" if exit_code == 0 else "FAIL",
@@ -312,8 +318,16 @@ case "$BOOT_ONLY" in
   true|false) ;;
   *) echo "ATLAS_BOOT_ONLY must be true or false." >&2; exit 2 ;;
 esac
+case "$SCENARIO_SELECTION" in
+  scenario1|scenario2|scenario3|scenario4|all) ;;
+  *) echo "ATLAS_SCENARIO must be scenario1, scenario2, scenario3, scenario4, or all." >&2; exit 2 ;;
+esac
 if [[ "$BOOT_ONLY" == "true" && "$ATLAS_INJECT_FAILURE" == "true" ]]; then
   echo "ATLAS_INJECT_FAILURE cannot be enabled in boot-only mode." >&2
+  exit 2
+fi
+if [[ "$ATLAS_INJECT_FAILURE" == "true" && "$SCENARIO_SELECTION" != "scenario1" ]]; then
+  echo "ATLAS_INJECT_FAILURE is supported only with scenario1." >&2
   exit 2
 fi
 for required_command in adb find sort sha256sum python3 timeout; do
@@ -510,128 +524,237 @@ adb shell pm list packages "$APP_ID" | tr -d '\r' | grep -Fx "package:$APP_ID" >
 adb shell pm list packages "$APP_ID.test" | tr -d '\r' | grep -Fx "package:$APP_ID.test" >/dev/null
 phase_complete
 
-# Scenario 1 only: prepare through the target Activity, not an instrumentation session.
-phase_start "harness-entry"
-clear_test_app
-adb logcat -c
-echo "=== Launching isolated harness Activity ==="
-adb shell am start -W -n "$HARNESS_COMPONENT" \
-  --es scenario before-worker-start | tee "$OUTPUT_DIR/harness-activity-start.txt"
-wait_for_marker "harness-ready" 30
+scenario_contract() {
+  case "$1" in
+    1) printf '%s' "before-worker-start" ;;
+    2) printf '%s' "journal-commit-before-ack" ;;
+    3) printf '%s' "ack-before-receipt-cleanup" ;;
+    4) printf '%s' "retry-scheduled" ;;
+    *) echo "Unknown scenario index: $1" >&2; return 2 ;;
+  esac
+}
 
-if marker_exists "worker-started" || marker_exists "worker-completed"; then
-  echo "Worker delivery began before the host-controlled process kill." >&2
-  exit 1
-fi
+marker_process_instance() {
+  local marker="$1"
+  adb shell run-as "$APP_ID" cat "$MARKER_DIR/$marker.marker" 2>/dev/null |
+    tr -d '\r' |
+    awk -F= '$1 == "processInstanceId" { print $2; exit }'
+}
 
-pid_before="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
-if [[ -z "$pid_before" ]]; then
-  echo "Harness marker exists but target PID is absent; refusing process-death claim." >&2
-  exit 1
-fi
-if ! start_ticks_before="$(read_process_start_ticks "$pid_before" 2>"$OUTPUT_DIR/process-probe-before-kill.stderr")"; then
-  cat "$OUTPUT_DIR/process-probe-before-kill.stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
-  echo "Process identity probe failed before SIGKILL; refusing to continue." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
-  exit 1
-fi
-process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\$1 == $pid_before {print \$2}'" | tr -d '\r')"
-if [[ "$start_ticks_before" == "__ATLAS_PROC_ABSENT__" || -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
-  echo "Could not verify the exact target process identity before kill." | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
-  exit 1
-fi
-phase_event "harness-process-identified"
-echo "TARGET_PROCESS pid=$pid_before start_ticks=$start_ticks_before name=$process_name_before" \
-  | tee -a "$OUTPUT_DIR/orchestrator.log"
-adb shell dumpsys activity activities > "$OUTPUT_DIR/activity-before-kill.txt"
-adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-before-kill.txt"
-phase_complete
+wait_for_new_process_marker() {
+  local marker="$1"
+  local previous_instance="$2"
+  local timeout_seconds="$3"
+  local elapsed=0
+  local current_instance=""
+  local marker_output="$OUTPUT_DIR/$marker-post-recovery-marker.txt"
+  POST_RECOVERY_PROCESS_INSTANCE=""
+  while (( elapsed < timeout_seconds )); do
+    if marker_exists "harness-failed"; then
+      adb shell run-as "$APP_ID" cat "$MARKER_DIR/harness-failed.marker" \
+        > "$OUTPUT_DIR/harness-failed-marker.txt" || true
+      echo "Harness failed after process death; refusing recovery claim." >&2
+      return 1
+    fi
+    if marker_exists "$marker"; then
+      adb shell run-as "$APP_ID" cat "$MARKER_DIR/$marker.marker" > "$marker_output"
+      current_instance="$(awk -F= '$1 == "processInstanceId" { print $2; exit }' "$marker_output")"
+      if [[ -n "$current_instance" && "$current_instance" != "$previous_instance" ]]; then
+        POST_RECOVERY_PROCESS_INSTANCE="$current_instance"
+        printf 'POST_RECOVERY_MARKER name=%s old_process_instance=%s new_process_instance=%s elapsed_seconds=%s\n' \
+          "$marker" "$previous_instance" "$current_instance" "$elapsed" |
+          tee -a "$OUTPUT_DIR/orchestrator.log"
+        return 0
+      fi
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  echo "Timed out waiting for a new-process marker: $marker" >&2
+  return 1
+}
 
-phase_start "scenario-1-process-death"
-echo "=== App-UID-controlled SIGKILL via run-as (no force-stop) ==="
-# The Android shell UID cannot signal an app-owned PID on this API 35 image.
-# The ProcessRecovery variant is debuggable, so run-as enters the target package UID
-# and sends SIGKILL without force-stopping the package or invoking package-manager state.
-adb shell run-as "$APP_ID" kill -9 "$pid_before"
-echo "APP_UID_SIGKILL_SENT package=$APP_ID pid=$pid_before" \
-  | tee -a "$OUTPUT_DIR/orchestrator.log"
+run_scenario() {
+  local scenario_index="$1"
+  local scenario_name
+  local checkpoint_marker=""
+  local worker_started_instance=""
+  local harness_instance=""
+  local fixture_instance=""
+  local pid_before=""
+  local start_ticks_before=""
+  local process_name_before=""
+  local old_process_gone=false
+  local process_snapshot_after=""
+  local pid_after=""
+  local attempt=""
+  local probe_stderr=""
+  local start_ticks_after=""
+  local marker_timeout=180
 
-old_process_gone=false
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  probe_stderr="$OUTPUT_DIR/process-probe-after-kill-$attempt.stderr"
-  if ! start_ticks_after="$(read_process_start_ticks "$pid_before" 2>"$probe_stderr")"; then
-    cat "$probe_stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
-    echo "PROCESS_IDENTITY_PROBE_ERROR attempt=$attempt pid=$pid_before; refusing to infer process death." \
-      | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
-    exit 1
+  scenario_name="$(scenario_contract "$scenario_index")"
+  OUTPUT_DIR="$ROOT_OUTPUT_DIR/scenario-$scenario_index"
+  mkdir -p "$OUTPUT_DIR"
+  printf 'SCENARIO_STARTED index=%s contract=%s\n' "$scenario_index" "$scenario_name" |
+    tee -a "$ROOT_OUTPUT_DIR/orchestrator.log"
+  phase_start "scenario-$scenario_index-harness-entry"
+  clear_test_app
+  adb logcat -c
+  echo "=== Launching isolated harness Activity for scenario $scenario_index ==="
+  adb shell am start -W -n "$HARNESS_COMPONENT" \
+    --es scenario "$scenario_name" | tee "$OUTPUT_DIR/harness-activity-start.txt"
+  wait_for_marker "harness-ready" 90
+  harness_instance="$(marker_process_instance "harness-ready")"
+  if [[ -z "$harness_instance" ]]; then
+    echo "Harness-ready marker lacks a process instance ID." >&2
+    return 1
+  fi
+  adb shell run-as "$APP_ID" cat "$MARKER_DIR/fixture-state.marker" \
+    > "$OUTPUT_DIR/fixture-state-pre-kill.txt"
+  fixture_instance="$(awk -F= '$1 == "processInstanceId" { print $2; exit }' "$OUTPUT_DIR/fixture-state-pre-kill.txt")"
+  if [[ -z "$fixture_instance" || "$fixture_instance" != "$harness_instance" ]]; then
+    echo "Fixture-state evidence is missing or belongs to a different process instance." >&2
+    return 1
+  fi
+  printf 'HARNESS_PROCESS_INSTANCE=%s\n' "$harness_instance" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+
+  case "$scenario_index" in
+    1)
+      if marker_exists "worker-started" || marker_exists "worker-completed"; then
+        echo "Scenario 1 Worker delivery began before the host-controlled process kill." >&2
+        return 1
+      fi
+      ;;
+    2) checkpoint_marker="journal-commit-before-ack" ;;
+    3) checkpoint_marker="ack-before-receipt-cleanup" ;;
+    4) checkpoint_marker="retry-scheduled" ;;
+  esac
+
+  if [[ -n "$checkpoint_marker" ]]; then
+    wait_for_marker "$checkpoint_marker" 10
+    worker_started_instance="$(marker_process_instance "worker-started")"
+    if [[ -z "$worker_started_instance" || "$worker_started_instance" != "$harness_instance" ]]; then
+      echo "Pre-kill Worker marker is missing or belongs to a different process instance." >&2
+      return 1
+    fi
+    adb shell run-as "$APP_ID" cat "$MARKER_DIR/$checkpoint_marker.marker" \
+      > "$OUTPUT_DIR/pre-kill-checkpoint-marker.txt"
+    adb shell run-as "$APP_ID" cat "$MARKER_DIR/worker-started.marker" \
+      > "$OUTPUT_DIR/pre-kill-worker-started-marker.txt"
   fi
 
-  if [[ "$start_ticks_after" == "__ATLAS_PROC_ABSENT__" ]]; then
-    echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=PROC_ABSENT" \
-      | tee -a "$OUTPUT_DIR/orchestrator.log"
-    old_process_gone=true
-    break
+  pid_before="$(adb shell pidof "$APP_ID" | tr -d '\r' | awk '{print $1}')"
+  if [[ -z "$pid_before" ]]; then
+    echo "Harness marker exists but target PID is absent; refusing process-death claim." >&2
+    return 1
   fi
-  if [[ "$start_ticks_after" != "$start_ticks_before" ]]; then
-    echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=PID_REUSED old_ticks=$start_ticks_before new_ticks=$start_ticks_after" \
-      | tee -a "$OUTPUT_DIR/orchestrator.log"
-    old_process_gone=true
-    break
+  if ! start_ticks_before="$(read_process_start_ticks "$pid_before" 2>"$OUTPUT_DIR/process-probe-before-kill.stderr")"; then
+    cat "$OUTPUT_DIR/process-probe-before-kill.stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    echo "Process identity probe failed before SIGKILL; refusing to continue." >&2
+    return 1
+  fi
+  process_name_before="$(adb shell "ps -A -o PID,NAME | awk '\$1 == $pid_before {print \$2}'" | tr -d '\r')"
+  if [[ "$start_ticks_before" == "__ATLAS_PROC_ABSENT__" || -z "$start_ticks_before" || "$process_name_before" != "$APP_ID" ]]; then
+    echo "Could not verify the exact target process identity before kill." >&2
+    return 1
+  fi
+  phase_event "scenario-$scenario_index-harness-process-identified"
+  echo "TARGET_PROCESS scenario=$scenario_index pid=$pid_before start_ticks=$start_ticks_before name=$process_name_before process_instance=$harness_instance" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+  adb shell dumpsys activity activities > "$OUTPUT_DIR/activity-before-kill.txt"
+  adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-before-kill.txt"
+  phase_complete
+
+  phase_start "scenario-$scenario_index-process-death"
+  echo "=== App-UID-controlled SIGKILL via run-as (no force-stop) ==="
+  adb shell run-as "$APP_ID" kill -9 "$pid_before"
+  echo "APP_UID_SIGKILL_SENT scenario=$scenario_index package=$APP_ID pid=$pid_before" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    probe_stderr="$OUTPUT_DIR/process-probe-after-kill-$attempt.stderr"
+    if ! start_ticks_after="$(read_process_start_ticks "$pid_before" 2>"$probe_stderr")"; then
+      cat "$probe_stderr" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+      echo "Process identity probe failed after SIGKILL; refusing to infer process death." >&2
+      return 1
+    fi
+    if [[ "$start_ticks_after" == "__ATLAS_PROC_ABSENT__" || "$start_ticks_after" != "$start_ticks_before" ]]; then
+      old_process_gone=true
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$old_process_gone" != "true" ]]; then
+    echo "The original target process identity is still present after SIGKILL." >&2
+    return 1
   fi
 
-  echo "PROCESS_IDENTITY_PROBE attempt=$attempt result=ORIGINAL_PROCESS_PRESENT start_ticks=$start_ticks_after" \
-    | tee -a "$OUTPUT_DIR/orchestrator.log"
-  sleep 1
-done
-if [[ "$old_process_gone" != "true" ]]; then
-  echo "The original target process identity is still present after SIGKILL." >&2
-  exit 1
+  process_snapshot_after="$(adb shell ps -A -o PID,NAME | tr -d '\r')"
+  pid_after="$(printf '%s\n' "$process_snapshot_after" | awk -v target="$APP_ID" '
+    NR == 1 { if ($1 != "PID" || $2 != "NAME") exit 2; next }
+    $2 == target { if ($1 !~ /^[0-9]+$/) exit 3; printf "%s%s", separator, $1; separator = "," }
+    END { if (NR < 1) exit 4; print "" }
+  ')"
+  if [[ -z "$pid_after" ]]; then pid_after="absent"; fi
+  echo "OLD_PROCESS_IDENTITY_GONE scenario=$scenario_index pid_before=$pid_before start_ticks_before=$start_ticks_before pid_after=$pid_after" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+  adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
+
+  # Marker existence alone is stale evidence for Scenarios 2–4. Require a new Application
+  # process instance to publish the Worker-started marker after the old identity is gone.
+  wait_for_new_process_marker "worker-started" "$harness_instance" "$marker_timeout"
+  wait_for_marker "worker-completed" "$marker_timeout"
+  echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0 scenario=$scenario_index" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+  adb shell pidof "$APP_ID" > "$OUTPUT_DIR/pid-after-worker-completion.txt" || true
+  adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-worker-completion.txt"
+  adb logcat -d -v threadtime > "$OUTPUT_DIR/post-kill-before-verification-logcat.txt"
+  phase_complete
+
+  phase_start "scenario-$scenario_index-instrumentation-verification"
+  run_instrumentation verifyRecoveryAfterProcessDeath -e scenario "$scenario_name"
+  SCENARIO_RESULT="PASS"
+  printf 'WORKMANAGER_PROCESS_RECOVERY_SCENARIO_%s_RESULT=PASS\n' "$scenario_index" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+  python3 - "$OUTPUT_DIR/scenario-summary.json" "$scenario_index" "$scenario_name" "$pid_before" "$start_ticks_before" "$harness_instance" "$POST_RECOVERY_PROCESS_INSTANCE" <<'PY'
+import json
+import sys
+path, index, scenario, pid, start_ticks, pre_instance, post_instance = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as destination:
+    json.dump({
+        "schemaVersion": 1,
+        "scenarioIndex": int(index),
+        "scenario": scenario,
+        "result": "PASS",
+        "targetPidBeforeKill": int(pid),
+        "targetStartTicksBeforeKill": start_ticks,
+        "preKillProcessInstanceId": pre_instance,
+        "postRecoveryProcessInstanceId": post_instance,
+        "hostPackageLaunchesAfterKill": 0,
+    }, destination, indent=2)
+    destination.write("\n")
+PY
+  phase_complete
+
+  if [[ "$ATLAS_INJECT_FAILURE" == "true" ]]; then
+    phase_start "controlled-failure-injection"
+    echo "CONTROLLED_FAILURE_INJECTION enabled=true exit_code=37" |
+      tee -a "$OUTPUT_DIR/orchestrator.log"
+    exit 37
+  fi
+}
+
+if [[ "$SCENARIO_SELECTION" == "all" ]]; then
+  for scenario_index in 1 2 3 4; do
+    run_scenario "$scenario_index"
+  done
+  SCENARIO_RESULT="PASS_ALL"
+else
+  scenario_index="${SCENARIO_SELECTION#scenario}"
+  run_scenario "$scenario_index"
 fi
-# Use the process table instead of pidof: toybox pidof returns status 1
-# when no matching process exists, which would abort this strict-mode script.
-# A successful empty process-table match means the package has no live process;
-# adb/ps failures and malformed snapshots remain fatal.
-process_snapshot_after="$(adb shell ps -A -o PID,NAME | tr -d '\r')"
-pid_after="$(printf '%s\n' "$process_snapshot_after" | awk -v target="$APP_ID" '
-  NR == 1 {
-    if ($1 != "PID" || $2 != "NAME") exit 2
-    next
-  }
-  $2 == target {
-    if ($1 !~ /^[0-9]+$/) exit 3
-    printf "%s%s", separator, $1
-    separator = ","
-  }
-  END {
-    if (NR < 1) exit 4
-    print ""
-  }
-')"
-if [[ -z "$pid_after" ]]; then pid_after="absent"; fi
-echo "OLD_PROCESS_IDENTITY_GONE pid_before=$pid_before start_ticks_before=$start_ticks_before pid_after=$pid_after" \
-  | tee -a "$OUTPUT_DIR/orchestrator.log"
-adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-kill.txt"
 
-# The delivery-start marker must appear only after JobScheduler starts the Worker in the
-# post-kill process. Both marker reads use run-as and do not launch the target package.
-wait_for_marker "worker-started" 180
-wait_for_marker "worker-completed" 180
-echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0" | tee -a "$OUTPUT_DIR/orchestrator.log"
-adb shell pidof "$APP_ID" > "$OUTPUT_DIR/pid-after-worker-completion.txt" || true
-adb shell dumpsys jobscheduler > "$OUTPUT_DIR/jobscheduler-after-worker-completion.txt"
-adb logcat -d -v threadtime > "$OUTPUT_DIR/post-kill-before-verification-logcat.txt"
-phase_complete
-
-# Instrumentation is intentionally launched only after scheduler-driven completion is proven.
-phase_start "scenario-1-instrumentation-verification"
-run_instrumentation verifyRecoveryAfterProcessDeath -e scenario before-worker-start
-SCENARIO_RESULT="PASS"
-echo "WORKMANAGER_PROCESS_RECOVERY_SCENARIO_1_RESULT=PASS" \
-  | tee -a "$OUTPUT_DIR/orchestrator.log"
-phase_complete
-
-if [[ "$ATLAS_INJECT_FAILURE" == "true" ]]; then
-  phase_start "controlled-failure-injection"
-  echo "CONTROLLED_FAILURE_INJECTION enabled=true exit_code=37" \
-    | tee -a "$OUTPUT_DIR/orchestrator.log"
-  exit 37
-fi
+OUTPUT_DIR="$ROOT_OUTPUT_DIR"
+echo "WORKMANAGER_PROCESS_RECOVERY_RUN_MODE=scenario selection=$SCENARIO_SELECTION RESULT=$SCENARIO_RESULT"
+exit 0

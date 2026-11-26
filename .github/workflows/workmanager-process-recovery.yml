@@ -9,10 +9,21 @@ on:
         default: false
         type: boolean
       boot_only:
-        description: 'Boot the fixed Android 15 AOSP ATD emulator and collect boot evidence without building/installing APKs or running Scenario 1'
+        description: 'Boot the fixed Android 15 AOSP ATD emulator and collect boot evidence without building/installing APKs or running recovery scenarios'
         required: false
         default: false
         type: boolean
+      scenario:
+        description: 'Select one WorkManager recovery scenario or run all four sequentially'
+        required: false
+        default: scenario1
+        type: choice
+        options:
+          - scenario1
+          - scenario2
+          - scenario3
+          - scenario4
+          - all
 
 permissions:
   contents: read
@@ -202,6 +213,7 @@ jobs:
         env:
           ATLAS_INJECT_FAILURE: ${{ inputs.inject_failure }}
           ATLAS_BOOT_ONLY: ${{ inputs.boot_only }}
+          ATLAS_SCENARIO: ${{ inputs.scenario }}
         with:
           api-level: 35
           target: aosp_atd
