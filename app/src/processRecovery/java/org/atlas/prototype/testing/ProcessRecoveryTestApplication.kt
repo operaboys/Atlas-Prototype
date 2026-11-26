@@ -1,7 +1,9 @@
 package org.atlas.prototype.testing
 
 import android.app.Application
+import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.Room
 import androidx.work.BackoffPolicy
@@ -27,6 +29,7 @@ import org.atlas.prototype.observability.journal.ExecutionJournalRepository
 import org.atlas.prototype.observability.journal.JournalAppendResult
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -81,7 +84,81 @@ class ProcessRecoveryTestApplication : Application(),
 
     override fun onCreate() {
         super.onCreate()
-        Log.i(LOG_TAG, "APPLICATION_CREATED pid=" + Process.myPid())
+        Log.i(
+            LOG_TAG,
+            "APPLICATION_CREATED pid=" + Process.myPid() +
+                " processInstanceId=" + processInstanceId
+        )
+        startWorkInfoObservation()
+    }
+
+    /**
+     * Read-only snapshots of the persisted WorkManager state after each process creation.
+     *
+     * This observer exists only in the isolated ProcessRecovery build variant. It never
+     * enqueues, cancels, reschedules, or force-runs work; it only queries the existing unique
+     * Work chain so a post-SIGKILL restart can report WorkInfo.stopReason and eligibility time.
+     */
+    private fun startWorkInfoObservation() {
+        val sampleOffsetsMs = longArrayOf(0L, 50L, 150L, 500L, 1_500L, 5_000L, 9_000L)
+        val observer = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "atlas-workinfo-observer").apply { isDaemon = true }
+        }
+
+        sampleOffsetsMs.forEachIndexed { sampleIndex, delayMs ->
+            observer.schedule({
+                try {
+                    val workInfos = WorkManager.getInstance(applicationContext)
+                        .getWorkInfosForUniqueWork(ExecutionOutboxDeliveryWorker.UNIQUE_WORK_NAME)
+                        .get(3, TimeUnit.SECONDS)
+
+                    if (workInfos.isEmpty()) {
+                        Log.i(
+                            LOG_TAG,
+                            "WORKINFO_SNAPSHOT sample=$sampleIndex count=0" +
+                                " processInstanceId=$processInstanceId pid=" + Process.myPid() +
+                                " observedAtEpochMs=" + System.currentTimeMillis() +
+                                " elapsedRealtimeMs=" + SystemClock.elapsedRealtime()
+                        )
+                    } else {
+                        workInfos.forEach { info ->
+                            val stopReason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                info.stopReason
+                            } else {
+                                -1
+                            }
+                            Log.i(
+                                LOG_TAG,
+                                "WORKINFO_SNAPSHOT sample=$sampleIndex" +
+                                    " processInstanceId=$processInstanceId" +
+                                    " pid=" + Process.myPid() +
+                                    " observedAtEpochMs=" + System.currentTimeMillis() +
+                                    " elapsedRealtimeMs=" + SystemClock.elapsedRealtime() +
+                                    " workId=" + info.id +
+                                    " state=" + info.state.name +
+                                    " runAttemptCount=" + info.runAttemptCount +
+                                    " stopReason=" + stopReason +
+                                    " nextScheduleTimeMillis=" + info.nextScheduleTimeMillis +
+                                    " tags=" + info.tags.joinToString(",")
+                            )
+                        }
+                    }
+                } catch (failure: Exception) {
+                    Log.w(
+                        LOG_TAG,
+                        "WORKINFO_SNAPSHOT_ERROR sample=$sampleIndex" +
+                            " processInstanceId=$processInstanceId pid=" + Process.myPid() +
+                            " error=" + failure.javaClass.simpleName +
+                            " message=" + failure.message,
+                        failure
+                    )
+                } finally {
+                    if (sampleIndex == sampleOffsetsMs.lastIndex) {
+                        observer.shutdown()
+                    }
+                }
+            }, delayMs, TimeUnit.MILLISECONDS)
+        }
     }
 
     /**
