@@ -453,6 +453,11 @@ if [[ "$BOOT_ONLY" == "true" ]]; then
   capture_boot_command "boot-properties.txt" adb shell getprop
   capture_boot_command "boot-uptime.txt" adb shell cat /proc/uptime
   capture_boot_command "bootstat-dump.txt" adb shell dumpsys bootstat
+  # Read-only Android setup-state evidence; these commands do not mutate emulator settings.
+  capture_boot_command "boot-device-provisioned.txt" adb shell settings get global device_provisioned
+  capture_boot_command "boot-user-setup-complete.txt" adb shell settings get secure user_setup_complete
+  capture_boot_command "boot-current-user-id.txt" adb shell am get-current-user
+  capture_boot_command "boot-dumpsys-user.txt" adb shell dumpsys user
   capture_boot_command "boot-logcat-all.txt" adb logcat -b all -d -v threadtime
 
   for required_capture in boot-sys-boot-completed.txt boot-properties.txt boot-uptime.txt; do
@@ -502,6 +507,21 @@ record = {
     "bootAnimationState": read("boot-animation-state.txt"),
     "uptime": read("boot-uptime.txt"),
     "bootEvidenceCaptureExitCodes": capture_status,
+    "setupState": {
+        "deviceProvisioned": read("boot-device-provisioned.txt"),
+        "userSetupComplete": read("boot-user-setup-complete.txt"),
+        "currentUserId": read("boot-current-user-id.txt"),
+        "dumpsysUser": read("boot-dumpsys-user.txt"),
+        "captureExitCodes": {
+            name: capture_status.get(name)
+            for name in (
+                "boot-device-provisioned.txt",
+                "boot-user-setup-complete.txt",
+                "boot-current-user-id.txt",
+                "boot-dumpsys-user.txt",
+            )
+        },
+    },
     "bootstatCapture": "captured" if capture_status.get("bootstat-dump.txt") == 0 else "unavailable_or_failed",
     "allBuffersLogcatCapture": "captured" if capture_status.get("boot-logcat-all.txt") == 0 else "unavailable_or_failed",
 }
