@@ -537,6 +537,78 @@ PY
   exit 0
 fi
 
+
+# Refuse to enter the scenario harness unless Android setup is genuinely complete.
+# This is a read-only precondition check: never write device_provisioned/user_setup_complete.
+phase_start "android-setup-preflight"
+SETUP_PREFLIGHT_DIR="$ROOT_OUTPUT_DIR/android-setup-preflight"
+mkdir -p "$SETUP_PREFLIGHT_DIR"
+
+capture_setup_preflight() {
+  local output_name="$1"
+  shift
+  local status=0
+  if timeout 20s "$@" > "$SETUP_PREFLIGHT_DIR/$output_name" 2>&1; then
+    status=0
+  else
+    status=$?
+  fi
+  printf '%s\t%s\n' "$output_name" "$status" >> "$SETUP_PREFLIGHT_DIR/capture-status.tsv"
+  return 0
+}
+
+: > "$SETUP_PREFLIGHT_DIR/capture-status.tsv"
+capture_setup_preflight "device-provisioned.txt" adb shell settings get global device_provisioned
+capture_setup_preflight "user-setup-complete.txt" adb shell settings get secure user_setup_complete
+capture_setup_preflight "current-user-id.txt" adb shell am get-current-user
+capture_setup_preflight "dumpsys-user.txt" adb shell dumpsys user
+
+device_provisioned="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/device-provisioned.txt")"
+user_setup_complete="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/user-setup-complete.txt")"
+current_user_id="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/current-user-id.txt")"
+
+python3 - "$SETUP_PREFLIGHT_DIR/setup-preflight.json" "$device_provisioned" "$user_setup_complete" "$current_user_id" "$SETUP_PREFLIGHT_DIR/capture-status.tsv" <<'PY'
+import json
+import sys
+
+path, provisioned, setup_complete, user_id, status_path = sys.argv[1:]
+statuses = {}
+with open(status_path, encoding="utf-8") as source:
+    for line in source:
+        name, code = line.rstrip("\n").split("\t", 1)
+        statuses[name] = int(code)
+record = {
+    "schemaVersion": 1,
+    "readOnly": True,
+    "deviceProvisioned": provisioned,
+    "userSetupComplete": setup_complete,
+    "currentUserId": user_id,
+    "captureExitCodes": statuses,
+    "preconditionPassed": (
+        statuses.get("device-provisioned.txt") == 0
+        and statuses.get("user-setup-complete.txt") == 0
+        and statuses.get("current-user-id.txt") == 0
+        and statuses.get("dumpsys-user.txt") == 0
+        and provisioned == "1"
+        and setup_complete == "1"
+        and user_id.isdigit()
+    ),
+}
+with open(path, "w", encoding="utf-8") as destination:
+    json.dump(record, destination, indent=2)
+    destination.write("\n")
+print(json.dumps(record, sort_keys=True))
+PY
+
+if [[ "$device_provisioned" != "1" || "$user_setup_complete" != "1" || ! "$current_user_id" =~ ^[0-9]+$ ]] ||
+   ! awk -F '\t' '$2 != 0 { failed=1 } END { exit !failed }' "$SETUP_PREFLIGHT_DIR/capture-status.tsv"; then
+  echo "ANDROID_SETUP_PREFLIGHT=FAIL; expected device_provisioned=1 and user_setup_complete=1 with successful read-only probes. Scenario harness was not started." | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log" >&2
+  exit 1
+fi
+
+echo "ANDROID_SETUP_PREFLIGHT=PASS device_provisioned=$device_provisioned user_setup_complete=$user_setup_complete current_user_id=$current_user_id" | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log"
+phase_complete
+
 phase_start "install"
 adb install -r "$TARGET_APK"
 adb install -r "$TEST_APK"
