@@ -563,68 +563,158 @@ SETUP_PREFLIGHT_DIR="$ROOT_OUTPUT_DIR/android-setup-preflight"
 mkdir -p "$SETUP_PREFLIGHT_DIR"
 
 capture_setup_preflight() {
-  local output_name="$1"
-  shift
+  local sample_dir="$1"
+  local output_name="$2"
+  shift 2
   local status=0
-  if timeout 20s "$@" > "$SETUP_PREFLIGHT_DIR/$output_name" 2>&1; then
+  if timeout 10s "$@" > "$sample_dir/$output_name" 2>&1; then
     status=0
   else
     status=$?
   fi
-  printf '%s\t%s\n' "$output_name" "$status" >> "$SETUP_PREFLIGHT_DIR/capture-status.tsv"
+  printf '%s\t%s\n' "$output_name" "$status" >> "$sample_dir/capture-status.tsv"
   return 0
 }
 
-: > "$SETUP_PREFLIGHT_DIR/capture-status.tsv"
-capture_setup_preflight "device-provisioned.txt" adb shell settings get global device_provisioned
-capture_setup_preflight "user-setup-complete.txt" adb shell settings get secure user_setup_complete
-capture_setup_preflight "current-user-id.txt" adb shell am get-current-user
-capture_setup_preflight "dumpsys-user.txt" adb shell dumpsys user
+SETUP_POLL_TIMEOUT_SECONDS=90
+SETUP_POLL_INTERVAL_SECONDS=3
+SETUP_POLL_DEADLINE=$((SECONDS + SETUP_POLL_TIMEOUT_SECONDS))
+SETUP_SAMPLES_TSV="$SETUP_PREFLIGHT_DIR/samples.tsv"
+SETUP_DUMPSYS_STATUS="$SETUP_PREFLIGHT_DIR/dumpsys-capture-status.tsv"
+: > "$SETUP_SAMPLES_TSV"
+: > "$SETUP_DUMPSYS_STATUS"
+printf 'sample\ttimestamp_utc\tdevice_provisioned\tdevice_provisioned_exit\tuser_setup_complete\tuser_setup_complete_exit\tcurrent_user_id\tcurrent_user_exit\n' > "$SETUP_SAMPLES_TSV"
 
-device_provisioned="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/device-provisioned.txt")"
-user_setup_complete="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/user-setup-complete.txt")"
-current_user_id="$(tr -d '\r\n' < "$SETUP_PREFLIGHT_DIR/current-user-id.txt")"
+setup_sample=0
+setup_precondition_passed=false
+setup_final_sample_dir=""
+setup_final_provisioned=""
+setup_final_setup_complete=""
+setup_final_user_id=""
+setup_final_dumpsys_exit=-1
 
-python3 - "$SETUP_PREFLIGHT_DIR/setup-preflight.json" "$device_provisioned" "$user_setup_complete" "$current_user_id" "$SETUP_PREFLIGHT_DIR/capture-status.tsv" <<'PY'
+while (( SECONDS <= SETUP_POLL_DEADLINE )); do
+  setup_sample=$((setup_sample + 1))
+  sample_name="$(printf 'sample-%03d' "$setup_sample")"
+  sample_dir="$SETUP_PREFLIGHT_DIR/$sample_name"
+  mkdir -p "$sample_dir"
+  : > "$sample_dir/capture-status.tsv"
+  sample_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  capture_setup_preflight "$sample_dir" "device-provisioned.txt" adb shell settings get global device_provisioned
+  capture_setup_preflight "$sample_dir" "user-setup-complete.txt" adb shell settings get secure user_setup_complete
+  capture_setup_preflight "$sample_dir" "current-user-id.txt" adb shell am get-current-user
+
+  sample_provisioned="$(tr -d '\r\n' < "$sample_dir/device-provisioned.txt")"
+  sample_setup_complete="$(tr -d '\r\n' < "$sample_dir/user-setup-complete.txt")"
+  sample_user_id="$(tr -d '\r\n' < "$sample_dir/current-user-id.txt")"
+  sample_provisioned_exit="$(awk -F '\t' '$1 == "device-provisioned.txt" {print $2}' "$sample_dir/capture-status.tsv")"
+  sample_setup_exit="$(awk -F '\t' '$1 == "user-setup-complete.txt" {print $2}' "$sample_dir/capture-status.tsv")"
+  sample_user_exit="$(awk -F '\t' '$1 == "current-user-id.txt" {print $2}' "$sample_dir/capture-status.tsv")"
+
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$setup_sample" "$sample_timestamp" "$sample_provisioned" "$sample_provisioned_exit" \
+    "$sample_setup_complete" "$sample_setup_exit" "$sample_user_id" "$sample_user_exit" \
+    >> "$SETUP_SAMPLES_TSV"
+  printf 'ANDROID_SETUP_SAMPLE index=%s timestamp=%s device_provisioned=%s exit=%s user_setup_complete=%s exit=%s current_user_id=%s exit=%s\n' \
+    "$setup_sample" "$sample_timestamp" "$sample_provisioned" "$sample_provisioned_exit" \
+    "$sample_setup_complete" "$sample_setup_exit" "$sample_user_id" "$sample_user_exit" \
+    | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log"
+
+  setup_final_sample_dir="$sample_dir"
+  setup_final_provisioned="$sample_provisioned"
+  setup_final_setup_complete="$sample_setup_complete"
+  setup_final_user_id="$sample_user_id"
+
+  if [[ "$sample_provisioned_exit" == "0" && "$sample_setup_exit" == "0" && \
+        "$sample_user_exit" == "0" && "$sample_provisioned" == "1" && \
+        "$sample_setup_complete" == "1" && "$sample_user_id" =~ ^[0-9]+$ ]]; then
+    capture_setup_preflight "$sample_dir" "dumpsys-user.txt" adb shell dumpsys user
+    setup_final_dumpsys_exit="$(awk -F '\t' '$1 == "dumpsys-user.txt" {print $2}' "$sample_dir/capture-status.tsv")"
+    printf '%s\t%s\n' "$sample_name" "$setup_final_dumpsys_exit" >> "$SETUP_DUMPSYS_STATUS"
+    if [[ "$setup_final_dumpsys_exit" == "0" ]]; then
+      setup_precondition_passed=true
+      break
+    fi
+    echo "ANDROID_SETUP_SAMPLE dumpsys-user capture failed; continuing read-only polling." | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log" >&2
+  fi
+
+  if (( SECONDS >= SETUP_POLL_DEADLINE )); then
+    break
+  fi
+  sleep "$SETUP_POLL_INTERVAL_SECONDS"
+done
+
+python3 - "$SETUP_PREFLIGHT_DIR/setup-preflight.json" "$SETUP_SAMPLES_TSV" \
+  "$setup_precondition_passed" "$setup_final_sample_dir" "$setup_final_dumpsys_exit" \
+  "$SETUP_POLL_TIMEOUT_SECONDS" "$setup_sample" <<'PY'
 import json
+import os
 import sys
 
-path, provisioned, setup_complete, user_id, status_path = sys.argv[1:]
-statuses = {}
-with open(status_path, encoding="utf-8") as source:
+(
+    output_path, samples_path, passed_text, final_sample_dir,
+    dumpsys_exit_text, timeout_text, sample_count_text,
+) = sys.argv[1:]
+samples = []
+with open(samples_path, encoding="utf-8") as source:
+    next(source, None)
     for line in source:
-        name, code = line.rstrip("\n").split("\t", 1)
-        statuses[name] = int(code)
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) != 8:
+            continue
+        index, timestamp, provisioned, provisioned_exit, setup_complete, setup_exit, user_id, user_exit = fields
+        samples.append({
+            "index": int(index),
+            "timestampUtc": timestamp,
+            "deviceProvisioned": provisioned,
+            "deviceProvisionedExitCode": int(provisioned_exit),
+            "userSetupComplete": setup_complete,
+            "userSetupCompleteExitCode": int(setup_exit),
+            "currentUserId": user_id,
+            "currentUserExitCode": int(user_exit),
+        })
+
+def read_final(name):
+    if not final_sample_dir:
+        return None
+    try:
+        with open(os.path.join(final_sample_dir, name), encoding="utf-8", errors="replace") as source:
+            return source.read().strip()
+    except OSError:
+        return None
+
 record = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "readOnly": True,
-    "deviceProvisioned": provisioned,
-    "userSetupComplete": setup_complete,
-    "currentUserId": user_id,
-    "captureExitCodes": statuses,
-    "preconditionPassed": (
-        statuses.get("device-provisioned.txt") == 0
-        and statuses.get("user-setup-complete.txt") == 0
-        and statuses.get("current-user-id.txt") == 0
-        and statuses.get("dumpsys-user.txt") == 0
-        and provisioned == "1"
-        and setup_complete == "1"
-        and user_id.isdigit()
-    ),
+    "pollingTimeoutSeconds": int(timeout_text),
+    "sampleCount": int(sample_count_text),
+    "samples": samples,
+    "finalSample": {
+        "deviceProvisioned": read_final("device-provisioned.txt"),
+        "userSetupComplete": read_final("user-setup-complete.txt"),
+        "currentUserId": read_final("current-user-id.txt"),
+        "dumpsysUser": read_final("dumpsys-user.txt"),
+        "dumpsysUserExitCode": int(dumpsys_exit_text),
+    },
+    "preconditionPassed": passed_text == "true",
 }
-with open(path, "w", encoding="utf-8") as destination:
+with open(output_path, "w", encoding="utf-8") as destination:
     json.dump(record, destination, indent=2)
     destination.write("\n")
-print(json.dumps(record, sort_keys=True))
+print(json.dumps({
+    "sampleCount": record["sampleCount"],
+    "finalSample": record["finalSample"],
+    "preconditionPassed": record["preconditionPassed"],
+}, sort_keys=True))
 PY
 
-if [[ "$device_provisioned" != "1" || "$user_setup_complete" != "1" || ! "$current_user_id" =~ ^[0-9]+$ ]] ||
-   ! awk -F '\t' '$2 != 0 { failed=1 } END { exit !failed }' "$SETUP_PREFLIGHT_DIR/capture-status.tsv"; then
-  echo "ANDROID_SETUP_PREFLIGHT=FAIL; expected device_provisioned=1 and user_setup_complete=1 with successful read-only probes. Scenario harness was not started." | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log" >&2
+if [[ "$setup_precondition_passed" != "true" ]]; then
+  echo "ANDROID_SETUP_PREFLIGHT=FAIL; setup flags did not both reach 1 with a numeric current user and successful dumpsys-user capture within ${SETUP_POLL_TIMEOUT_SECONDS}s. Scenario harness was not started." | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log" >&2
   exit 1
 fi
 
-echo "ANDROID_SETUP_PREFLIGHT=PASS device_provisioned=$device_provisioned user_setup_complete=$user_setup_complete current_user_id=$current_user_id" | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log"
+echo "ANDROID_SETUP_PREFLIGHT=PASS device_provisioned=$setup_final_provisioned user_setup_complete=$setup_final_setup_complete current_user_id=$setup_final_user_id samples=$setup_sample" | tee -a "$ROOT_OUTPUT_DIR/orchestrator.log"
 phase_complete
 
 phase_start "install"
