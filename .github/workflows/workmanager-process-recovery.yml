@@ -62,11 +62,79 @@ jobs:
           test "$avail_mb" -ge 10000
 
       - name: Enable KVM group permissions
+        shell: bash
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm -a -w /dev/kvm
+          set -uo pipefail
+          OUTPUT_DIR="build/reports/workmanager-process-recovery/kvm-preflight"
+          mkdir -p "$OUTPUT_DIR"
+
+          capture_kvm_snapshot() {
+            local label="$1"
+            local output="$OUTPUT_DIR/kvm-${label}.txt"
+            {
+              printf 'snapshot=%s\n' "$label"
+              printf 'timestamp_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              printf '\n[identity]\n'
+              id 2>&1 || true
+              printf 'supplementary_groups='
+              id -nG 2>&1 || true
+              printf '\n[proc_groups]\n'
+              grep '^Groups:' /proc/self/status 2>&1 || true
+              printf '\n[kvm_group]\n'
+              getent group kvm 2>&1 || true
+              printf '\n[device_listing]\n'
+              ls -ld /dev /dev/kvm 2>&1 || true
+              printf '\n[device_stat]\n'
+              stat -Lc 'mode=%A (%a) owner=%U (%u) group=%G (%g) type=%F major_minor=%t:%T' /dev/kvm 2>&1 || true
+              printf '\n[device_checks]\n'
+              if [[ -e /dev/kvm ]]; then echo 'exists=yes'; else echo 'exists=no'; fi
+              if [[ -r /dev/kvm ]]; then echo 'readable=yes'; else echo 'readable=no'; fi
+              if [[ -w /dev/kvm ]]; then echo 'writable=yes'; else echo 'writable=no'; fi
+              if [[ -L /dev/kvm ]]; then echo 'symlink=yes'; else echo 'symlink=no'; fi
+              printf '\n[udev_device_info]\n'
+              if [[ -e /dev/kvm ]]; then
+                udevadm info --query=all --name=/dev/kvm 2>&1 || true
+              else
+                echo '/dev/kvm is absent; udev device info not queried'
+              fi
+            } > "$output"
+            cat "$output"
+          }
+
+          capture_kvm_snapshot before
+
+          rule_status=0
+          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null || rule_status=$?
+
+          reload_status=0
+          sudo udevadm control --reload-rules || reload_status=$?
+
+          trigger_status=0
+          sudo udevadm trigger --name-match=kvm || trigger_status=$?
+
+          capture_kvm_snapshot after
+
+          {
+            printf 'udev_rule_write_exit_code=%s\n' "$rule_status"
+            printf 'udev_reload_exit_code=%s\n' "$reload_status"
+            printf 'udev_trigger_exit_code=%s\n' "$trigger_status"
+            if [[ -e /dev/kvm ]]; then echo 'kvm_device_exists=yes'; else echo 'kvm_device_exists=no'; fi
+            if [[ -r /dev/kvm ]]; then echo 'kvm_device_readable=yes'; else echo 'kvm_device_readable=no'; fi
+            if [[ -w /dev/kvm ]]; then echo 'kvm_device_writable=yes'; else echo 'kvm_device_writable=no'; fi
+          } | tee "$OUTPUT_DIR/kvm-preflight-summary.txt"
+
+          if [[ "$rule_status" -ne 0 || "$reload_status" -ne 0 || "$trigger_status" -ne 0 ]]; then
+            echo "KVM udev preparation command failed; see kvm-preflight evidence." >&2
+            exit 1
+          fi
+
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "KVM device is not both readable and writable; see kvm-preflight evidence." >&2
+            exit 1
+          fi
+
+          echo 'KVM_PERMISSION=PASS'
 
       - name: Preflight Android SDK prerequisites
         id: sdk-preflight
