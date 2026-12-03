@@ -9,7 +9,7 @@ on:
         default: false
         type: boolean
       boot_only:
-        description: 'Boot the fixed Android 15 AOSP ATD emulator and collect boot evidence without building/installing APKs or running recovery scenarios'
+        description: 'Boot a standard Android 15 AOSP emulator and collect read-only boot/setup/package evidence without building/installing APKs or running recovery scenarios'
         required: false
         default: false
         type: boolean
@@ -216,7 +216,7 @@ jobs:
           ATLAS_SCENARIO: ${{ inputs.scenario }}
         with:
           api-level: 35
-          target: aosp_atd
+          target: default
           arch: x86_64
           cores: 2
           ram-size: 2048M
