@@ -458,7 +458,7 @@ if [[ "$BOOT_ONLY" == "true" ]]; then
   capture_boot_command "boot-user-setup-complete.txt" adb shell settings get secure user_setup_complete
   capture_boot_command "boot-current-user-id.txt" adb shell am get-current-user
   capture_boot_command "boot-dumpsys-user.txt" adb shell dumpsys user
-  capture_boot_command "boot-package-inventory.txt" adb shell pm list packages -f
+  capture_boot_command "boot-package-inventory.txt" adb shell pm list packages
   capture_boot_command "boot-home-resolver.txt" adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
   capture_boot_command "boot-logcat-all.txt" adb logcat -b all -d -v threadtime
 
