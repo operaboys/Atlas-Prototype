@@ -9,6 +9,7 @@ import org.atlas.prototype.observability.model.*
 import org.atlas.prototype.observability.producer.Experiment5DispatchResult
 import org.atlas.prototype.observability.producer.Experiment5DurableDispatchGate
 import org.atlas.prototype.observability.producer.Experiment5DurableDispatchResult
+import org.atlas.prototype.observability.producer.Experiment5DurableObservationResult
 import org.atlas.prototype.observability.producer.Experiment5ExecutionTransitionReducer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -296,6 +297,50 @@ class RoomExperiment5ExecutionRepositoryTest {
             dao.totalEncodedBytes()
         )
         assertTrue(ready.none { it.executionId == "stream-a" })
+    }
+
+    @Test
+    fun confirmedTermuxPolicyRejectionClosesUnknownExecutionAndReleasesSingleActiveGuard() = runBlocking {
+        val reducer = Experiment5ExecutionTransitionReducer(nowEpochMs = { 20_000L })
+        val gate = Experiment5DurableDispatchGate(repository, reducer)
+        val executionId = UUID.randomUUID()
+        var dispatchCount = 0
+
+        assertTrue(gate.beginPreparing(executionId) is Experiment5ExecutionCommitResult.Committed)
+        assertTrue(gate.dispatch(executionId) {
+            dispatchCount++
+            Experiment5DispatchResult.Accepted
+        } is Experiment5DurableDispatchResult.Completed)
+
+        val ambiguousCallback = gate.callbackReceived(executionId, exitCode = null)
+        assertTrue(ambiguousCallback is Experiment5DurableObservationResult.Committed)
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name,
+            database.experiment5ExecutionDao().get(executionId.toString())?.state)
+
+        val nextId = UUID.randomUUID()
+        val nextInitial = reducer.initial(nextId)
+        assertEquals(
+            Experiment5ExecutionCommitResult.Rejected(
+                Experiment5ExecutionCommitRejection.EXECUTION_ALREADY_ACTIVE
+            ),
+            repository.create(nextInitial.execution, nextInitial.event)
+        )
+
+        val policyCallback = gate.callbackReceived(
+            executionId,
+            exitCode = null,
+            termuxErrorCode = 2,
+            termuxErrorMessage = "Termux requires allow-external-apps to be true"
+        )
+        assertTrue(policyCallback is Experiment5DurableObservationResult.Committed)
+        val rejected = database.experiment5ExecutionDao().get(executionId.toString())!!
+        assertEquals(Experiment5ExecutionState.REJECTED.name, rejected.state)
+        assertEquals(Experiment5DispatchState.REJECTED.name, rejected.dispatchState)
+        assertEquals("DISPATCH_REJECTED", rejected.diagnosticCode)
+        assertEquals(1, dispatchCount)
+
+        assertTrue(repository.create(nextInitial.execution, nextInitial.event) is
+            Experiment5ExecutionCommitResult.Committed)
     }
 
     private fun entity(
