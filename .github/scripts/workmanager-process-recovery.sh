@@ -741,12 +741,111 @@ marker_process_instance() {
     awk -F= '$1 == "processInstanceId" { print $2; exit }'
 }
 
+# Android 15/API 35 JobScheduler exposes namespace-aware shell commands.
+# This diagnostic requests the exact persisted WorkManager job only after the
+# scheduler reports it READY. -s requires constraints to be satisfied; -f is
+# deliberately never used because it bypasses functional constraints.
+attempt_controlled_jobscheduler_dispatch() {
+  local elapsed_seconds="$1"
+  local scheduler_snapshot="$2"
+  local output_dir="$3"
+  local user_id="$4"
+  local job_headers=""
+  local job_header=""
+  local job_key=""
+  local job_namespace=""
+  local job_suffix=""
+  local job_id=""
+  local job_state_file="$output_dir/job-state-before-dispatch.txt"
+  local job_state_stderr="$output_dir/job-state-before-dispatch.stderr"
+  local job_state=""
+  local job_state_status=0
+  local run_stdout="$output_dir/run-command.stdout"
+  local run_stderr="$output_dir/run-command.stderr"
+  local run_status=0
+  local command_text=""
+
+  job_headers="$(grep -F "@${APP_ID}/androidx.work.impl.background.systemjob.SystemJobService" "$scheduler_snapshot" |
+    grep -E '^[[:space:]]*JOB ' || true)"
+  if [[ -z "$job_headers" ]]; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed_seconds" "not-found" "" "" "" "not-found" "" \
+      >> "$output_dir/controlled-jobscheduler-dispatch.tsv"
+    return 2
+  fi
+  local header_count
+  header_count="$(printf '%s\n' "$job_headers" | grep -c . || true)"
+  if [[ "$header_count" != "1" ]]; then
+    echo "CONTROLLED_DISPATCH_AMBIGUOUS_JOB_HEADERS count=$header_count" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    return 1
+  fi
+
+  job_header="$job_headers"
+  job_key="${job_header#*JOB }"
+  job_namespace="${job_key%%:*}"
+  job_suffix="${job_key#*:}"
+  job_id="${job_suffix#*/}"
+  job_id="${job_id%%:*}"
+  if [[ -z "$job_namespace" || ! "$job_id" =~ ^[0-9]+$ ||
+        "$job_header" != *"@${job_namespace}@${APP_ID}/androidx.work.impl.background.systemjob.SystemJobService"* ]]; then
+    echo "CONTROLLED_DISPATCH_INVALID_JOB_HEADER value=$job_header" | tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    return 1
+  fi
+
+  if adb shell cmd jobscheduler get-job-state -u "$user_id" -n "$job_namespace" "$APP_ID" "$job_id" \
+      > "$job_state_file" 2> "$job_state_stderr"; then
+    job_state_status=0
+  else
+    job_state_status=$?
+  fi
+  job_state="$(tr -d '\r' < "$job_state_file" | tr '\t\n' '  ' | sed 's/[[:space:]]*$//')"
+  if [[ "$job_state_status" -ne 0 ]]; then
+    echo "CONTROLLED_DISPATCH_STATE_QUERY_FAILED elapsed_seconds=$elapsed_seconds exit_code=$job_state_status namespace=$job_namespace job_id=$job_id" |
+      tee -a "$OUTPUT_DIR/orchestrator.log" >&2
+    return 1
+  fi
+
+  if ! grep -Eq '(^|[[:space:]])ready($|[[:space:]])' "$job_state_file"; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed_seconds" "$job_namespace" "$user_id" "$job_id" \
+      "not-dispatched" "not-ready" "$job_state" >> "$output_dir/controlled-jobscheduler-dispatch.tsv"
+    echo "CONTROLLED_DISPATCH_WAIT elapsed_seconds=$elapsed_seconds namespace=$job_namespace job_id=$job_id state=$job_state" \
+      >> "$OUTPUT_DIR/orchestrator.log"
+    return 2
+  fi
+
+  command_text="adb shell cmd jobscheduler run -s -u $user_id -n $job_namespace $APP_ID $job_id"
+  if adb shell cmd jobscheduler run -s -u "$user_id" -n "$job_namespace" "$APP_ID" "$job_id" \
+      > "$run_stdout" 2> "$run_stderr"; then
+    run_status=0
+  else
+    run_status=$?
+  fi
+  local run_output
+  run_output="$(tr -d '\r' < "$run_stdout" | tr '\t\n' '  ' | sed 's/[[:space:]]*$//')"
+  local run_error
+  run_error="$(tr -d '\r' < "$run_stderr" | tr '\t\n' '  ' | sed 's/[[:space:]]*$//')"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed_seconds" "$job_namespace" "$user_id" "$job_id" \
+    "$command_text" "$run_status" "$run_output $run_error" >> "$output_dir/controlled-jobscheduler-dispatch.tsv"
+  echo "CONTROLLED_DISPATCH_REQUEST elapsed_seconds=$elapsed_seconds namespace=$job_namespace user=$user_id job_id=$job_id exit_code=$run_status output=${run_output:-<empty>} error=${run_error:-<empty>}" |
+    tee -a "$OUTPUT_DIR/orchestrator.log"
+
+  if [[ "$run_status" -ne 0 ]]; then
+    return 1
+  fi
+  adb shell dumpsys jobscheduler > "$output_dir/jobscheduler-after-controlled-dispatch.txt" 2>&1 || true
+  adb shell cmd jobscheduler get-job-state -u "$user_id" -n "$job_namespace" "$APP_ID" "$job_id" \
+    > "$output_dir/job-state-after-dispatch.txt" 2> "$output_dir/job-state-after-dispatch.stderr" || true
+  return 0
+}
+
 wait_for_new_process_marker() {
   local marker="$1"
   local previous_instance="$2"
   local previous_pid="$3"
   local previous_start_ticks="$4"
   local timeout_seconds="$5"
+  local scenario_index="$6"
+  local dispatch_attempted=false
+  local dispatch_status=0
   local elapsed=0
   local current_instance=""
   local current_marker_pid=""
@@ -758,6 +857,7 @@ wait_for_new_process_marker() {
   local scheduler_dir="$OUTPUT_DIR/jobscheduler-recovery-timeline"
   mkdir -p "$scheduler_dir"
   printf 'elapsed_seconds\tpid\tstart_ticks\tnew_process_identity_seen\tmarker_instance\tpidof_exit_code\tpidof_probe_state\tpidof_stdout\tpidof_stderr\n' > "$process_timeline"
+  printf 'elapsed_seconds\tnamespace\tuser_id\tjob_id\tcommand\texit_code\toutput\n' > "$OUTPUT_DIR/controlled-jobscheduler-dispatch.tsv"
   POST_RECOVERY_PROCESS_INSTANCE=""
   while (( elapsed < timeout_seconds )); do
     if marker_exists "harness-failed"; then
@@ -830,6 +930,22 @@ wait_for_new_process_marker() {
         printf '=== elapsed_seconds=%s captured_at_utc=%s ===\n' "$elapsed" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         adb shell dumpsys jobscheduler
       } > "$scheduler_dir/at-${elapsed}s.txt" 2>&1 || true
+
+      # Scenario 1 only: once the original delayed WorkManager job is READY,
+      # request one namespace-aware, constraints-satisfied dispatch. Never
+      # dispatch if a new app process has already appeared naturally.
+      if [[ "$scenario_index" == "1" && "$dispatch_attempted" == "false" &&
+            "$new_process_identity_seen" == "false" ]] && ! marker_exists "$marker"; then
+        if attempt_controlled_jobscheduler_dispatch "$elapsed" "$scheduler_dir/at-${elapsed}s.txt" \
+            "$OUTPUT_DIR" "$setup_final_user_id"; then
+          dispatch_attempted=true
+        else
+          dispatch_status=$?
+          if [[ "$dispatch_status" -eq 1 ]]; then
+            return 1
+          fi
+        fi
+      fi
     fi
 
     if marker_exists "$marker"; then
@@ -993,7 +1109,7 @@ run_scenario() {
     recovery_marker="cleanup-started"
   fi
   wait_for_new_process_marker "$recovery_marker" "$harness_instance" "$pid_before" \
-    "$start_ticks_before" "$marker_timeout"
+    "$start_ticks_before" "$marker_timeout" "$scenario_index"
   wait_for_marker "worker-completed" "$marker_timeout"
   echo "HOST_PACKAGE_LAUNCHES_AFTER_KILL=0 scenario=$scenario_index" |
     tee -a "$OUTPUT_DIR/orchestrator.log"
