@@ -80,6 +80,20 @@ jobs:
       - name: Build isolated sandbox APK with stable signature
         run: gradle --no-daemon assembleSandbox
 
+      - name: Verify sandbox package isolation and visible label
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          DEBUG_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          SANDBOX_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/sandbox/app-sandbox.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          test "$DEBUG_PACKAGE" = "org.atlas.prototype"
+          test "$SANDBOX_PACKAGE" = "org.atlas.prototype.sandbox"
+          test "$DEBUG_PACKAGE" != "$SANDBOX_PACKAGE"
+          "$AAPT" dump badging app/build/outputs/apk/sandbox/app-sandbox.apk | grep -Fq "application-label:'Atlas Prototype Sandbox'"
+          echo "Verified debug package: $DEBUG_PACKAGE"
+          echo "Verified sandbox package: $SANDBOX_PACKAGE"
+
       - name: Upload Room database schema snapshots
         uses: actions/upload-artifact@v4
         with:
