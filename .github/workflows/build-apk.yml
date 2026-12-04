@@ -44,23 +44,41 @@ jobs:
           echo "ATLAS_SIGNING_STORE_PASSWORD=$ATLAS_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ATLAS_SIGNING_KEY_PASSWORD=$ATLAS_KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Run domain unit tests
-        id: domain_tests
+      - name: Run debug domain unit tests
+        id: debug_tests
         run: gradle --no-daemon testDebugUnitTest
 
-      - name: Upload domain test reports on failure
-        if: ${{ always() && steps.domain_tests.outcome == 'failure' }}
+      - name: Upload debug domain test reports on failure
+        if: ${{ always() && steps.debug_tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
-          name: domain-test-reports-${{ github.run_id }}
+          name: debug-domain-test-reports-${{ github.run_id }}
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Run sandbox domain unit tests
+        id: sandbox_tests
+        run: gradle --no-daemon testSandboxUnitTest
+
+      - name: Upload sandbox domain test reports on failure
+        if: ${{ always() && steps.sandbox_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-domain-test-reports-${{ github.run_id }}
+          path: |
+            app/build/reports/tests/testSandboxUnitTest/
+            app/build/test-results/testSandboxUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Build debug APK with stable signature
         run: gradle --no-daemon assembleDebug
+
+      - name: Build isolated sandbox APK with stable signature
+        run: gradle --no-daemon assembleSandbox
 
       - name: Upload Room database schema snapshots
         uses: actions/upload-artifact@v4
@@ -72,10 +90,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Upload APK artifact
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: atlas-prototype-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload sandbox APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-prototype-sandbox-apk
+          path: app/build/outputs/apk/sandbox/app-sandbox.apk
           if-no-files-found: error
           retention-days: 7
