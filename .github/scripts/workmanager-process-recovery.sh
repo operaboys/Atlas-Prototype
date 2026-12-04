@@ -319,8 +319,8 @@ case "$BOOT_ONLY" in
   *) echo "ATLAS_BOOT_ONLY must be true or false." >&2; exit 2 ;;
 esac
 case "$SCENARIO_SELECTION" in
-  scenario1|scenario2|scenario3|scenario4|all) ;;
-  *) echo "ATLAS_SCENARIO must be scenario1, scenario2, scenario3, scenario4, or all." >&2; exit 2 ;;
+  scenario1|scenario2|scenario3|scenario4|all|remaining) ;;
+  *) echo "ATLAS_SCENARIO must be scenario1, scenario2, scenario3, scenario4, all, or remaining." >&2; exit 2 ;;
 esac
 if [[ "$BOOT_ONLY" == "true" && "$ATLAS_INJECT_FAILURE" == "true" ]]; then
   echo "ATLAS_INJECT_FAILURE cannot be enabled in boot-only mode." >&2
@@ -1156,6 +1156,11 @@ if [[ "$SCENARIO_SELECTION" == "all" ]]; then
     run_scenario "$scenario_index"
   done
   SCENARIO_RESULT="PASS_ALL"
+elif [[ "$SCENARIO_SELECTION" == "remaining" ]]; then
+  for scenario_index in 2 3 4; do
+    run_scenario "$scenario_index"
+  done
+  SCENARIO_RESULT="PASS_REMAINING"
 else
   scenario_index="${SCENARIO_SELECTION#scenario}"
   run_scenario "$scenario_index"
