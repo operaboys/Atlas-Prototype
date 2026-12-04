@@ -51,7 +51,7 @@ class PrototypeObservabilityRuntimeTest {
             assertTrue(export.complete)
             assertTrue(export.text.contains(executionId.toString()))
             assertTrue(export.text.contains("export.journal_records=0"))
-            assertTrue(export.text.contains("-- Diagnostic sink health --"))
+            assertTrue(export.text.contains("-- FILE SINK HEALTH --"))
             assertTrue(export.text.contains("state=HEALTHY"))
         } finally {
             runtime.close()

@@ -363,6 +363,16 @@ class RoomExperiment5ExecutionRepositoryTest {
             Experiment5ExecutionTransitionReducer(nowEpochMs = { 3_000L })
         )
 
+        val preparing = gate.beginPreparing(executionId)
+        assertTrue(preparing is Experiment5ExecutionCommitResult.Committed)
+        val preparingProjection = database.experiment5ExecutionDao().get(executionId.toString())
+        assertEquals(Experiment5ExecutionState.PREPARING.name, preparingProjection?.state)
+        assertEquals(1L, preparingProjection?.revision)
+        assertEquals(
+            listOf(1L),
+            database.executionOutboxDao().getForExecution(executionId.toString()).map { it.sequence }
+        )
+
         val result = gate.dispatch(executionId) {
             val persisted = database.experiment5ExecutionDao().get(executionId.toString())
             assertEquals(Experiment5ExecutionState.DISPATCH_INTENT.name, persisted?.state)

@@ -132,16 +132,26 @@ class Experiment5OutboxCapacityTest {
         )
         val id = UUID.randomUUID()
         var dispatchCalled = false
-        val result = gate.dispatch(id) {
-            dispatchCalled = true
-            Experiment5DispatchResult.Accepted
+        val admission = gate.beginPreparing(id)
+        assertEquals(
+            Experiment5ExecutionCommitResult.Rejected(
+                Experiment5ExecutionCommitRejection.OUTBOX_CAPACITY_EXHAUSTED
+            ),
+            admission
+        )
+
+        // The coordinator must stop at failed durable admission; no dispatch is attempted.
+        val dispatch = if (admission is Experiment5ExecutionCommitResult.Committed) {
+            gate.dispatch(id) {
+                dispatchCalled = true
+                Experiment5DispatchResult.Accepted
+            }
+        } else {
+            null
         }
 
+        assertNull(dispatch)
         assertFalse(dispatchCalled)
-        assertTrue(result is Experiment5DurableDispatchResult.BlockedBeforeDispatch)
-        val rejection = (result as Experiment5DurableDispatchResult.BlockedBeforeDispatch)
-            .persistenceResult as Experiment5ExecutionCommitResult.Rejected
-        assertEquals(Experiment5ExecutionCommitRejection.OUTBOX_CAPACITY_EXHAUSTED, rejection.reason)
         assertNull(database.experiment5ExecutionDao().get(id.toString()))
         assertEquals(251, database.executionOutboxDao().countAll())
     }
@@ -213,6 +223,17 @@ class Experiment5OutboxCapacityTest {
         val id = UUID.randomUUID()
         val reducer = Experiment5ExecutionTransitionReducer(nowEpochMs = { 5_000L })
         val gate = Experiment5DurableDispatchGate(repository, reducer)
+        val preparing = gate.beginPreparing(id)
+        assertTrue(preparing is Experiment5ExecutionCommitResult.Committed)
+        assertEquals(
+            Experiment5ExecutionState.PREPARING.name,
+            database.experiment5ExecutionDao().get(id.toString())?.state
+        )
+        assertEquals(
+            listOf(1L),
+            database.executionOutboxDao().getForExecution(id.toString()).map { it.sequence }
+        )
+
         val dispatch = gate.dispatch(id) { Experiment5DispatchResult.Accepted }
         assertTrue(dispatch is Experiment5DurableDispatchResult.Completed)
         assertEquals(3L, (dispatch as Experiment5DurableDispatchResult.Completed).execution.revision)
