@@ -757,7 +757,7 @@ wait_for_new_process_marker() {
   local process_timeline="$OUTPUT_DIR/process-recovery-observations.tsv"
   local scheduler_dir="$OUTPUT_DIR/jobscheduler-recovery-timeline"
   mkdir -p "$scheduler_dir"
-  printf 'elapsed_seconds\tpid\tstart_ticks\tnew_process_identity_seen\tmarker_instance\n' > "$process_timeline"
+  printf 'elapsed_seconds\tpid\tstart_ticks\tnew_process_identity_seen\tmarker_instance\tpidof_exit_code\tpidof_probe_state\tpidof_stdout\tpidof_stderr\n' > "$process_timeline"
   POST_RECOVERY_PROCESS_INSTANCE=""
   while (( elapsed < timeout_seconds )); do
     if marker_exists "harness-failed"; then
@@ -774,6 +774,7 @@ wait_for_new_process_marker() {
     local pidof_raw=""
     local pidof_status=0
     local pidof_probe_state=""
+    local pidof_error=""
     local process_snapshot=""
     local process_table_pid=""
     if pidof_raw="$(adb shell pidof "$APP_ID" 2>"$pidof_stderr")"; then
@@ -782,6 +783,7 @@ wait_for_new_process_marker() {
       pidof_status=$?
     fi
     pidof_raw="$(printf '%s' "$pidof_raw" | tr -d '\r' | tr '\t\n' '  ' | sed 's/[[:space:]]*$//')"
+    pidof_error="$(tr -d '\r' < "$pidof_stderr" | tr '\t\n' '  ' | sed 's/[[:space:]]*$//')"
     if [[ "$pidof_status" -eq 0 ]]; then
       current_pid="$(printf '%s\n' "$pidof_raw" | awk '{print $1}')"
       if [[ ! "$current_pid" =~ ^[0-9]+$ ]]; then
@@ -816,9 +818,9 @@ wait_for_new_process_marker() {
         new_process_identity_seen=true
       fi
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "${current_pid:-absent}" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "${current_pid:-absent}" \
       "${current_start_ticks:-unavailable}" "$new_process_identity_seen" "$current_instance" \
-      "$pidof_status" "$pidof_probe_state" >> "$process_timeline"
+      "$pidof_status" "$pidof_probe_state" "$pidof_raw" "$pidof_error" >> "$process_timeline"
     printf 'PROCESS_PROBE elapsed_seconds=%s pidof_exit_code=%s state=%s pid=%s output=%s\n' \
       "$elapsed" "$pidof_status" "$pidof_probe_state" "${current_pid:-absent}" "${pidof_raw:-<empty>}" \
       >> "$OUTPUT_DIR/orchestrator.log"
