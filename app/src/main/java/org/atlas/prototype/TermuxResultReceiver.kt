@@ -74,6 +74,8 @@ class TermuxResultReceiver : BroadcastReceiver() {
                 append("stderr:\n").append(stderr.trimEnd())
             }
             if (exitCode != null) append("\n\nExit code: ").append(exitCode)
+            if (isNotEmpty()) append("\n")
+            append("Outcome: ").append(TermuxResultOutcome.fromExitCode(exitCode))
 
             // Termux's "err" field is not the same as its human-readable "errmsg".
             // Do not label a successful process as failed merely because "err" is nonzero.
