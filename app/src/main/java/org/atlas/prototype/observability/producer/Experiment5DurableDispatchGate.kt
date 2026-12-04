@@ -130,9 +130,11 @@ internal class Experiment5DurableDispatchGate(
 
     suspend fun callbackReceived(
         executionId: UUID,
-        exitCode: Int?
+        exitCode: Int?,
+        termuxErrorCode: Int? = null,
+        termuxErrorMessage: String? = null
     ): Experiment5DurableObservationResult = applyObservation(executionId) {
-        reducer.callbackReceived(it, exitCode)
+        reducer.callbackReceived(it, exitCode, termuxErrorCode, termuxErrorMessage)
     }
 
     suspend fun timedOut(
