@@ -125,14 +125,14 @@ object TermuxResultFiles {
             exitCodeText = exit
         )
         val displayText = buildString {
-            append("Recovered from Termux result files (callback-independent).\\n")
-            append("Execution ID: ").append(executionId).append('\\n')
-            append("Termux internal err: ").append(err ?: "missing").append('\\n')
-            append("Exit code: ").append(exit ?: "missing").append('\\n')
+            append("Recovered from Termux result files (callback-independent).\n")
+            append("Execution ID: ").append(executionId).append('\n')
+            append("Termux internal err: ").append(err ?: "missing").append('\n')
+            append("Exit code: ").append(exit ?: "missing").append('\n')
             append("Outcome: ").append(inspection.authoritativeOutcome)
-            if (!stdout.isNullOrBlank()) append("\\n\\nstdout:\\n").append(stdout.trimEnd())
-            if (!stderr.isNullOrBlank()) append("\\n\\nstderr:\\n").append(stderr.trimEnd())
-            if (!errmsg.isNullOrBlank()) append("\\n\\nTermux message:\\n").append(errmsg.trimEnd())
+            if (!stdout.isNullOrBlank()) append("\n\nstdout:\n").append(stdout.trimEnd())
+            if (!stderr.isNullOrBlank()) append("\n\nstderr:\n").append(stderr.trimEnd())
+            if (!errmsg.isNullOrBlank()) append("\n\nTermux message:\n").append(errmsg.trimEnd())
         }
         return CompletedResult(displayText = displayText, inspection = inspection)
     }
