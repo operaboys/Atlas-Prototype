@@ -30,6 +30,13 @@ class TermuxResultFileInspectionTest {
     }
 
     @Test
+    fun exitCodeMapsToExplicitDisplayOutcome() {
+        assertEquals(TermuxResultOutcome.SUCCESS, TermuxResultOutcome.fromExitCode(0))
+        assertEquals(TermuxResultOutcome.FAILURE, TermuxResultOutcome.fromExitCode(23))
+        assertEquals(TermuxResultOutcome.UNKNOWN, TermuxResultOutcome.fromExitCode(null))
+    }
+
+    @Test
     fun exitCodeWithoutCompletionMarkerIsNotAuthoritative() {
         val result = TermuxResultFileInspectionParser.inspect(false, "output", null, null, "0")
         assertNull(result.exitCode)
