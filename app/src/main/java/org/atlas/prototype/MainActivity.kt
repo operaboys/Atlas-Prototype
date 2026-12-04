@@ -465,7 +465,17 @@ class MainActivity : ComponentActivity() {
                 output = "Sending command. Result files will be written to: " + resultDirectory
             is Experiment5ExecutionResult.DurableBlocked -> {
                 running = false
-                output = "No Termux command was sent because durable execution recording failed before dispatch (${result.stage})."
+                val persistenceDetail = when (val persistence = result.persistenceResult) {
+                    is org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Rejected ->
+                        "rejected: ${persistence.reason.name}"
+                    org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Conflict ->
+                        "revision conflict"
+                    org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Failed ->
+                        "storage failure"
+                    is org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Committed ->
+                        "unexpected committed response"
+                }
+                output = "No Termux command was sent because durable execution recording failed before dispatch (${result.stage}: $persistenceDetail)."
             }
             is Experiment5ExecutionResult.InvokedButNotRecorded -> {
                 running = true
