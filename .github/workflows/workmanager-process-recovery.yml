@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       scenario:
-        description: 'Select one WorkManager recovery scenario or run all four sequentially'
+        description: 'Select one scenario, run all four, or run only scenarios 2–4 sequentially'
         required: false
         default: scenario1
         type: choice
@@ -24,6 +24,7 @@ on:
           - scenario3
           - scenario4
           - all
+          - remaining
 
 permissions:
   contents: read
