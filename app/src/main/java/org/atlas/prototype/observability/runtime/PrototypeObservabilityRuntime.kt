@@ -11,8 +11,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.content.SharedPreferences
-import org.atlas.prototype.observability.ObservabilityDispatchResult
-import org.atlas.prototype.observability.ObservabilitySinkDispatcher
+import org.atlas.prototype.observability.codec.SafeEventSnapshot
+import org.atlas.prototype.observability.codec.SnapshotResult
+import org.atlas.prototype.observability.model.AtlasEvent
 import org.atlas.prototype.observability.journal.ExecutionJournalDatabase
 import org.atlas.prototype.observability.journal.ExecutionJournalMigrations
 import org.atlas.prototype.observability.journal.ExecutionJournalRepository
@@ -49,7 +50,6 @@ class PrototypeObservabilityRuntime(
     private val journalDatabase: ExecutionJournalDatabase
     private val journalRepository: ExecutionJournalRepository
     private val fileSink: FileDiagnosticSink
-    private val dispatcher: ObservabilitySinkDispatcher
     private val dispatchCounters = ConcurrentHashMap<String, AtomicLong>()
     private val dispatchJobs = ConcurrentHashMap.newKeySet<Job>()
     private val dispatchGeneration = AtomicLong()
@@ -71,7 +71,6 @@ class PrototypeObservabilityRuntime(
             File(appContext.noBackupFilesDir, DIAGNOSTIC_DIRECTORY)
         )
         journalRepository = ExecutionJournalRepository(journalDatabase)
-        dispatcher = ObservabilitySinkDispatcher(fileSink, journalRepository)
         val processId = processIdProvider().takeIf { it > 0 }
         val processInstanceId = processId?.let { processInstanceIdProvider() }
         producer = Experiment5EventProducer(
@@ -80,7 +79,7 @@ class PrototypeObservabilityRuntime(
                 dispatchGeneration.incrementAndGet()
                 val job = scope.launch {
                     try {
-                        recordDispatchResult(dispatcher.dispatch(event))
+                        recordFileOffer(event)
                     } catch (cancelled: CancellationException) {
                         incrementDispatchCounter("dispatch.cancelled")
                         throw cancelled
@@ -127,22 +126,16 @@ class PrototypeObservabilityRuntime(
         dispatchCounters.computeIfAbsent(key) { AtomicLong() }.incrementAndGet()
     }
 
-    private fun recordDispatchResult(result: ObservabilityDispatchResult) {
-        when (result) {
-            is ObservabilityDispatchResult.Rejected -> {
-                incrementDispatchCounter("dispatch.rejected.${result.reason.name}")
-            }
-            is ObservabilityDispatchResult.Attempted -> {
+    /** Producer and lifecycle observations are File-Sink only. Canonical Projection events
+     * reach the Journal exclusively through the durable Outbox Worker.
+     */
+    private fun recordFileOffer(event: AtlasEvent) {
+        when (val captured = SafeEventSnapshot.capture(event)) {
+            is SnapshotResult.Accepted -> {
                 incrementDispatchCounter("dispatch.attempted")
-                incrementDispatchCounter("file.${result.file.name}")
-                when (val journal = result.journal) {
-                    is JournalAppendResult.Appended -> incrementDispatchCounter("journal.APPENDED")
-                    is JournalAppendResult.Duplicate -> incrementDispatchCounter("journal.DUPLICATE")
-                    is JournalAppendResult.Rejected -> incrementDispatchCounter("journal.REJECTED.${journal.reason.name}")
-                    JournalAppendResult.Conflict -> incrementDispatchCounter("journal.CONFLICT")
-                    JournalAppendResult.Failed -> incrementDispatchCounter("journal.FAILED")
-                }
+                incrementDispatchCounter("file.${fileSink.offer(captured.snapshot).name}")
             }
+            is SnapshotResult.Rejected -> incrementDispatchCounter("dispatch.rejected.${captured.reason.name}")
         }
     }
 

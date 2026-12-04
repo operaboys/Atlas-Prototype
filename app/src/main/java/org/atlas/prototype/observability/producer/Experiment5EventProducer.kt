@@ -233,6 +233,19 @@ class Experiment5EventProducer(
         timeoutMs = timeoutMs
     )
 
+    /** Supplementary File-Sink observation; it does not change the ACKNOWLEDGED Projection. */
+    fun acknowledgedCallbackTimedOut(executionId: UUID, timeoutMs: Long) = emitExecution(
+        executionId = executionId,
+        eventType = EventType.EXECUTION_PHASE_CHANGED,
+        phase = EventPhase.UNKNOWN,
+        executionPhase = ExecutionPhase.WAITING_CALLBACK,
+        dispatchState = DispatchState.ACKNOWLEDGED,
+        outcome = EventOutcome.UNKNOWN,
+        severity = EventSeverity.WARNING,
+        diagnosticCode = DiagnosticCode.CALLBACK_TIMEOUT,
+        timeoutMs = timeoutMs
+    )
+
     fun resultRecovery(executionId: UUID, recovered: Boolean) {
         emit(
             AtlasEvent(

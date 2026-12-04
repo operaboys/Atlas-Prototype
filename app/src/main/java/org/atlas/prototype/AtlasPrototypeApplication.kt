@@ -102,7 +102,15 @@ class AtlasPrototypeApplication : Application(), org.atlas.prototype.infrastruct
                 ) {
                     experiment5DurableDispatchGate.resultFileRecovered(executionId, completed.inspection)
                 } else {
-                    experiment5DurableDispatchGate.timedOut(executionId, timeoutMs)
+                    val timeoutObservation = experiment5DurableDispatchGate.timedOut(executionId, timeoutMs)
+                    if (timeoutObservation is org.atlas.prototype.observability.producer.Experiment5DurableObservationResult.NoChange &&
+                        timeoutObservation.execution.dispatchState ==
+                        org.atlas.prototype.infrastructure.persistence.Experiment5DispatchState.ACKNOWLEDGED.name
+                    ) {
+                        (observabilityRuntime?.producer
+                            ?: org.atlas.prototype.observability.producer.Experiment5Telemetry.producer)
+                            .acknowledgedCallbackTimedOut(executionId, timeoutMs)
+                    }
                 }
             }
         }
@@ -123,7 +131,23 @@ class AtlasPrototypeApplication : Application(), org.atlas.prototype.infrastruct
 
             try {
                 kotlinx.coroutines.runBlocking {
-                    val recovered = experiment5DurableDispatchGate.recoverUnfinished()
+                    val recovered = experiment5DurableDispatchGate.recoverUnfinished { executionId ->
+                        try {
+                            TermuxResultFiles.inspectCompleted(this@AtlasPrototypeApplication, executionId)?.inspection
+                        } catch (error: Exception) {
+                            val parsedId = runCatching { java.util.UUID.fromString(executionId) }.getOrNull()
+                            if (parsedId != null) {
+                                observabilityRuntime?.producer?.diagnosticError(
+                                    parsedId,
+                                    org.atlas.prototype.observability.model.ComponentCode.RECOVERY,
+                                    error,
+                                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_READ_FAILED,
+                                    retryable = true
+                                )
+                            }
+                            null
+                        }
+                    }
                     if (recovered == null) {
                         throw IllegalStateException("Experiment 5 startup recovery could not complete")
                     }
