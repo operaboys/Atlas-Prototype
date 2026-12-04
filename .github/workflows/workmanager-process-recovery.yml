@@ -295,6 +295,31 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: bash .github/scripts/workmanager-process-recovery.sh
 
+      - name: Stop ADB server after emulator shutdown
+        id: adb-cleanup
+        if: always() && steps.emulator-runner.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          ADB="$SDK_ROOT/platform-tools/adb"
+          test -x "$ADB"
+
+          echo "Stopping ADB server after emulator-runner completed..."
+          timeout --signal=TERM --kill-after=5s 15s "$ADB" kill-server
+
+          for attempt in $(seq 1 10); do
+            if ! pgrep -x adb >/dev/null; then
+              echo "ADB_SERVER_CLEANUP=PASS"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "ADB_SERVER_CLEANUP=FAIL; remaining adb PIDs:"
+          pgrep -ax adb || true
+          exit 1
+
       - name: Record host and emulator stage outcomes
         id: host-stage-summary
         if: always()
