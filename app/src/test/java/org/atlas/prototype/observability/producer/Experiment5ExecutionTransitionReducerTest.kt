@@ -70,6 +70,52 @@ class Experiment5ExecutionTransitionReducerTest {
     }
 
     @Test
+    fun documentedAllowExternalAppsRejectionIsTerminalButOtherErrorsRemainUnknown() {
+        val initial = reducer.initial(UUID.randomUUID())
+        val intent = reducer.dispatchIntent(initial.execution)!!
+        val dispatched = reducer.dispatchAccepted(intent.execution)!!
+
+        val rejected = reducer.callbackReceived(
+            dispatched.execution,
+            exitCode = null,
+            termuxErrorCode = 2,
+            termuxErrorMessage = "Termux requires allow-external-apps to be true"
+        )!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(
+            dispatched.execution, rejected.execution, rejected.event
+        ))
+        assertEquals(Experiment5ExecutionState.REJECTED.name, rejected.execution.state)
+        assertEquals("REJECTED", rejected.execution.dispatchState)
+        assertEquals(EventOutcome.REJECTED, rejected.event.outcome)
+        assertEquals(org.atlas.prototype.observability.taxonomy.DiagnosticCode.DISPATCH_REJECTED,
+            rejected.event.diagnosticCode)
+
+        val ambiguous = reducer.callbackReceived(
+            dispatched.execution,
+            exitCode = null,
+            termuxErrorCode = 2,
+            termuxErrorMessage = "An unrelated Termux error"
+        )!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(
+            dispatched.execution, ambiguous.execution, ambiguous.event
+        ))
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, ambiguous.execution.state)
+        assertEquals("ACKNOWLEDGED", ambiguous.execution.dispatchState)
+
+        val timedOut = reducer.timedOut(dispatched.execution, timeoutMs = 30_000L)!!
+        val lateRejection = reducer.callbackReceived(
+            timedOut.execution,
+            exitCode = null,
+            termuxErrorCode = 2,
+            termuxErrorMessage = "allow-external-apps must be true"
+        )!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(
+            timedOut.execution, lateRejection.execution, lateRejection.event
+        ))
+        assertEquals(Experiment5ExecutionState.REJECTED.name, lateRejection.execution.state)
+    }
+
+    @Test
     fun callbackBeforeTimeoutMakesLaterTimeoutACompleteNoOp() {
         val initial = reducer.initial(UUID.randomUUID())
         val intent = reducer.dispatchIntent(initial.execution)!!
