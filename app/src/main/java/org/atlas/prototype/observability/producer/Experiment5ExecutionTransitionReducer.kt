@@ -167,9 +167,28 @@ internal class Experiment5ExecutionTransitionReducer(
 
     fun callbackReceived(
         current: Experiment5ExecutionEntity,
-        exitCode: Int?
+        exitCode: Int?,
+        termuxErrorCode: Int? = null,
+        termuxErrorMessage: String? = null
     ): Experiment5ProjectionTransition? {
         if (!current.isUnresolved()) return null
+        if (exitCode == null &&
+            isTermuxExternalAppsPolicyRejection(termuxErrorCode, termuxErrorMessage)
+        ) {
+            return next(
+                current,
+                Experiment5ExecutionState.REJECTED,
+                Experiment5DispatchState.REJECTED,
+                EventType.EXECUTION_PHASE_CHANGED,
+                EventPhase.FAILED,
+                EventOutcome.REJECTED,
+                ExecutionPhase.TERMINAL,
+                DispatchState.REJECTED,
+                severity = EventSeverity.WARNING,
+                diagnosticCode = DiagnosticCode.DISPATCH_REJECTED,
+                source = ComponentCode.RESULT_RECEIVER
+            )
+        }
         if (exitCode == null) {
             if (current.dispatchState == Experiment5DispatchState.ACKNOWLEDGED.name) return null
             return next(
@@ -316,3 +335,15 @@ internal class Experiment5ExecutionTransitionReducer(
             state == Experiment5ExecutionState.DISPATCHED.name ||
             state == Experiment5ExecutionState.UNKNOWN.name
 }
+
+
+/**
+ * Termux RUN_COMMAND error code 2 plus its explicit policy name identifies the
+ * documented allow-external-apps rejection. The message is inspected, never persisted.
+ */
+internal fun isTermuxExternalAppsPolicyRejection(
+    termuxErrorCode: Int?,
+    termuxErrorMessage: String?
+): Boolean =
+    termuxErrorCode == 2 &&
+        termuxErrorMessage?.contains("allow-external-apps", ignoreCase = true) == true
