@@ -1,6 +1,16 @@
 package org.atlas.prototype
 
-enum class TermuxResultOutcome { SUCCESS, FAILURE, UNKNOWN }
+enum class TermuxResultOutcome {
+    SUCCESS, FAILURE, UNKNOWN;
+
+    companion object {
+        fun fromExitCode(exitCode: Int?): TermuxResultOutcome = when (exitCode) {
+            null -> UNKNOWN
+            0 -> SUCCESS
+            else -> FAILURE
+        }
+    }
+}
 
 /**
  * Typed, callback-independent evidence from a completed Termux Result File set.
@@ -27,11 +37,7 @@ object TermuxResultFileInspectionParser {
             normalized != null &&
             normalized.matches(Regex("-?[0-9]+"))
         ) normalized.toIntOrNull() else null
-        val outcome = when {
-            parsed == null -> TermuxResultOutcome.UNKNOWN
-            parsed == 0 -> TermuxResultOutcome.SUCCESS
-            else -> TermuxResultOutcome.FAILURE
-        }
+        val outcome = TermuxResultOutcome.fromExitCode(parsed)
         return TermuxResultFileInspection(
             completionMarkerPresent = completionMarkerPresent,
             payloadReadable = stdout != null || stderr != null || errmsg != null,
