@@ -931,10 +931,11 @@ wait_for_new_process_marker() {
         adb shell dumpsys jobscheduler
       } > "$scheduler_dir/at-${elapsed}s.txt" 2>&1 || true
 
-      # Scenario 1 only: once the original delayed WorkManager job is READY,
+      # Scenarios 1 and 2 only: once the original/retried WorkManager job is READY,
       # request one namespace-aware, constraints-satisfied dispatch. Never
       # dispatch if a new app process has already appeared naturally.
-      if [[ "$scenario_index" == "1" && "$dispatch_attempted" == "false" &&
+      if [[ ( "$scenario_index" == "1" || "$scenario_index" == "2" ) &&
+            "$dispatch_attempted" == "false" &&
             "$new_process_identity_seen" == "false" ]] && ! marker_exists "$marker"; then
         if attempt_controlled_jobscheduler_dispatch "$elapsed" "$scheduler_dir/at-${elapsed}s.txt" \
             "$OUTPUT_DIR" "$setup_final_user_id"; then
