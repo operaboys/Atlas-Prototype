@@ -27,6 +27,20 @@ class Experiment5ExecutionTransitionReducerTest {
     }
 
     @Test
+    fun processRestartDistinguishesPreparingFromDispatchIntent() {
+        val initial = reducer.initial(UUID.randomUUID())
+        val preparingRecovery = reducer.recoveredAfterProcessRestart(initial.execution)!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(initial.execution, preparingRecovery.execution, preparingRecovery.event))
+        assertEquals(Experiment5ExecutionState.FAILED.name, preparingRecovery.execution.state)
+        assertEquals("NOT_STARTED", preparingRecovery.execution.dispatchState)
+        val intent = reducer.dispatchIntent(initial.execution)!!
+        val intentRecovery = reducer.recoveredAfterProcessRestart(intent.execution)!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(intent.execution, intentRecovery.execution, intentRecovery.event))
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, intentRecovery.execution.state)
+        assertEquals("NOT_STARTED", intentRecovery.execution.dispatchState)
+    }
+
+    @Test
     fun callbackWithoutExitCodeAcknowledgesButDoesNotCompleteExecution() {
         val initial = reducer.initial(UUID.randomUUID())
         val intent = reducer.dispatchIntent(initial.execution)!!

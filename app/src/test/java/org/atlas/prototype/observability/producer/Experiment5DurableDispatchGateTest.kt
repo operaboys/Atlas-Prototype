@@ -79,7 +79,9 @@ class Experiment5DurableDispatchGateTest {
     fun bothProjectionAndOutboxCommitsCompleteBeforeDispatchIsInvoked() = runBlocking {
         val persistence = RecordingPersistence()
         val id = UUID.randomUUID()
-        val result = gate(persistence).dispatch(id) {
+        val coordinator = gate(persistence)
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
+        val result = coordinator.dispatch(id) {
             persistence.operations += "dispatch"
             Experiment5DispatchResult.Accepted
         }
@@ -107,7 +109,9 @@ class Experiment5DurableDispatchGateTest {
             onOutboxChanged = { operations += "schedule" }
         )
 
-        val result = coordinator.dispatch(UUID.randomUUID()) {
+        val id = UUID.randomUUID()
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
+        val result = coordinator.dispatch(id) {
             assertTrue("Worker must not race the in-flight dispatch transaction", operations.isEmpty())
             Experiment5DispatchResult.Accepted
         }
@@ -117,14 +121,17 @@ class Experiment5DurableDispatchGateTest {
     }
 
     @Test
-    fun initialPersistenceFailurePreventsDispatch() = runBlocking {
+    fun initialPersistenceFailurePreventsPreflightAndDispatch() = runBlocking {
         val persistence = RecordingPersistence().apply { failCreate = true }
+        val coordinator = gate(persistence)
+        val id = UUID.randomUUID()
         var dispatchCount = 0
-        val result = gate(persistence).dispatch(UUID.randomUUID()) {
+        val preparing = coordinator.beginPreparing(id)
+        val result = coordinator.dispatch(id) {
             dispatchCount++
             Experiment5DispatchResult.Accepted
         }
-
+        assertEquals(Experiment5ExecutionCommitResult.Failed, preparing)
         assertTrue(result is Experiment5DurableDispatchResult.BlockedBeforeDispatch)
         assertEquals(Experiment5DurableDispatchResult.Stage.PREPARING,
             (result as Experiment5DurableDispatchResult.BlockedBeforeDispatch).stage)
@@ -136,7 +143,10 @@ class Experiment5DurableDispatchGateTest {
     fun dispatchIntentPersistenceFailurePreventsDispatch() = runBlocking {
         val persistence = RecordingPersistence().apply { failTransitionCall = 1 }
         var dispatchCount = 0
-        val result = gate(persistence).dispatch(UUID.randomUUID()) {
+        val coordinator = gate(persistence)
+        val id = UUID.randomUUID()
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
+        val result = coordinator.dispatch(id) {
             dispatchCount++
             Experiment5DispatchResult.Accepted
         }
@@ -155,6 +165,7 @@ class Experiment5DurableDispatchGateTest {
         val id = UUID.randomUUID()
         var dispatchCount = 0
 
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
         val first = coordinator.dispatch(id) {
             dispatchCount++
             Experiment5DispatchResult.Accepted
@@ -174,7 +185,9 @@ class Experiment5DurableDispatchGateTest {
         val persistence = RecordingPersistence()
         val id = UUID.randomUUID()
         var dispatchCount = 0
-        val result = gate(persistence).dispatch(id) {
+        val coordinator = gate(persistence)
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
+        val result = coordinator.dispatch(id) {
             dispatchCount++
             Experiment5DispatchResult.Rejected(securityRejection = true)
         }
@@ -190,6 +203,7 @@ class Experiment5DurableDispatchGateTest {
         val persistence = RecordingPersistence()
         val coordinator = gate(persistence)
         val id = UUID.randomUUID()
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
         coordinator.dispatch(id) { Experiment5DispatchResult.Accepted }
 
         val timeout = coordinator.timedOut(id, 30_000L)
@@ -209,6 +223,11 @@ class Experiment5DurableDispatchGateTest {
         val duplicate = coordinator.callbackReceived(id, exitCode = null)
         assertTrue(duplicate is Experiment5DurableObservationResult.NoChange)
         assertEquals(5L, persistence.executions[id.toString()]?.revision)
+        val acknowledgedRevision = persistence.executions[id.toString()]!!.revision
+        val lateTimeout = coordinator.timedOut(id, 30_000L)
+        assertTrue(lateTimeout is Experiment5DurableObservationResult.NoChange)
+        assertEquals(acknowledgedRevision, persistence.executions[id.toString()]?.revision)
+        assertEquals(Experiment5DispatchState.ACKNOWLEDGED.name, persistence.executions[id.toString()]?.dispatchState)
     }
 
     @Test
@@ -217,6 +236,7 @@ class Experiment5DurableDispatchGateTest {
         val coordinator = gate(persistence)
         val id = UUID.randomUUID()
         var dispatchCount = 0
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
         coordinator.dispatch(id) {
             dispatchCount++
             Experiment5DispatchResult.Accepted
@@ -235,7 +255,7 @@ class Experiment5DurableDispatchGateTest {
     }
 
     @Test
-    fun startupRecoveryRecordsPreparingAsUnknownWithoutDispatch() = runBlocking {
+    fun startupRecoveryMarksPreparingAsFailedWithoutDispatch() = runBlocking {
         val persistence = RecordingPersistence()
         val reducer = Experiment5ExecutionTransitionReducer(nowEpochMs = { 20_000L })
         val initial = reducer.initial(UUID.randomUUID())
@@ -251,10 +271,48 @@ class Experiment5DurableDispatchGateTest {
         )
         val coordinator = Experiment5DurableDispatchGate(persistence, reducer)
         assertEquals(1, coordinator.recoverUnfinished())
-        assertEquals(Experiment5ExecutionState.UNKNOWN.name,
+        assertEquals(Experiment5ExecutionState.FAILED.name,
             persistence.executions[initial.execution.executionId]?.state)
         assertEquals(Experiment5DispatchState.NOT_STARTED.name,
             persistence.executions[initial.execution.executionId]?.dispatchState)
+    }
+
+    @Test
+    fun startupRecoveryInspectsEveryUnresolvedExecutionAndOnlyAuthoritativeEvidenceResolves() = runBlocking {
+        val persistence = RecordingPersistence()
+        val coordinator = gate(persistence)
+        val first = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        val third = UUID.randomUUID()
+        var dispatchCount = 0
+        listOf(first, second, third).forEach { id ->
+            assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
+            coordinator.dispatch(id) {
+                dispatchCount++
+                Experiment5DispatchResult.Accepted
+            }
+        }
+        coordinator.callbackReceived(second, exitCode = null)
+        val valid = org.atlas.prototype.TermuxResultFileInspectionParser.inspect(
+            completionMarkerPresent = true, stdout = "ok", stderr = null, errmsg = null, exitCodeText = "0"
+        )
+        val malformed = org.atlas.prototype.TermuxResultFileInspectionParser.inspect(
+            completionMarkerPresent = true, stdout = "restored", stderr = null, errmsg = null, exitCodeText = "not-an-int"
+        )
+        val inspections = mapOf(first.toString() to valid, second.toString() to malformed)
+        val inspected = mutableListOf<String>()
+        assertEquals(2, coordinator.recoverUnfinished { executionId ->
+            inspected += executionId
+            inspections[executionId]
+        })
+        assertEquals(setOf(first.toString(), second.toString(), third.toString()), inspected.toSet())
+        assertEquals(3, inspected.size)
+        assertEquals(3, dispatchCount)
+        assertEquals(Experiment5ExecutionState.SUCCEEDED.name, persistence.executions[first.toString()]?.state)
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[second.toString()]?.state)
+        assertEquals(Experiment5DispatchState.ACKNOWLEDGED.name, persistence.executions[second.toString()]?.dispatchState)
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[third.toString()]?.state)
+        assertEquals(Experiment5DispatchState.DISPATCHED.name, persistence.executions[third.toString()]?.dispatchState)
     }
 
     @Test
@@ -262,6 +320,7 @@ class Experiment5DurableDispatchGateTest {
         val persistence = RecordingPersistence()
         val coordinator = gate(persistence)
         val id = UUID.randomUUID()
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
         coordinator.dispatch(id) { Experiment5DispatchResult.Accepted }
         coordinator.timedOut(id, 30_000L)
 
@@ -284,6 +343,7 @@ class Experiment5DurableDispatchGateTest {
         val persistence = RecordingPersistence()
         val coordinator = gate(persistence)
         val id = UUID.randomUUID()
+        assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
         coordinator.dispatch(id) { Experiment5DispatchResult.Accepted }
         coordinator.timedOut(id, 30_000L)
 

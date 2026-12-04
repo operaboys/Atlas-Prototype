@@ -30,51 +30,29 @@ class PrototypeObservabilityRuntimeTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun producerEventsReachFileAndIsolatedRoomJournal() = runBlocking {
+    fun producerObservationsReachFileSinkWithoutDirectJournalAppend() = runBlocking {
+        context.getSharedPreferences("atlas-observability-lifecycle", Context.MODE_PRIVATE)
+            .edit().putBoolean("last_foreground", false).commit()
         val runtime = PrototypeObservabilityRuntime(context)
         val executionId = UUID.randomUUID()
         runtime.start()
         try {
             runtime.producer.requestStarted(executionId)
-
-            var journalRecords: List<JournalRecord>? = null
             withTimeout(5_000L) {
-                while (journalRecords == null) {
-                    val result = runtime.readExecution(executionId)
-                    if (result is JournalReadResult.Success && result.records.isNotEmpty()) {
-                        journalRecords = result.records
-                    } else {
-                        delay(20L)
-                    }
-                }
+                while ((runtime.dispatchHealthSnapshot()["file.ACCEPTED"] ?: 0L) < 1L) delay(20L)
             }
-            val capturedJournalRecords = checkNotNull(journalRecords)
-            assertEquals(1, capturedJournalRecords.size)
-            assertEquals(executionId, capturedJournalRecords.single().snapshot.event.executionId)
-            withTimeout(5_000L) {
-                while ((runtime.dispatchHealthSnapshot()["journal.APPENDED"] ?: 0L) < 1L) {
-                    delay(20L)
-                }
-            }
+            val journal = runtime.readExecution(executionId)
+            assertTrue(journal is JournalReadResult.Success)
+            assertTrue((journal as JournalReadResult.Success).records.isEmpty())
             assertEquals(1L, runtime.dispatchHealthSnapshot()["dispatch.attempted"])
             assertEquals(1L, runtime.dispatchHealthSnapshot()["file.ACCEPTED"])
-            assertEquals(1L, runtime.dispatchHealthSnapshot()["journal.APPENDED"])
-
-            var fileExport: String? = null
-            withTimeout(5_000L) {
-                while (fileExport == null) {
-                    val current = runtime.readAll()
-                    if (current.contains(executionId.toString())) {
-                        fileExport = current
-                    } else {
-                        delay(20L)
-                    }
-                }
-            }
-            val capturedFileExport = checkNotNull(fileExport)
-            assertTrue(capturedFileExport.contains(executionId.toString()))
-            assertTrue(capturedFileExport.contains("-- Diagnostic sink health --"))
-            assertTrue(capturedFileExport.contains("state=HEALTHY"))
+            assertFalse(runtime.dispatchHealthSnapshot().containsKey("journal.APPENDED"))
+            val export = runtime.exportAll(timeoutMs = 5_000L)
+            assertTrue(export.complete)
+            assertTrue(export.text.contains(executionId.toString()))
+            assertTrue(export.text.contains("export.journal_records=0"))
+            assertTrue(export.text.contains("-- Diagnostic sink health --"))
+            assertTrue(export.text.contains("state=HEALTHY"))
         } finally {
             runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
@@ -82,7 +60,7 @@ class PrototypeObservabilityRuntimeTest {
         }
     }
     @Test
-    fun immediateExportDrainsFileSinkAndIncludesCorrelatedJournalRecords() = runBlocking {
+    fun immediateExportDrainsFileSinkWithoutDirectJournalRecords() = runBlocking {
         context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
         context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         val runtime = PrototypeObservabilityRuntime(context)
@@ -97,7 +75,7 @@ class PrototypeObservabilityRuntimeTest {
             assertTrue(export.text.contains("-- FILE SINK RECORDS"))
             assertTrue(export.text.contains("-- ROOM JOURNAL RECORDS"))
             assertTrue(export.text.contains(executionId.toString()))
-            assertTrue(export.text.contains("export.journal_records=1"))
+            assertTrue(export.text.contains("export.journal_records=0"))
         } finally {
             runtime.close()
             context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
@@ -106,7 +84,7 @@ class PrototypeObservabilityRuntimeTest {
     }
 
     @Test
-    fun expectedApplicationScopeJournalRejectionsDoNotMakeExportIncompleteAndRecordsUseRealLineBreaks() = runBlocking {
+    fun producerObservationsStayFileOnlyAndExportRecordsUseRealLineBreaks() = runBlocking {
         context.deleteDatabase(PrototypeObservabilityRuntime.JOURNAL_DATABASE_NAME)
         context.noBackupFilesDir.resolve(PrototypeObservabilityRuntime.DIAGNOSTIC_DIRECTORY).deleteRecursively()
         val prefs = context.getSharedPreferences("atlas-observability-lifecycle", Context.MODE_PRIVATE)
@@ -127,12 +105,12 @@ class PrototypeObservabilityRuntimeTest {
             assertTrue("Expected export.complete=true; actual export:\n$exportDiagnostics", export.complete)
             assertTrue("Expected export.reasons=none; actual export:\n$exportDiagnostics", export.text.contains("export.reasons=none"))
             assertTrue("Expected 4 File Sink records; actual export:\n$exportDiagnostics", export.text.contains("export.file_records=4"))
-            assertTrue("Expected 2 Journal records; actual export:\n$exportDiagnostics", export.text.contains("export.journal_records=2"))
-            assertTrue("Expected two NON_JOURNAL_SCOPE outcomes; actual export:\n$exportDiagnostics", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE=2"))
+            assertTrue("Expected 0 Journal records; actual export:\n$exportDiagnostics", export.text.contains("export.journal_records=0"))
+            assertFalse("Producer observations must not be sent directly to Journal", export.text.contains("journal.REJECTED.NON_JOURNAL_SCOPE"))
             val encodedRecordCount = export.text.lineSequence().count { it == "format=ATLAS_EVENT_V1" }
             assertEquals(
-                "Expected 6 newline-delimited ATLAS_EVENT_V1 records (4 File Sink + 2 Journal); actual export:\n$exportDiagnostics",
-                6,
+                "Expected 4 newline-delimited File Sink ATLAS_EVENT_V1 records; actual export:\n$exportDiagnostics",
+                4,
                 encodedRecordCount
             )
             assertFalse(

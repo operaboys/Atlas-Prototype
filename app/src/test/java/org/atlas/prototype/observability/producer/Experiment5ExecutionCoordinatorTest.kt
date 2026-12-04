@@ -31,11 +31,13 @@ class Experiment5ExecutionCoordinatorTest {
         var permission: Boolean = true,
         var dispatchResult: Experiment5DispatchResult = Experiment5DispatchResult.Accepted,
         var throwsAt: String? = null,
+        private val onCheck: (String) -> Unit = {},
         private val onDispatch: () -> Unit = {}
     ) : Experiment5ExecutionSteps {
         val calls = mutableListOf<String>()
         private fun check(name: String, value: Boolean): Boolean {
             calls += name
+            onCheck(name)
             if (throwsAt == name) throw IllegalStateException("synthetic $name failure")
             return value
         }
@@ -71,7 +73,7 @@ class Experiment5ExecutionCoordinatorTest {
 
     private class RecordingPersistence : Experiment5ExecutionPersistence {
         val operations = mutableListOf<String>()
-        private val executions = mutableMapOf<String, Experiment5ExecutionEntity>()
+        val executions = mutableMapOf<String, Experiment5ExecutionEntity>()
 
         override suspend fun get(executionId: String): Experiment5ExecutionReadResult =
             executions[executionId]?.let { Experiment5ExecutionReadResult.Found(it) }
@@ -81,7 +83,7 @@ class Experiment5ExecutionCoordinatorTest {
             execution: Experiment5ExecutionEntity,
             event: AtlasEvent
         ): Experiment5ExecutionCommitResult {
-            operations += "create"
+            operations += "create:" + execution.state
             if (executions.containsKey(execution.executionId)) return Experiment5ExecutionCommitResult.Conflict
             executions[execution.executionId] = execution
             return committed(execution, event)
@@ -92,7 +94,7 @@ class Experiment5ExecutionCoordinatorTest {
             nextExecution: Experiment5ExecutionEntity,
             event: AtlasEvent
         ): Experiment5ExecutionCommitResult {
-            operations += "transition"
+            operations += "transition:" + nextExecution.state
             val current = executions[nextExecution.executionId]
                 ?: return Experiment5ExecutionCommitResult.Conflict
             if (current.revision != expectedRevision) return Experiment5ExecutionCommitResult.Conflict
@@ -119,7 +121,13 @@ class Experiment5ExecutionCoordinatorTest {
         val recorder = Recorder()
         val persistence = RecordingPersistence()
         val id = UUID.randomUUID()
-        val steps = Steps(onDispatch = { persistence.operations += "dispatch" })
+        val steps = Steps(
+            onCheck = { name ->
+                persistence.operations += "preflight:" + name
+                assertEquals(Experiment5ExecutionState.PREPARING.name, persistence.executions[id.toString()]?.state)
+            },
+            onDispatch = { persistence.operations += "dispatch" }
+        )
         val gate = Experiment5DurableDispatchGate(
             persistence,
             Experiment5ExecutionTransitionReducer(nowEpochMs = { 1_800_000_000_000L })
@@ -130,7 +138,11 @@ class Experiment5ExecutionCoordinatorTest {
 
         assertEquals(Experiment5ExecutionResult.Accepted, result)
         assertEquals(
-            listOf("create", "transition", "dispatch", "transition"),
+            listOf(
+                "create:PREPARING", "preflight:folder", "preflight:termux",
+                "preflight:directory", "preflight:service", "preflight:permission",
+                "transition:DISPATCH_INTENT", "dispatch", "transition:DISPATCHED"
+            ),
             persistence.operations
         )
         assertEquals(
@@ -140,24 +152,62 @@ class Experiment5ExecutionCoordinatorTest {
     }
 
     @Test
-    fun durableCoordinatorDoesNotCreateExecutionWhenPreflightFails() = runBlocking {
+    fun durableCoordinatorPersistsPreparingBeforePreflightAndRejectsDurably() = runBlocking {
         val recorder = Recorder()
         val persistence = RecordingPersistence()
-        val steps = Steps(folder = false)
+        val id = UUID.randomUUID()
+        val steps = Steps(folder = false, onCheck = { name -> persistence.operations += "preflight:" + name })
         val gate = Experiment5DurableDispatchGate(
             persistence,
             Experiment5ExecutionTransitionReducer(nowEpochMs = { 1_800_000_000_000L })
         )
-
-        val result = Experiment5ExecutionCoordinator(producer(recorder))
-            .executeDurably(UUID.randomUUID(), steps, gate)
-
-        assertEquals(
-            Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED),
-            result
-        )
-        assertTrue(persistence.operations.isEmpty())
+        val result = Experiment5ExecutionCoordinator(producer(recorder)).executeDurably(id, steps, gate)
+        assertEquals(Experiment5ExecutionResult.Rejected(Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED), result)
+        assertEquals(listOf("create:PREPARING", "preflight:folder", "transition:REJECTED"), persistence.operations)
+        assertEquals(Experiment5ExecutionState.REJECTED.name, persistence.executions[id.toString()]?.state)
+        assertEquals(Experiment5DispatchState.NOT_STARTED.name, persistence.executions[id.toString()]?.dispatchState)
         assertEquals(listOf("folder"), steps.calls)
+    }
+
+    @Test
+    fun everyDurablePreflightFailureIsPersistedAsRejectedWithoutDispatch() = runBlocking {
+        data class Case(
+            val failure: Experiment5PreflightFailure,
+            val folder: Boolean = true,
+            val termux: Boolean = true,
+            val directory: Boolean = true,
+            val service: Boolean = true,
+            val permission: Boolean = true
+        )
+        val cases = listOf(
+            Case(Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED, folder = false),
+            Case(Experiment5PreflightFailure.TERMUX_NOT_INSTALLED, termux = false),
+            Case(Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED, directory = false),
+            Case(Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE, service = false),
+            Case(Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED, permission = false)
+        )
+        cases.forEach { case ->
+            val recorder = Recorder()
+            val persistence = RecordingPersistence()
+            val id = UUID.randomUUID()
+            val steps = Steps(
+                folder = case.folder,
+                termux = case.termux,
+                directory = case.directory,
+                service = case.service,
+                permission = case.permission,
+                onCheck = { assertEquals(Experiment5ExecutionState.PREPARING.name, persistence.executions[id.toString()]?.state) }
+            )
+            val gate = Experiment5DurableDispatchGate(
+                persistence,
+                Experiment5ExecutionTransitionReducer(nowEpochMs = { 1_800_000_000_000L })
+            )
+            val result = Experiment5ExecutionCoordinator(producer(recorder)).executeDurably(id, steps, gate)
+            assertEquals(Experiment5ExecutionResult.Rejected(case.failure), result)
+            assertEquals(Experiment5ExecutionState.REJECTED.name, persistence.executions[id.toString()]?.state)
+            assertEquals(Experiment5DispatchState.NOT_STARTED.name, persistence.executions[id.toString()]?.dispatchState)
+            assertTrue("No Termux dispatch is allowed after preflight rejection", "dispatch" !in steps.calls)
+        }
     }
 
     @Test

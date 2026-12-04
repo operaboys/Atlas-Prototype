@@ -82,6 +82,25 @@ class Experiment5EventProducerTest {
         assertEquals(DispatchState.TIMED_OUT, (recorder.events.single().payload as ExecutionAttributes).dispatchState)
     }
 
+    @Test
+    fun timeoutAfterIncompleteCallbackIsSupplementaryAndPreservesAcknowledgedState() {
+        val recorder = RecordingEmitter()
+        val id = UUID.randomUUID()
+        producer(recorder).acknowledgedCallbackTimedOut(id, timeoutMs = 30_000L)
+        val event = recorder.events.single()
+        assertEquals(EventType.EXECUTION_PHASE_CHANGED, event.eventType)
+        assertEquals(EventPhase.UNKNOWN, event.phase)
+        assertEquals(EventOutcome.UNKNOWN, event.outcome)
+        assertEquals(EventSeverity.WARNING, event.severity)
+        assertEquals(DiagnosticCode.CALLBACK_TIMEOUT, event.diagnosticCode)
+        val attributes = event.payload as ExecutionAttributes
+        assertEquals(DispatchState.ACKNOWLEDGED, attributes.dispatchState)
+        assertEquals(ExecutionPhase.WAITING_CALLBACK, attributes.executionPhase)
+        assertEquals(30_000L, attributes.timeoutMs)
+        assertEquals(EventValidationResult.Valid, AtlasEventValidator.validate(event))
+        assertTrue(SafeEventSnapshot.capture(event) is SnapshotResult.Accepted)
+    }
+
     @Test fun callbackMayBeObservedBeforeDispatchAcceptanceWithoutReorderingEvidence() {
         val recorder = RecordingEmitter()
         val id = UUID.randomUUID()
