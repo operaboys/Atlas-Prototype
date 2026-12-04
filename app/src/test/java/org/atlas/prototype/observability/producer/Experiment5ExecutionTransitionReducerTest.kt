@@ -27,6 +27,20 @@ class Experiment5ExecutionTransitionReducerTest {
     }
 
     @Test
+    fun preflightRejectionIsCanonicalAndPreservesNotStartedDispatchState() {
+        val initial = reducer.initial(UUID.randomUUID())
+        val rejected = reducer.preflightRejected(
+            initial.execution,
+            org.atlas.prototype.observability.taxonomy.DiagnosticCode.DISPATCH_REJECTED
+        )!!
+        assertNull(Experiment5ExecutionTransitionValidator.validate(initial.execution, rejected.execution, rejected.event))
+        assertEquals(Experiment5ExecutionState.REJECTED.name, rejected.execution.state)
+        assertEquals("NOT_STARTED", rejected.execution.dispatchState)
+        assertEquals(EventOutcome.REJECTED, rejected.event.outcome)
+        assertEquals(ExecutionPhase.TERMINAL, (rejected.event.payload as ExecutionAttributes).executionPhase)
+    }
+
+    @Test
     fun processRestartDistinguishesPreparingFromDispatchIntent() {
         val initial = reducer.initial(UUID.randomUUID())
         val preparingRecovery = reducer.recoveredAfterProcessRestart(initial.execution)!!

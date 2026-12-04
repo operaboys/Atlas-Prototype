@@ -40,9 +40,9 @@ internal sealed interface Experiment5DurableDispatchResult {
 /**
  * Testable, suspend persistence gate for the canonical dispatch boundary.
  *
- * It commits PREPARING and DISPATCH_INTENT plus their Outbox rows before invoking
- * external dispatch. A failure after dispatch invocation is reported distinctly
- * and never causes an automatic command replay.
+ * The coordinator commits PREPARING before preflight. This gate then commits
+ * DISPATCH_INTENT and its Outbox row before invoking external dispatch. A failure
+ * after dispatch invocation is reported distinctly and never causes command replay.
  */
 internal class Experiment5DurableDispatchGate(
     private val persistence: Experiment5ExecutionPersistence,
@@ -54,9 +54,10 @@ internal class Experiment5DurableDispatchGate(
     }
 
     /**
-     * Converts every unresolved state observed at process startup into an explicit
-     * UNKNOWN projection where needed. This method never calls a dispatcher.
-     * Returns null on a failed scan/read/commit, otherwise the number of recovered rows.
+     * Scans every non-terminal Projection, inspects its matching typed Result File,
+     * and applies authoritative terminal evidence or the accepted restart reducer.
+     * This method never calls a dispatcher or replays a Termux command.
+     * Returns null on a failed scan/read/commit, otherwise the number of changed rows.
      */
     suspend fun recoverUnfinished(
         inspectResultFile: suspend (String) -> TermuxResultFileInspection? = { null }

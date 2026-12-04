@@ -280,11 +280,15 @@ class Experiment5DurableDispatchGateTest {
     @Test
     fun startupRecoveryInspectsEveryUnresolvedExecutionAndOnlyAuthoritativeEvidenceResolves() = runBlocking {
         val persistence = RecordingPersistence()
-        val coordinator = gate(persistence)
+        val reducer = Experiment5ExecutionTransitionReducer(nowEpochMs = { 20_000L })
+        val coordinator = Experiment5DurableDispatchGate(persistence, reducer)
         val first = UUID.randomUUID()
         val second = UUID.randomUUID()
         val third = UUID.randomUUID()
+        val fourth = UUID.randomUUID()
+        val fifth = UUID.randomUUID()
         var dispatchCount = 0
+
         listOf(first, second, third).forEach { id ->
             assertTrue(coordinator.beginPreparing(id) is Experiment5ExecutionCommitResult.Committed)
             coordinator.dispatch(id) {
@@ -293,6 +297,14 @@ class Experiment5DurableDispatchGateTest {
             }
         }
         coordinator.callbackReceived(second, exitCode = null)
+
+        val preparing = reducer.initial(fourth)
+        assertTrue(persistence.create(preparing.execution, preparing.event) is Experiment5ExecutionCommitResult.Committed)
+        val intentInitial = reducer.initial(fifth)
+        assertTrue(persistence.create(intentInitial.execution, intentInitial.event) is Experiment5ExecutionCommitResult.Committed)
+        val intent = reducer.dispatchIntent(intentInitial.execution)!!
+        assertTrue(persistence.transition(intentInitial.execution.revision, intent.execution, intent.event) is Experiment5ExecutionCommitResult.Committed)
+
         val valid = org.atlas.prototype.TermuxResultFileInspectionParser.inspect(
             completionMarkerPresent = true, stdout = "ok", stderr = null, errmsg = null, exitCodeText = "0"
         )
@@ -301,18 +313,26 @@ class Experiment5DurableDispatchGateTest {
         )
         val inspections = mapOf(first.toString() to valid, second.toString() to malformed)
         val inspected = mutableListOf<String>()
-        assertEquals(2, coordinator.recoverUnfinished { executionId ->
+
+        assertEquals(4, coordinator.recoverUnfinished { executionId ->
             inspected += executionId
             inspections[executionId]
         })
-        assertEquals(setOf(first.toString(), second.toString(), third.toString()), inspected.toSet())
-        assertEquals(3, inspected.size)
+        assertEquals(
+            setOf(first.toString(), second.toString(), third.toString(), fourth.toString(), fifth.toString()),
+            inspected.toSet()
+        )
+        assertEquals(5, inspected.size)
         assertEquals(3, dispatchCount)
         assertEquals(Experiment5ExecutionState.SUCCEEDED.name, persistence.executions[first.toString()]?.state)
         assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[second.toString()]?.state)
         assertEquals(Experiment5DispatchState.ACKNOWLEDGED.name, persistence.executions[second.toString()]?.dispatchState)
         assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[third.toString()]?.state)
         assertEquals(Experiment5DispatchState.DISPATCHED.name, persistence.executions[third.toString()]?.dispatchState)
+        assertEquals(Experiment5ExecutionState.FAILED.name, persistence.executions[fourth.toString()]?.state)
+        assertEquals(Experiment5DispatchState.NOT_STARTED.name, persistence.executions[fourth.toString()]?.dispatchState)
+        assertEquals(Experiment5ExecutionState.UNKNOWN.name, persistence.executions[fifth.toString()]?.state)
+        assertEquals(Experiment5DispatchState.NOT_STARTED.name, persistence.executions[fifth.toString()]?.dispatchState)
     }
 
     @Test
