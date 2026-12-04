@@ -166,6 +166,24 @@ class Experiment5TermuxResultReceiverTest {
     }
 
     @Test
+    fun documentedAllowExternalAppsPolicyErrorIsPresentedAsRejectedAndCancelsTimeout() {
+        val published = mutableListOf<String>()
+        PrototypeResultStore.onResult = published::add
+        val executionId = UUID.randomUUID()
+        installRecordingProducer()
+        Experiment5TimeoutMonitor.schedule(executionId, 10_000L)
+        val intent = callbackIntent(executionId)
+            .putExtra("err", 2)
+            .putExtra("errmsg", "Termux requires allow-external-apps to be true")
+
+        TermuxResultReceiver().onReceive(context, intent)
+
+        assertTrue(published.single().contains("Outcome: REJECTED (Termux policy)"))
+        assertTrue(published.single().contains("Termux message:"))
+        assertFalse(Experiment5TimeoutMonitor.hasPendingExecution(executionId))
+    }
+
+    @Test
     fun callbackWithoutValidExecutionIdDoesNotExposePayloadFieldsOrEmitTelemetry() {
         val published = mutableListOf<String>()
         PrototypeResultStore.onResult = published::add
