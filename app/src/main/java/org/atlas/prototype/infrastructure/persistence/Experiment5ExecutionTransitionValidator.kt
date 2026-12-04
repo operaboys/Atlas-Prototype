@@ -223,6 +223,16 @@ object Experiment5ExecutionTransitionValidator {
                     )
                 } else null
 
+            Experiment5ExecutionState.DISPATCHED to Experiment5ExecutionState.REJECTED,
+            Experiment5ExecutionState.UNKNOWN to Experiment5ExecutionState.REJECTED ->
+                if (dispatch == Experiment5DispatchState.REJECTED && exitCode == null) ExpectedEvent(
+                    EventType.EXECUTION_PHASE_CHANGED,
+                    EventPhase.FAILED,
+                    EventOutcome.REJECTED,
+                    ExecutionPhase.TERMINAL,
+                    DispatchState.REJECTED
+                ) else null
+
             Experiment5ExecutionState.DISPATCH_INTENT to Experiment5ExecutionState.UNKNOWN ->
                 when (dispatch) {
                     Experiment5DispatchState.NOT_STARTED -> if (exitCode == null) ExpectedEvent(
