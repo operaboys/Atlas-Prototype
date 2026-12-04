@@ -53,6 +53,12 @@ android {
                 signingConfig = signingConfigs.getByName("atlasStable")
             }
         }
+        create("sandbox") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".sandbox"
+            isDebuggable = true
+            matchingFallbacks += listOf("debug")
+        }
         create("processRecovery") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".processrecovery"
