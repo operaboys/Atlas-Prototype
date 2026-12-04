@@ -7,6 +7,7 @@ import android.os.Bundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.atlas.prototype.observability.producer.Experiment5Telemetry
+import org.atlas.prototype.observability.producer.isTermuxExternalAppsPolicyRejection
 import java.util.UUID
 
 class TermuxResultReceiver : BroadcastReceiver() {
@@ -65,6 +66,9 @@ class TermuxResultReceiver : BroadcastReceiver() {
         val stderr = findString("com.termux.plugin_result_bundle_stderr", "stderr")
         val errorMessage = findString("com.termux.plugin_result_bundle_errmsg", "errmsg", "error")
         val errorCodeValue = findValue("com.termux.plugin_result_bundle_err", "err")
+        val termuxErrorCode = errorCodeValue as? Int
+        val termuxPolicyRejected =
+            isTermuxExternalAppsPolicyRejection(termuxErrorCode, errorMessage)
         val exitCode = findInt("com.termux.plugin_result_bundle_exit_code", "exitCode", "exit_code")
 
         val display = buildString {
@@ -89,14 +93,17 @@ class TermuxResultReceiver : BroadcastReceiver() {
                 append("Termux callback received, but output fields were not recognized. Tap Copy debug log and share it for diagnosis.")
             }
             if (isNotEmpty()) append("\n")
-            append("Outcome: ").append(TermuxResultOutcome.fromExitCode(exitCode))
+            append("Outcome: ").append(
+                if (termuxPolicyRejected) "REJECTED (Termux policy)"
+                else TermuxResultOutcome.fromExitCode(exitCode)
+            )
         }
 
         val resultRecognized = !stdout.isNullOrBlank() || !stderr.isNullOrBlank() ||
             !errorMessage.isNullOrBlank() || errorCodeValue != null || exitCode != null
         // A callback receipt without an authoritative exit code is not terminal.
         // Keep timeout observation alive so its recovery attempt still runs.
-        if (exitCode != null) Experiment5TimeoutMonitor.cancel(executionId)
+        if (exitCode != null || termuxPolicyRejected) Experiment5TimeoutMonitor.cancel(executionId)
         if (app == null) {
             // Direct Robolectric invocation has no framework PendingResult.
             // Preserve the legacy telemetry fallback without entering the async receiver lifecycle.
@@ -104,7 +111,9 @@ class TermuxResultReceiver : BroadcastReceiver() {
             Experiment5Telemetry.producer.executionFinished(executionId, exitCode)
         } else {
             val pendingResult = goAsync()
-            persistCallback(app, pendingResult, executionId, exitCode)
+            persistCallback(
+                app, pendingResult, executionId, exitCode, termuxErrorCode, errorMessage
+            )
         }
         PrototypeResultStore.publish(display)
     }
@@ -113,11 +122,15 @@ class TermuxResultReceiver : BroadcastReceiver() {
         app: AtlasPrototypeApplication,
         pendingResult: BroadcastReceiver.PendingResult,
         executionId: UUID,
-        exitCode: Int?
+        exitCode: Int?,
+        termuxErrorCode: Int? = null,
+        termuxErrorMessage: String? = null
     ) {
         app.persistenceScope.launch {
             try {
-                app.experiment5DurableDispatchGate.callbackReceived(executionId, exitCode)
+                app.experiment5DurableDispatchGate.callbackReceived(
+                    executionId, exitCode, termuxErrorCode, termuxErrorMessage
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
