@@ -58,7 +58,9 @@ internal class Experiment5DurableDispatchGate(
      * UNKNOWN projection where needed. This method never calls a dispatcher.
      * Returns null on a failed scan/read/commit, otherwise the number of recovered rows.
      */
-    suspend fun recoverUnfinished(): Int? {
+    suspend fun recoverUnfinished(
+        inspectResultFile: suspend (String) -> TermuxResultFileInspection? = { null }
+    ): Int? {
         val candidates = persistence.getNonTerminal() ?: return null
         var recovered = 0
         for (candidate in candidates) {
@@ -69,7 +71,15 @@ internal class Experiment5DurableDispatchGate(
                     Experiment5ExecutionReadResult.Missing -> return@withLock true
                     Experiment5ExecutionReadResult.Failed -> return@withLock false
                 }
-                val transition = reducer.recoveredAfterProcessRestart(current)
+                val inspection = try {
+                    inspectResultFile(current.executionId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                val transition = inspection?.let { reducer.resultFileRecovered(current, it) }
+                    ?: reducer.recoveredAfterProcessRestart(current)
                     ?: return@withLock true
                 when (persistence.transition(current.revision, transition.execution, transition.event)) {
                     is Experiment5ExecutionCommitResult.Committed -> {
@@ -83,7 +93,39 @@ internal class Experiment5DurableDispatchGate(
         }
         return recovered
     }
+
     private val executionLocks = Array(64) { Mutex() }
+
+    suspend fun beginPreparing(executionId: UUID): Experiment5ExecutionCommitResult {
+        val lock = executionLocks[(executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
+        return lock.withLock {
+            val initial = reducer.initial(executionId)
+            persistence.create(initial.execution, initial.event)
+        }
+    }
+
+    suspend fun rejectPreflight(
+        executionId: UUID,
+        diagnosticCode: org.atlas.prototype.observability.taxonomy.DiagnosticCode
+    ): Experiment5ExecutionCommitResult {
+        val lock = executionLocks[(executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
+        return lock.withLock {
+            val current = when (val read = persistence.get(executionId.toString())) {
+                is Experiment5ExecutionReadResult.Found -> read.execution
+                Experiment5ExecutionReadResult.Missing -> return@withLock Experiment5ExecutionCommitResult.Conflict
+                Experiment5ExecutionReadResult.Failed -> return@withLock Experiment5ExecutionCommitResult.Failed
+            }
+            val transition = reducer.preflightRejected(current, diagnosticCode)
+                ?: return@withLock Experiment5ExecutionCommitResult.Conflict
+            when (val result = persistence.transition(current.revision, transition.execution, transition.event)) {
+                is Experiment5ExecutionCommitResult.Committed -> {
+                    signalOutboxChanged()
+                    result
+                }
+                else -> result
+            }
+        }
+    }
 
     suspend fun callbackReceived(
         executionId: UUID,
@@ -135,23 +177,22 @@ internal class Experiment5DurableDispatchGate(
     ): Experiment5DurableDispatchResult {
         val lock = executionLocks[(executionId.hashCode() and Int.MAX_VALUE) % executionLocks.size]
         return lock.withLock {
-            val initial = reducer.initial(executionId)
-            val created = persistence.create(initial.execution, initial.event)
-            if (created !is Experiment5ExecutionCommitResult.Committed) {
-                return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
-                    Experiment5DurableDispatchResult.Stage.PREPARING, created
-                )
-            }
-
-            val intent = reducer.dispatchIntent(initial.execution)
-                ?: run {
-                    signalOutboxChanged()
+            val current = when (val read = persistence.get(executionId.toString())) {
+                is Experiment5ExecutionReadResult.Found -> read.execution
+                Experiment5ExecutionReadResult.Missing ->
                     return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
-                        Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT,
-                        Experiment5ExecutionCommitResult.Failed
+                        Experiment5DurableDispatchResult.Stage.PREPARING, Experiment5ExecutionCommitResult.Conflict
                     )
-                }
-            val intentCommit = persistence.transition(1L, intent.execution, intent.event)
+                Experiment5ExecutionReadResult.Failed ->
+                    return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                        Experiment5DurableDispatchResult.Stage.PREPARING, Experiment5ExecutionCommitResult.Failed
+                    )
+            }
+            val intent = reducer.dispatchIntent(current)
+                ?: return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
+                    Experiment5DurableDispatchResult.Stage.DISPATCH_INTENT, Experiment5ExecutionCommitResult.Conflict
+                )
+            val intentCommit = persistence.transition(current.revision, intent.execution, intent.event)
             if (intentCommit !is Experiment5ExecutionCommitResult.Committed) {
                 signalOutboxChanged()
                 return@withLock Experiment5DurableDispatchResult.BlockedBeforeDispatch(
@@ -178,7 +219,7 @@ internal class Experiment5DurableDispatchGate(
                 )
             }
 
-            val finalCommit = persistence.transition(2L, finalTransition.execution, finalTransition.event)
+            val finalCommit = persistence.transition(intent.execution.revision, finalTransition.execution, finalTransition.event)
             if (finalCommit !is Experiment5ExecutionCommitResult.Committed) {
                 signalOutboxChanged()
                 Experiment5DurableDispatchResult.InvokedButNotRecorded(dispatchResult, finalCommit)

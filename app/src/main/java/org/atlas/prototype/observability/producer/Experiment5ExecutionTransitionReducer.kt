@@ -58,6 +58,27 @@ internal class Experiment5ExecutionTransitionReducer(
         )
     }
 
+    fun preflightRejected(
+        current: Experiment5ExecutionEntity,
+        diagnosticCode: DiagnosticCode
+    ): Experiment5ProjectionTransition? {
+        if (current.state != Experiment5ExecutionState.PREPARING.name ||
+            current.dispatchState != Experiment5DispatchState.NOT_STARTED.name
+        ) return null
+        return next(
+            current,
+            Experiment5ExecutionState.REJECTED,
+            Experiment5DispatchState.NOT_STARTED,
+            EventType.EXECUTION_PHASE_CHANGED,
+            EventPhase.FAILED,
+            EventOutcome.REJECTED,
+            ExecutionPhase.TERMINAL,
+            DispatchState.NOT_STARTED,
+            severity = EventSeverity.WARNING,
+            diagnosticCode = diagnosticCode
+        )
+    }
+
     fun dispatchAccepted(current: Experiment5ExecutionEntity): Experiment5ProjectionTransition? {
         if (current.state != Experiment5ExecutionState.DISPATCH_INTENT.name ||
             current.dispatchState != Experiment5DispatchState.NOT_STARTED.name
@@ -96,13 +117,25 @@ internal class Experiment5ExecutionTransitionReducer(
 
     /**
      * Process restart is an observation, never permission to replay a Termux command.
-     * PREPARING is conservatively recorded as UNKNOWN as well: recovery does not infer
-     * whether an IPC boundary was crossed from volatile process state.
+     * PREPARING proves DISPATCH_INTENT was not durably committed, so it is FAILED.
+     * DISPATCH_INTENT is ambiguous and remains UNKNOWN. Neither path redispatches.
      */
     fun recoveredAfterProcessRestart(
         current: Experiment5ExecutionEntity
     ): Experiment5ProjectionTransition? = when (current.state) {
-        Experiment5ExecutionState.PREPARING.name,
+        Experiment5ExecutionState.PREPARING.name -> next(
+            current,
+            Experiment5ExecutionState.FAILED,
+            Experiment5DispatchState.NOT_STARTED,
+            EventType.EXECUTION_FAILED,
+            EventPhase.FAILED,
+            EventOutcome.FAILURE,
+            ExecutionPhase.TERMINAL,
+            DispatchState.NOT_STARTED,
+            severity = EventSeverity.WARNING,
+            diagnosticCode = DiagnosticCode.RECOVERY_UNKNOWN,
+            source = ComponentCode.RECOVERY
+        )
         Experiment5ExecutionState.DISPATCH_INTENT.name -> next(
             current,
             Experiment5ExecutionState.UNKNOWN,

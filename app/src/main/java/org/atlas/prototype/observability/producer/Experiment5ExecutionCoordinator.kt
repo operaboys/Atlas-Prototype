@@ -105,31 +105,21 @@ internal class Experiment5ExecutionCoordinator(
         steps: Experiment5ExecutionSteps,
         gate: Experiment5DurableDispatchGate
     ): Experiment5ExecutionResult {
-        if (!safely { steps.resultFolderConfigured() }) {
-            return reject(executionId, Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED)
+        val preparing = gate.beginPreparing(executionId)
+        if (preparing !is org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Committed) {
+            return Experiment5ExecutionResult.DurableBlocked(Experiment5DurableDispatchResult.Stage.PREPARING, preparing)
         }
-
+        if (!safely { steps.resultFolderConfigured() }) return rejectDurably(executionId, Experiment5PreflightFailure.RESULT_FOLDER_NOT_CONFIGURED, gate)
         val termuxAvailable = safely { steps.termuxInstalled() }
         producer.termuxInstalled(executionId, available = termuxAvailable)
-        if (!termuxAvailable) {
-            return reject(executionId, Experiment5PreflightFailure.TERMUX_NOT_INSTALLED)
-        }
-
-        if (!safely { steps.prepareResultDirectory() }) {
-            return reject(executionId, Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED)
-        }
-
+        if (!termuxAvailable) return rejectDurably(executionId, Experiment5PreflightFailure.TERMUX_NOT_INSTALLED, gate)
+        if (!safely { steps.prepareResultDirectory() }) return rejectDurably(executionId, Experiment5PreflightFailure.RESULT_DIRECTORY_PREPARATION_FAILED, gate)
         val serviceAvailable = safely { steps.runCommandServiceAvailable() }
         producer.runCommandServiceAvailable(executionId, available = serviceAvailable)
-        if (!serviceAvailable) {
-            return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE)
-        }
-
+        if (!serviceAvailable) return rejectDurably(executionId, Experiment5PreflightFailure.RUN_COMMAND_SERVICE_UNAVAILABLE, gate)
         val permissionGranted = safely { steps.runCommandPermissionGranted() }
         producer.runCommandPermissionGranted(executionId, granted = permissionGranted)
-        if (!permissionGranted) {
-            return reject(executionId, Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED)
-        }
+        if (!permissionGranted) return rejectDurably(executionId, Experiment5PreflightFailure.RUN_COMMAND_PERMISSION_DENIED, gate)
 
         return when (val durable = gate.dispatch(executionId) { steps.dispatch() }) {
             is Experiment5DurableDispatchResult.Completed -> when (val dispatch = durable.dispatchResult) {
@@ -139,13 +129,8 @@ internal class Experiment5ExecutionCoordinator(
                     else Experiment5PreflightFailure.DISPATCH_REJECTED
                 )
             }
-            is Experiment5DurableDispatchResult.BlockedBeforeDispatch -> {
-                producer.preparationRejected(
-                    executionId,
-                    org.atlas.prototype.observability.taxonomy.DiagnosticCode.STORAGE_WRITE_FAILED
-                )
+            is Experiment5DurableDispatchResult.BlockedBeforeDispatch ->
                 Experiment5ExecutionResult.DurableBlocked(durable.stage, durable.persistenceResult)
-            }
             is Experiment5DurableDispatchResult.InvokedButNotRecorded -> {
                 producer.diagnosticError(
                     executionId,
@@ -156,6 +141,19 @@ internal class Experiment5ExecutionCoordinator(
                 )
                 Experiment5ExecutionResult.InvokedButNotRecorded(durable.dispatchResult)
             }
+        }
+    }
+
+    private suspend fun rejectDurably(
+        executionId: UUID,
+        failure: Experiment5PreflightFailure,
+        gate: Experiment5DurableDispatchGate
+    ): Experiment5ExecutionResult {
+        val result = gate.rejectPreflight(executionId, failure.diagnosticCode)
+        return if (result is org.atlas.prototype.infrastructure.persistence.Experiment5ExecutionCommitResult.Committed) {
+            Experiment5ExecutionResult.Rejected(failure)
+        } else {
+            Experiment5ExecutionResult.DurableBlocked(Experiment5DurableDispatchResult.Stage.PREPARING, result)
         }
     }
 
