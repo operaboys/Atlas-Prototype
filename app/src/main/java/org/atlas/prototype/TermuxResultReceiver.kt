@@ -101,8 +101,8 @@ class TermuxResultReceiver : BroadcastReceiver() {
 
         val resultRecognized = !stdout.isNullOrBlank() || !stderr.isNullOrBlank() ||
             !errorMessage.isNullOrBlank() || errorCodeValue != null || exitCode != null
-        // A callback receipt without an authoritative exit code is not terminal.
-        // Keep timeout observation alive so its recovery attempt still runs.
+        // Without a shell exit code, callbacks remain UNKNOWN unless the exact
+        // documented Termux allow-external-apps policy rejection is present.
         if (exitCode != null || termuxPolicyRejected) Experiment5TimeoutMonitor.cancel(executionId)
         if (app == null) {
             // Direct Robolectric invocation has no framework PendingResult.
