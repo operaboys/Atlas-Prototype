@@ -134,11 +134,11 @@ class RoomResourceClaimRepository(
     }
 
     private fun encodeSegments(segments: List<String>): String =
-        segments.joinToString(SEGMENT_SEPARATOR)
+        segments.joinToString(SEGMENT_SEPARATOR.toString())
 
     private fun decodeSegments(encoded: String): List<String>? {
         if (encoded.isEmpty()) return emptyList()
-        val segments = encoded.split(SEGMENT_SEPARATOR)
+        val segments = encoded.split(SEGMENT_SEPARATOR.toString())
         return segments.takeIf { values ->
             values.all { segment -> segment.isNotBlank() && segment.none { it.isISOControl() } }
         }
