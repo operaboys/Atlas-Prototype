@@ -292,4 +292,37 @@ class ResourceClaimAdmissionTest {
         assertEquals(forward.conflicts, reversed.conflicts)
         assertEquals(listOf("owner-a", "owner-b"), forward.conflicts.map { it.heldByExecutionId })
     }
+
+    @Test
+    fun exclusiveWritersCannotHoldTheSameResource() {
+        assertRejected(
+            evaluate(
+                request(claim("home", "project")),
+                listOf(owner("existing-writer", claim("home", "project")))
+            ),
+            ResourceAdmissionRejection.RESOURCE_CONFLICT
+        )
+    }
+
+    @Test
+    fun everyUnresolvedOwnerStateRetainsItsClaims() {
+        ResourceClaimOwnerState.values().forEach { state ->
+            assertRejected(
+                evaluate(
+                    request(claim("home", "project", mode = ResourceAccessMode.SHARED_READ)),
+                    listOf(owner("unresolved-$state", claim("home", "project"), state = state))
+                ),
+                ResourceAdmissionRejection.RESOURCE_CONFLICT
+            )
+        }
+    }
+
+    @Test
+    fun blankExecutionIdFailsClosed() {
+        assertRejected(
+            evaluate(request(claim("home"), id = " ")),
+            ResourceAdmissionRejection.INVALID_EXECUTION_ID
+        )
+    }
+
 }
