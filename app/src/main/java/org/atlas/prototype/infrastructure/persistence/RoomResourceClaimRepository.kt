@@ -126,9 +126,7 @@ class RoomResourceClaimRepository(
             val state = enumValueOrNull<ResourceClaimOwnerState>(owner.state) ?: return null
             val projection = projectionById[owner.executionId] ?: return null
             if (projection.state != owner.state) return null
-            if (projection.createdAtEpochMs <= 0L ||
-                projection.updatedAtEpochMs < projection.createdAtEpochMs
-            ) return null
+            if (projection.createdAtEpochMs <= 0L || projection.updatedAtEpochMs <= 0L) return null
 
             val storedClaims = dao.getClaims(owner.executionId)
             if (storedClaims.size != owner.claimCount) return null
