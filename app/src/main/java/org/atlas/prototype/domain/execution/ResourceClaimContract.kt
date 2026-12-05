@@ -69,7 +69,10 @@ enum class ResourceAdmissionRejection {
     INVALID_EXECUTION_ID,
     INVALID_REQUEST_CLAIMS,
     INVALID_ACTIVE_OWNERS,
-    EXECUTION_ALREADY_OWNED,
+    EXECUTION_ALREADY_OWNED
+}
+
+enum class ResourceAdmissionBlockReason {
     RESOURCE_CONFLICT,
     CAPACITY_REACHED
 }
@@ -88,7 +91,11 @@ sealed interface ResourceAdmissionDecision {
     ) : ResourceAdmissionDecision
 
     data class Rejected(
-        val reason: ResourceAdmissionRejection,
+        val reason: ResourceAdmissionRejection
+    ) : ResourceAdmissionDecision
+
+    data class Blocked(
+        val reason: ResourceAdmissionBlockReason,
         val conflicts: List<ResourceClaimConflict> = emptyList()
     ) : ResourceAdmissionDecision
 }
@@ -100,8 +107,10 @@ sealed interface ResourceAdmissionDecision {
  * caller must atomically persist the returned complete claim set with the durable
  * Execution state before crossing the external dispatch boundary.
  *
- * Resource conflict and global capacity are intentionally separate outcomes. Queue
- * policy and numeric production capacity remain decisions for a later validated stage.
+ * Resource conflict and global capacity are intentionally separate outcomes. Blocked
+ * means "not admitted by this evaluation"; it does not choose final rejection versus
+ * queue/serialization. Queue policy and numeric production capacity remain decisions
+ * for a later validated stage.
  */
 object ResourceClaimAdmission {
     fun evaluate(
@@ -138,14 +147,14 @@ object ResourceClaimAdmission {
         }.sortedWith(conflictComparator)
 
         if (conflicts.isNotEmpty()) {
-            return ResourceAdmissionDecision.Rejected(
-                reason = ResourceAdmissionRejection.RESOURCE_CONFLICT,
+            return ResourceAdmissionDecision.Blocked(
+                reason = ResourceAdmissionBlockReason.RESOURCE_CONFLICT,
                 conflicts = conflicts
             )
         }
 
         if (activeOwners.size >= maxConcurrentExecutions) {
-            return rejected(ResourceAdmissionRejection.CAPACITY_REACHED)
+            return blocked(ResourceAdmissionBlockReason.CAPACITY_REACHED)
         }
 
         return ResourceAdmissionDecision.Granted(
@@ -176,6 +185,9 @@ object ResourceClaimAdmission {
 
     private fun rejected(reason: ResourceAdmissionRejection) =
         ResourceAdmissionDecision.Rejected(reason)
+
+    private fun blocked(reason: ResourceAdmissionBlockReason) =
+        ResourceAdmissionDecision.Blocked(reason)
 
     private val claimComparator = Comparator<ResourceClaim> { left, right ->
         compareClaims(left, right)
