@@ -64,15 +64,12 @@ data class ResourceAdmissionRequest(
     val claims: List<ResourceClaim>
 )
 
-enum class ResourceAdmissionRejection {
+enum class ResourceAdmissionReason {
     INVALID_CAPACITY,
     INVALID_EXECUTION_ID,
     INVALID_REQUEST_CLAIMS,
     INVALID_ACTIVE_OWNERS,
-    EXECUTION_ALREADY_OWNED
-}
-
-enum class ResourceAdmissionBlockReason {
+    EXECUTION_ALREADY_OWNED,
     RESOURCE_CONFLICT,
     CAPACITY_REACHED
 }
@@ -90,12 +87,12 @@ sealed interface ResourceAdmissionDecision {
         val activeExecutionCountAfterAdmission: Int
     ) : ResourceAdmissionDecision
 
-    data class Rejected(
-        val reason: ResourceAdmissionRejection
-    ) : ResourceAdmissionDecision
-
-    data class Blocked(
-        val reason: ResourceAdmissionBlockReason,
+    /**
+     * The request was not admitted by this evaluation. RESOURCE_CONFLICT and
+     * CAPACITY_REACHED do not decide whether a caller should reject, queue, or retry.
+     */
+    data class NotAdmitted(
+        val reason: ResourceAdmissionReason,
         val conflicts: List<ResourceClaimConflict> = emptyList()
     ) : ResourceAdmissionDecision
 }
@@ -119,19 +116,19 @@ object ResourceClaimAdmission {
         maxConcurrentExecutions: Int
     ): ResourceAdmissionDecision {
         if (maxConcurrentExecutions <= 0) {
-            return rejected(ResourceAdmissionRejection.INVALID_CAPACITY)
+            return notAdmitted(ResourceAdmissionReason.INVALID_CAPACITY)
         }
         if (request.executionId.isBlank()) {
-            return rejected(ResourceAdmissionRejection.INVALID_EXECUTION_ID)
+            return notAdmitted(ResourceAdmissionReason.INVALID_EXECUTION_ID)
         }
         if (!hasValidClaims(request.claims)) {
-            return rejected(ResourceAdmissionRejection.INVALID_REQUEST_CLAIMS)
+            return notAdmitted(ResourceAdmissionReason.INVALID_REQUEST_CLAIMS)
         }
         if (!hasValidOwners(activeOwners)) {
-            return rejected(ResourceAdmissionRejection.INVALID_ACTIVE_OWNERS)
+            return notAdmitted(ResourceAdmissionReason.INVALID_ACTIVE_OWNERS)
         }
         if (activeOwners.any { it.executionId == request.executionId }) {
-            return rejected(ResourceAdmissionRejection.EXECUTION_ALREADY_OWNED)
+            return notAdmitted(ResourceAdmissionReason.EXECUTION_ALREADY_OWNED)
         }
 
         val conflicts = activeOwners.flatMap { owner ->
@@ -147,14 +144,14 @@ object ResourceClaimAdmission {
         }.sortedWith(conflictComparator)
 
         if (conflicts.isNotEmpty()) {
-            return ResourceAdmissionDecision.Blocked(
-                reason = ResourceAdmissionBlockReason.RESOURCE_CONFLICT,
+            return ResourceAdmissionDecision.NotAdmitted(
+                reason = ResourceAdmissionReason.RESOURCE_CONFLICT,
                 conflicts = conflicts
             )
         }
 
         if (activeOwners.size >= maxConcurrentExecutions) {
-            return blocked(ResourceAdmissionBlockReason.CAPACITY_REACHED)
+            return notAdmitted(ResourceAdmissionReason.CAPACITY_REACHED)
         }
 
         return ResourceAdmissionDecision.Granted(
@@ -183,11 +180,8 @@ object ResourceClaimAdmission {
             held.accessMode == ResourceAccessMode.EXCLUSIVE_WRITE
     }
 
-    private fun rejected(reason: ResourceAdmissionRejection) =
-        ResourceAdmissionDecision.Rejected(reason)
-
-    private fun blocked(reason: ResourceAdmissionBlockReason) =
-        ResourceAdmissionDecision.Blocked(reason)
+    private fun notAdmitted(reason: ResourceAdmissionReason) =
+        ResourceAdmissionDecision.NotAdmitted(reason)
 
     private val claimComparator = Comparator<ResourceClaim> { left, right ->
         compareClaims(left, right)
