@@ -35,12 +35,12 @@ class ResourceClaimAdmissionTest {
         assertTrue("Expected admission, got $decision", decision is ResourceAdmissionDecision.Granted)
     }
 
-    private fun assertRejected(
+    private fun assertNotAdmitted(
         decision: ResourceAdmissionDecision,
-        reason: ResourceAdmissionRejection
+        reason: ResourceAdmissionReason
     ) {
-        assertTrue("Expected rejection, got $decision", decision is ResourceAdmissionDecision.Rejected)
-        assertEquals(reason, (decision as ResourceAdmissionDecision.Rejected).reason)
+        assertTrue("Expected non-admission, got $decision", decision is ResourceAdmissionDecision.NotAdmitted)
+        assertEquals(reason, (decision as ResourceAdmissionDecision.NotAdmitted).reason)
     }
 
     @Test
@@ -70,8 +70,8 @@ class ResourceClaimAdmissionTest {
             listOf(owner("reader", claim("home", "project", mode = ResourceAccessMode.SHARED_READ)))
         )
 
-        assertRejected(decision, ResourceAdmissionRejection.RESOURCE_CONFLICT)
-        assertEquals(1, (decision as ResourceAdmissionDecision.Rejected).conflicts.size)
+        assertNotAdmitted(decision, ResourceAdmissionReason.RESOURCE_CONFLICT)
+        assertEquals(1, (decision as ResourceAdmissionDecision.NotAdmitted).conflicts.size)
     }
 
     @Test
@@ -81,7 +81,7 @@ class ResourceClaimAdmissionTest {
             listOf(owner("writer", claim("home", "project", mode = ResourceAccessMode.EXCLUSIVE_WRITE)))
         )
 
-        assertRejected(decision, ResourceAdmissionRejection.RESOURCE_CONFLICT)
+        assertNotAdmitted(decision, ResourceAdmissionReason.RESOURCE_CONFLICT)
     }
 
     @Test
@@ -94,9 +94,9 @@ class ResourceClaimAdmissionTest {
         )
 
         cases.forEach { (requested, held) ->
-            assertRejected(
+            assertNotAdmitted(
                 evaluate(request(requested), listOf(owner("held", held))),
-                ResourceAdmissionRejection.RESOURCE_CONFLICT
+                ResourceAdmissionReason.RESOURCE_CONFLICT
             )
         }
     }
@@ -128,7 +128,7 @@ class ResourceClaimAdmissionTest {
             listOf(owner("capability-owner", claim()))
         )
 
-        assertRejected(decision, ResourceAdmissionRejection.RESOURCE_CONFLICT)
+        assertNotAdmitted(decision, ResourceAdmissionReason.RESOURCE_CONFLICT)
     }
 
     @Test
@@ -148,7 +148,7 @@ class ResourceClaimAdmissionTest {
             listOf(unknown)
         )
 
-        assertRejected(conflicting, ResourceAdmissionRejection.RESOURCE_CONFLICT)
+        assertNotAdmitted(conflicting, ResourceAdmissionReason.RESOURCE_CONFLICT)
         assertGranted(unrelated)
     }
 
@@ -159,7 +159,7 @@ class ResourceClaimAdmissionTest {
 
         val decision = evaluate(requested, active)
 
-        assertRejected(decision, ResourceAdmissionRejection.RESOURCE_CONFLICT)
+        assertNotAdmitted(decision, ResourceAdmissionReason.RESOURCE_CONFLICT)
         assertEquals(2, requested.claims.size)
         assertEquals(1, active.size)
     }
@@ -176,13 +176,13 @@ class ResourceClaimAdmissionTest {
                 capacity = 2
             )
         )
-        assertRejected(
+        assertNotAdmitted(
             evaluate(
                 request(claim("home", "three"), id = "at-capacity"),
                 twoActive,
                 capacity = 2
             ),
-            ResourceAdmissionRejection.CAPACITY_REACHED
+            ResourceAdmissionReason.CAPACITY_REACHED
         )
     }
 
@@ -196,32 +196,32 @@ class ResourceClaimAdmissionTest {
             capacity = 1
         )
 
-        assertRejected(decision, ResourceAdmissionRejection.RESOURCE_CONFLICT)
+        assertNotAdmitted(decision, ResourceAdmissionReason.RESOURCE_CONFLICT)
     }
 
     @Test
     fun duplicateClaimForOneResourceIsRejectedInsteadOfSilentlyMerged() {
         val duplicated = claim("home", mode = ResourceAccessMode.SHARED_READ)
 
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(duplicated, duplicated)),
-            ResourceAdmissionRejection.INVALID_REQUEST_CLAIMS
+            ResourceAdmissionReason.INVALID_REQUEST_CLAIMS
         )
     }
 
     @Test
     fun emptyOrInvalidRequestClaimsFailClosed() {
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request()),
-            ResourceAdmissionRejection.INVALID_REQUEST_CLAIMS
+            ResourceAdmissionReason.INVALID_REQUEST_CLAIMS
         )
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("home", "..", "escape"))),
-            ResourceAdmissionRejection.INVALID_REQUEST_CLAIMS
+            ResourceAdmissionReason.INVALID_REQUEST_CLAIMS
         )
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim(namespace = " "))),
-            ResourceAdmissionRejection.INVALID_REQUEST_CLAIMS
+            ResourceAdmissionReason.INVALID_REQUEST_CLAIMS
         )
     }
 
@@ -229,9 +229,9 @@ class ResourceClaimAdmissionTest {
     fun malformedActiveOwnerSnapshotFailsClosed() {
         val malformed = ResourceClaimOwner("bad-owner", ResourceClaimOwnerState.DISPATCHED, emptyList())
 
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("home")), listOf(malformed)),
-            ResourceAdmissionRejection.INVALID_ACTIVE_OWNERS
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS
         )
     }
 
@@ -240,9 +240,9 @@ class ResourceClaimAdmissionTest {
         val shared = claim("home", mode = ResourceAccessMode.SHARED_READ)
         val owners = listOf(owner("duplicate", shared), owner("duplicate", shared))
 
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("elsewhere", mode = ResourceAccessMode.SHARED_READ)), owners),
-            ResourceAdmissionRejection.INVALID_ACTIVE_OWNERS
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS
         )
     }
 
@@ -250,17 +250,17 @@ class ResourceClaimAdmissionTest {
     fun executionAlreadyOwningClaimsCannotBeAdmittedAgain() {
         val active = listOf(owner("same-id", claim("home", mode = ResourceAccessMode.SHARED_READ)))
 
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("elsewhere", mode = ResourceAccessMode.SHARED_READ), id = "same-id"), active),
-            ResourceAdmissionRejection.EXECUTION_ALREADY_OWNED
+            ResourceAdmissionReason.EXECUTION_ALREADY_OWNED
         )
     }
 
     @Test
     fun nonPositiveCapacityFailsClosed() {
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("home")), capacity = 0),
-            ResourceAdmissionRejection.INVALID_CAPACITY
+            ResourceAdmissionReason.INVALID_CAPACITY
         )
     }
 
@@ -285,43 +285,43 @@ class ResourceClaimAdmissionTest {
             claim("home", "a", mode = ResourceAccessMode.SHARED_READ)
         )
 
-        val forward = evaluate(requested, listOf(heldB, heldA)) as ResourceAdmissionDecision.Rejected
-        val reversed = evaluate(requested, listOf(heldA, heldB)) as ResourceAdmissionDecision.Rejected
+        val forward = evaluate(requested, listOf(heldB, heldA)) as ResourceAdmissionDecision.NotAdmitted
+        val reversed = evaluate(requested, listOf(heldA, heldB)) as ResourceAdmissionDecision.NotAdmitted
 
-        assertEquals(ResourceAdmissionRejection.RESOURCE_CONFLICT, forward.reason)
+        assertEquals(ResourceAdmissionReason.RESOURCE_CONFLICT, forward.reason)
         assertEquals(forward.conflicts, reversed.conflicts)
         assertEquals(listOf("owner-a", "owner-b"), forward.conflicts.map { it.heldByExecutionId })
     }
 
     @Test
     fun exclusiveWritersCannotHoldTheSameResource() {
-        assertRejected(
+        assertNotAdmitted(
             evaluate(
                 request(claim("home", "project")),
                 listOf(owner("existing-writer", claim("home", "project")))
             ),
-            ResourceAdmissionRejection.RESOURCE_CONFLICT
+            ResourceAdmissionReason.RESOURCE_CONFLICT
         )
     }
 
     @Test
     fun everyUnresolvedOwnerStateRetainsItsClaims() {
         ResourceClaimOwnerState.values().forEach { state ->
-            assertRejected(
+            assertNotAdmitted(
                 evaluate(
                     request(claim("home", "project", mode = ResourceAccessMode.SHARED_READ)),
                     listOf(owner("unresolved-$state", claim("home", "project"), state = state))
                 ),
-                ResourceAdmissionRejection.RESOURCE_CONFLICT
+                ResourceAdmissionReason.RESOURCE_CONFLICT
             )
         }
     }
 
     @Test
     fun blankExecutionIdFailsClosed() {
-        assertRejected(
+        assertNotAdmitted(
             evaluate(request(claim("home"), id = " ")),
-            ResourceAdmissionRejection.INVALID_EXECUTION_ID
+            ResourceAdmissionReason.INVALID_EXECUTION_ID
         )
     }
 
