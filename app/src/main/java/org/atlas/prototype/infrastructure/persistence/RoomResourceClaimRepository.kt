@@ -117,6 +117,67 @@ class RoomResourceClaimRepository(
     }
 
     /**
+     * Resolves a PREPARING owner that is known not to have crossed the durable dispatch
+     * boundary. This is not a generic force-release and must only be called when the
+     * coordinator guarantees that no Termux dispatch can occur before DISPATCH_INTENT
+     * is durably committed.
+     *
+     * The owner, execution projection, and complete claim-set release are one transaction.
+     * DISPATCH_INTENT, DISPATCHED, and UNKNOWN are never eligible for this path.
+     * Repeating an already completed NOT_STARTED resolution is idempotent.
+     */
+    suspend fun rejectBeforeDispatch(executionId: String): Boolean =
+        database.withTransaction {
+            val allOwners = readOwnersOrNull() ?: return@withTransaction false
+            val owner = allOwners.singleOrNull { it.executionId == executionId }
+                ?: return@withTransaction false
+            val projection = dao.getExecutionProjection(executionId)
+                ?: return@withTransaction false
+            if (projection.state != owner.state.name) return@withTransaction false
+
+            if (owner.state == ResourceClaimOwnerState.NOT_STARTED) {
+                return@withTransaction true
+            }
+            if (owner.state != ResourceClaimOwnerState.PREPARING) {
+                return@withTransaction false
+            }
+
+            val persistedOwner = dao.getOwner(executionId)
+                ?: return@withTransaction false
+            if (persistedOwner.claimCount <= 0 ||
+                owner.claims.size != persistedOwner.claimCount
+            ) {
+                return@withTransaction false
+            }
+
+            val updatedAt = clockMillis()
+            if (updatedAt <= 0L) return@withTransaction false
+
+            check(
+                dao.updateState(
+                    executionId,
+                    ResourceClaimOwnerState.NOT_STARTED.name,
+                    claimCount = 0
+                ) == 1
+            ) {
+                "Pre-dispatch rejection did not update exactly one resource owner"
+            }
+            check(dao.deleteClaims(executionId) == persistedOwner.claimCount) {
+                "Pre-dispatch rejection did not release the complete claim set"
+            }
+            check(
+                dao.updateExecutionProjectionState(
+                    executionId,
+                    ResourceClaimOwnerState.NOT_STARTED.name,
+                    updatedAt
+                ) == 1
+            ) {
+                "Pre-dispatch rejection did not update exactly one execution projection"
+            }
+            true
+        }
+
+    /**
      * Atomically records a verified terminal outcome and releases the complete claim set.
      *
      * DISPATCH_INTENT, DISPATCHED, and UNKNOWN may be resolved. PREPARING may not, because
@@ -240,7 +301,7 @@ class RoomResourceClaimRepository(
     private fun isValidEvidence(evidence: VerifiedTerminalEvidence): Boolean =
         evidence.executionId.isNotBlank() &&
             evidence.executionId == evidence.executionId.trim() &&
-            evidence.terminalState.isTerminal &&
+            evidence.terminalState.isVerifiedOutcome &&
             evidence.evidenceId.isNotBlank() &&
             evidence.evidenceId == evidence.evidenceId.trim() &&
             evidence.evidenceId.none { it.isISOControl() } &&

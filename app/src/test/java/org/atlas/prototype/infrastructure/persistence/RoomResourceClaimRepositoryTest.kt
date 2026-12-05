@@ -485,6 +485,102 @@ class RoomResourceClaimRepositoryTest {
     }
 
     @Test
+    fun preparingExecutionCanBeRejectedBeforeDispatchAndReleaseAllClaimsAtomically() = runBlocking {
+        val originalClaims = listOf(claim("home", "project"), claim("home", "cache"))
+        assertTrue(
+            repository.admit(request("not-started", *originalClaims.toTypedArray()), 2)
+                is ResourceAdmissionDecision.Granted
+        )
+
+        assertTrue(repository.rejectBeforeDispatch("not-started"))
+        assertTrue(repository.rejectBeforeDispatch("not-started"))
+
+        val owner = database.resourceClaimDao().getOwner("not-started")!!
+        val projection = database.resourceClaimDao().getExecutionProjection("not-started")!!
+        assertEquals(ResourceClaimOwnerState.NOT_STARTED.name, owner.state)
+        assertEquals(0, owner.claimCount)
+        assertEquals(ResourceClaimOwnerState.NOT_STARTED.name, projection.state)
+        assertEquals(clock, projection.updatedAtEpochMs)
+        assertTrue(database.resourceClaimDao().getClaims("not-started").isEmpty())
+        assertTrue(repository.loadOwners().isEmpty())
+
+        assertFalse(repository.updateState("not-started", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertFalse(repository.complete(evidence("not-started", ResourceClaimOwnerState.SUCCEEDED)))
+        assertFalse(repository.complete(evidence("not-started", ResourceClaimOwnerState.NOT_STARTED)))
+
+        val replacement = repository.admit(
+            request("replacement-after-not-started", claim("home", "project")),
+            1
+        )
+        assertTrue(replacement is ResourceAdmissionDecision.Granted)
+        assertEquals(
+            ResourceClaimOwnerState.NOT_STARTED.name,
+            database.resourceClaimDao().getExecutionProjection("not-started")!!.state
+        )
+    }
+
+    @Test
+    fun preDispatchRejectionCannotReleaseClaimsAfterDispatchIntent() = runBlocking {
+        val statesAfterDispatchIntent = listOf(
+            ResourceClaimOwnerState.DISPATCH_INTENT,
+            ResourceClaimOwnerState.DISPATCHED,
+            ResourceClaimOwnerState.UNKNOWN
+        )
+
+        statesAfterDispatchIntent.forEachIndexed { index, expectedState ->
+            val id = "post-dispatch-$index"
+            assertTrue(repository.admit(request(id, claim("home", "resource-$index")), 4)
+                is ResourceAdmissionDecision.Granted)
+            assertTrue(repository.updateState(id, ResourceClaimOwnerState.DISPATCH_INTENT))
+            if (expectedState == ResourceClaimOwnerState.DISPATCHED) {
+                assertTrue(repository.updateState(id, ResourceClaimOwnerState.DISPATCHED))
+            } else if (expectedState == ResourceClaimOwnerState.UNKNOWN) {
+                assertTrue(repository.updateState(id, ResourceClaimOwnerState.UNKNOWN))
+            }
+
+            assertFalse(repository.rejectBeforeDispatch(id))
+            val owner = repository.loadOwners().single { it.executionId == id }
+            val projection = database.resourceClaimDao().getExecutionProjection(id)!!
+            assertEquals(expectedState, owner.state)
+            assertEquals(expectedState.name, projection.state)
+            assertEquals(1, owner.claims.size)
+            assertEquals(1, database.resourceClaimDao().getOwner(id)!!.claimCount)
+            assertEquals(1, database.resourceClaimDao().getClaims(id).size)
+        }
+    }
+
+    @Test
+    fun failedPreDispatchProjectionUpdateRollsBackOwnerAndClaimRelease() = runBlocking {
+        assertTrue(repository.admit(request("rollback-not-started", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER reject_not_started_projection
+            BEFORE UPDATE OF state ON experiment5_execution_projections
+            WHEN NEW.state = 'NOT_STARTED'
+            BEGIN
+                SELECT RAISE(ABORT, 'test-only pre-dispatch projection failure');
+            END
+            """.trimIndent()
+        )
+
+        try {
+            repository.rejectBeforeDispatch("rollback-not-started")
+            fail("Expected the test trigger to abort the NOT_STARTED projection update")
+        } catch (_: RuntimeException) {
+            // Owner transition and claim deletion must roll back with the projection update.
+        }
+
+        val owner = repository.loadOwners().single()
+        val projection = database.resourceClaimDao()
+            .getExecutionProjection("rollback-not-started")!!
+        assertEquals(ResourceClaimOwnerState.PREPARING, owner.state)
+        assertEquals(ResourceClaimOwnerState.PREPARING.name, projection.state)
+        assertEquals(1, database.resourceClaimDao().getOwner("rollback-not-started")!!.claimCount)
+        assertEquals(1, database.resourceClaimDao().getClaims("rollback-not-started").size)
+    }
+
+    @Test
     fun preparingExecutionCannotBeCompletedByTerminalEvidence() = runBlocking {
         assertTrue(repository.admit(request("preparing", claim("home", "project")), 2)
             is ResourceAdmissionDecision.Granted)

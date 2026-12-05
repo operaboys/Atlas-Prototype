@@ -44,17 +44,24 @@ data class ResourceClaim(
 
 /**
  * Only unresolved/non-terminal executions belong in the admission snapshot.
- * A terminal execution must be removed only after authoritative terminal evidence.
+ * SUCCEEDED/FAILED require authoritative terminal evidence; NOT_STARTED is reserved
+ * for the repository's guarded pre-dispatch PREPARING rejection path.
  */
 enum class ResourceClaimOwnerState {
     PREPARING,
     DISPATCH_INTENT,
     DISPATCHED,
     UNKNOWN,
+    NOT_STARTED,
     SUCCEEDED,
     FAILED;
 
+    /** Historical terminal states no longer participate in admission or hold claims. */
     val isTerminal: Boolean
+        get() = this == NOT_STARTED || isVerifiedOutcome
+
+    /** Outcomes that require authoritative Termux callback/result-file evidence. */
+    val isVerifiedOutcome: Boolean
         get() = this == SUCCEEDED || this == FAILED
 }
 
