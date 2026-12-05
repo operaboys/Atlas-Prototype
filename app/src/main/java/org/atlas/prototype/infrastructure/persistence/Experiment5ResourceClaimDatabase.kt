@@ -12,6 +12,7 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [
+        Experiment5ExecutionProjectionEntity::class,
         ResourceClaimOwnerEntity::class,
         ResourceClaimEntity::class
     ],

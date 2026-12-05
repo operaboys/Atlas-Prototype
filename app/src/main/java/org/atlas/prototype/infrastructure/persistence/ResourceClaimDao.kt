@@ -8,6 +8,28 @@ import androidx.room.Query
 @Dao
 interface ResourceClaimDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertExecutionProjection(projection: Experiment5ExecutionProjectionEntity)
+
+    @Query("SELECT * FROM experiment5_execution_projections ORDER BY executionId ASC")
+    suspend fun getExecutionProjections(): List<Experiment5ExecutionProjectionEntity>
+
+    @Query("SELECT * FROM experiment5_execution_projections WHERE executionId = :executionId LIMIT 1")
+    suspend fun getExecutionProjection(executionId: String): Experiment5ExecutionProjectionEntity?
+
+    @Query(
+        """
+        UPDATE experiment5_execution_projections
+        SET state = :state, updatedAtEpochMs = :updatedAtEpochMs
+        WHERE executionId = :executionId
+        """
+    )
+    suspend fun updateExecutionProjectionState(
+        executionId: String,
+        state: String,
+        updatedAtEpochMs: Long
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOwner(owner: ResourceClaimOwnerEntity)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)

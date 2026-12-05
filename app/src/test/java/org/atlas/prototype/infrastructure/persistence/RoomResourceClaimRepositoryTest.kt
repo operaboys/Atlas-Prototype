@@ -30,6 +30,7 @@ class RoomResourceClaimRepositoryTest {
     private lateinit var database: Experiment5ResourceClaimDatabase
     private lateinit var repository: RoomResourceClaimRepository
     private var databaseName: String? = null
+    private var clock = 1_000L
 
     private fun open(name: String = ":memory:") {
         database = Room.databaseBuilder(
@@ -37,7 +38,7 @@ class RoomResourceClaimRepositoryTest {
             Experiment5ResourceClaimDatabase::class.java,
             name
         ).allowMainThreadQueries().build()
-        repository = RoomResourceClaimRepository(database)
+        repository = RoomResourceClaimRepository(database) { clock }
     }
 
     private fun claim(
@@ -48,6 +49,22 @@ class RoomResourceClaimRepositoryTest {
 
     private fun request(id: String, vararg claims: ResourceClaim) =
         ResourceAdmissionRequest(id, claims.toList())
+
+    private suspend fun insertProjection(
+        id: String,
+        state: ResourceClaimOwnerState,
+        createdAt: Long = 1_000L,
+        updatedAt: Long = createdAt
+    ) {
+        database.resourceClaimDao().insertExecutionProjection(
+            Experiment5ExecutionProjectionEntity(
+                executionId = id,
+                state = state.name,
+                createdAtEpochMs = createdAt,
+                updatedAtEpochMs = updatedAt
+            )
+        )
+    }
 
     @Before
     fun setUp() {
@@ -61,7 +78,7 @@ class RoomResourceClaimRepositoryTest {
     }
 
     @Test
-    fun admissionPersistsTheWholeClaimSetAndSurvivesDatabaseReopen() = runBlocking {
+    fun admissionPersistsExecutionAndWholeClaimSetAndSurvivesDatabaseReopen() = runBlocking {
         val name = "experiment5-resource-claims-restart-test.db"
         databaseName = name
         context.deleteDatabase(name)
@@ -79,16 +96,24 @@ class RoomResourceClaimRepositoryTest {
         assertEquals("execution-1", beforeRestart.executionId)
         assertEquals(ResourceClaimOwnerState.PREPARING, beforeRestart.state)
         assertEquals(2, beforeRestart.claims.size)
+        val projectionBeforeRestart = database.resourceClaimDao()
+            .getExecutionProjection("execution-1")!!
+        assertEquals(ResourceClaimOwnerState.PREPARING.name, projectionBeforeRestart.state)
+        assertEquals(1_000L, projectionBeforeRestart.createdAtEpochMs)
+        assertEquals(1_000L, projectionBeforeRestart.updatedAtEpochMs)
 
         database.close()
+        clock = 2_000L
         open(name)
 
         val restored = repository.loadOwners()
-        assertEquals(1, restored.size)
         assertEquals(
             ResourceClaimOwner("execution-1", ResourceClaimOwnerState.PREPARING, beforeRestart.claims),
             restored.single()
         )
+        val restoredProjection = database.resourceClaimDao()
+            .getExecutionProjection("execution-1")!!
+        assertEquals(projectionBeforeRestart, restoredProjection)
     }
 
     @Test
@@ -122,18 +147,23 @@ class RoomResourceClaimRepositoryTest {
     }
 
     @Test
-    fun stateUpdatesPreserveClaimsIncludingUnknownOwnership() = runBlocking {
+    fun stateUpdatesKeepExecutionProjectionAndOwnerInLockstep() = runBlocking {
         assertTrue(repository.admit(request("owner", claim("home", "project")), 4) is ResourceAdmissionDecision.Granted)
 
         listOf(
             ResourceClaimOwnerState.DISPATCH_INTENT,
             ResourceClaimOwnerState.DISPATCHED,
             ResourceClaimOwnerState.UNKNOWN
-        ).forEach { state ->
+        ).forEachIndexed { index, state ->
+            clock += 1_000L
             assertTrue(repository.updateState("owner", state))
             val restored = repository.loadOwners().single()
             assertEquals(state, restored.state)
             assertEquals(listOf(claim("home", "project")), restored.claims)
+            val projection = database.resourceClaimDao().getExecutionProjection("owner")!!
+            assertEquals(state.name, projection.state)
+            assertEquals(1_000L, projection.createdAtEpochMs)
+            assertEquals(clock, projection.updatedAtEpochMs)
         }
 
         val blocked = repository.admit(
@@ -165,6 +195,7 @@ class RoomResourceClaimRepositoryTest {
             (decision as ResourceAdmissionDecision.NotAdmitted).reason
         )
         assertEquals(listOf("owner"), repository.loadOwners().map { it.executionId })
+        assertNull(database.resourceClaimDao().getExecutionProjection("multi"))
     }
 
     @Test
@@ -183,10 +214,11 @@ class RoomResourceClaimRepositoryTest {
                 it.reason == ResourceAdmissionReason.RESOURCE_CONFLICT
         })
         assertEquals(1, repository.loadOwners().size)
+        assertEquals(1, database.resourceClaimDao().getExecutionProjections().size)
     }
 
     @Test
-    fun failedClaimBatchRollsBackOwnerAndAllEarlierClaimRows() = runBlocking {
+    fun failedClaimBatchRollsBackExecutionProjectionOwnerAndAllClaimRows() = runBlocking {
         database.openHelper.writableDatabase.execSQL(
             """
             CREATE TRIGGER reject_second_claim
@@ -205,14 +237,16 @@ class RoomResourceClaimRepositoryTest {
             )
             fail("Expected the test trigger to abort the second claim insert")
         } catch (_: RuntimeException) {
-            // Expected: the enclosing Room transaction must roll back owner + first claim.
+            // Expected: the enclosing Room transaction must roll back projection + owner + claims.
         }
 
         assertTrue(repository.loadOwners().isEmpty())
+        assertNull(database.resourceClaimDao().getExecutionProjection("rollback"))
     }
 
     @Test
     fun malformedPersistedOwnerSnapshotFailsClosed() = runBlocking {
+        insertProjection("malformed", ResourceClaimOwnerState.DISPATCHED)
         database.resourceClaimDao().insertOwner(
             ResourceClaimOwnerEntity("malformed", "NOT_A_REAL_STATE", claimCount = 1)
         )
@@ -237,6 +271,7 @@ class RoomResourceClaimRepositoryTest {
 
     @Test
     fun incompletePersistedClaimSetFailsClosed() = runBlocking {
+        insertProjection("incomplete", ResourceClaimOwnerState.UNKNOWN)
         database.resourceClaimDao().insertOwner(
             ResourceClaimOwnerEntity("incomplete", ResourceClaimOwnerState.UNKNOWN.name, claimCount = 2)
         )
@@ -251,6 +286,66 @@ class RoomResourceClaimRepositoryTest {
                 )
             )
         )
+
+        val decision = repository.admit(request("new", claim("elsewhere")), 4)
+        assertEquals(
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS,
+            (decision as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+    }
+
+    @Test
+    fun missingExecutionProjectionFailsClosed() = runBlocking {
+        database.resourceClaimDao().insertOwner(
+            ResourceClaimOwnerEntity("orphan-owner", ResourceClaimOwnerState.UNKNOWN.name, claimCount = 1)
+        )
+        database.resourceClaimDao().insertClaims(
+            listOf(
+                ResourceClaimEntity(
+                    executionId = "orphan-owner",
+                    claimIndex = 0,
+                    namespace = "termux.fs",
+                    encodedSegments = "home",
+                    accessMode = ResourceAccessMode.EXCLUSIVE_WRITE.name
+                )
+            )
+        )
+
+        val decision = repository.admit(request("new", claim("elsewhere")), 4)
+        assertEquals(
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS,
+            (decision as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+    }
+
+    @Test
+    fun mismatchedExecutionAndOwnerStatesFailClosed() = runBlocking {
+        insertProjection("mismatch", ResourceClaimOwnerState.PREPARING)
+        database.resourceClaimDao().insertOwner(
+            ResourceClaimOwnerEntity("mismatch", ResourceClaimOwnerState.UNKNOWN.name, claimCount = 1)
+        )
+        database.resourceClaimDao().insertClaims(
+            listOf(
+                ResourceClaimEntity(
+                    executionId = "mismatch",
+                    claimIndex = 0,
+                    namespace = "termux.fs",
+                    encodedSegments = "home",
+                    accessMode = ResourceAccessMode.EXCLUSIVE_WRITE.name
+                )
+            )
+        )
+
+        val decision = repository.admit(request("new", claim("elsewhere")), 4)
+        assertEquals(
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS,
+            (decision as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+    }
+
+    @Test
+    fun orphanExecutionProjectionFailsClosed() = runBlocking {
+        insertProjection("orphan-projection", ResourceClaimOwnerState.UNKNOWN)
 
         val decision = repository.admit(request("new", claim("elsewhere")), 4)
         assertEquals(

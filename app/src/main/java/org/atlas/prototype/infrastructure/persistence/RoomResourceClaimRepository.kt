@@ -12,17 +12,19 @@ import org.atlas.prototype.domain.execution.ResourceClaimOwnerState
 import org.atlas.prototype.domain.execution.ResourceKey
 
 /**
- * Transactional persistence boundary for resource admission.
+ * Transactional persistence boundary for execution projection + resource admission.
  *
  * Admission reads the complete unresolved-owner snapshot, evaluates it, and inserts the
- * owner plus every claim in one SQLite transaction. This prevents two callers from
- * evaluating stale snapshots and both acquiring overlapping resources.
+ * execution projection, owner and every claim in one SQLite transaction. This prevents
+ * two callers from evaluating stale snapshots and both acquiring overlapping resources.
  *
  * This repository is not wired into the Application, dispatch path, or any existing DB.
- * Callers must still keep claims until authoritative terminal evidence exists.
+ * Claims remain held for every unresolved state, including UNKNOWN. Terminal release is
+ * intentionally unavailable until an authoritative per-execution result verifier exists.
  */
 class RoomResourceClaimRepository(
-    private val database: Experiment5ResourceClaimDatabase
+    private val database: Experiment5ResourceClaimDatabase,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
     private val dao = database.resourceClaimDao()
 
@@ -42,6 +44,15 @@ class RoomResourceClaimRepository(
         )
 
         if (decision is ResourceAdmissionDecision.Granted) {
+            val now = clockMillis()
+            dao.insertExecutionProjection(
+                Experiment5ExecutionProjectionEntity(
+                    executionId = decision.executionId,
+                    state = ResourceClaimOwnerState.PREPARING.name,
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            )
             dao.insertOwner(
                 ResourceClaimOwnerEntity(
                     executionId = decision.executionId,
@@ -66,34 +77,59 @@ class RoomResourceClaimRepository(
     }
 
     /**
-     * Advances only through unresolved lifecycle states. UNKNOWN is sticky and claims
-     * cannot be released or downgraded by this repository.
+     * Advances the owner and execution projection together. A mismatch or partial update
+     * fails closed; the surrounding transaction rolls back both rows.
      */
     suspend fun updateState(
         executionId: String,
         state: ResourceClaimOwnerState
     ): Boolean = database.withTransaction {
-        val current = dao.getOwner(executionId) ?: return@withTransaction false
-        val currentState = enumValueOrNull<ResourceClaimOwnerState>(current.state)
+        val currentOwner = dao.getOwner(executionId) ?: return@withTransaction false
+        val currentProjection = dao.getExecutionProjection(executionId)
+            ?: return@withTransaction false
+        if (currentOwner.state != currentProjection.state) return@withTransaction false
+
+        val currentState = enumValueOrNull<ResourceClaimOwnerState>(currentOwner.state)
             ?: return@withTransaction false
         if (!canAdvance(currentState, state)) return@withTransaction false
-        dao.updateState(executionId, state.name) == 1
+
+        val updatedAt = clockMillis()
+        check(dao.updateState(executionId, state.name) == 1) {
+            "Resource owner state update did not affect exactly one row"
+        }
+        check(
+            dao.updateExecutionProjectionState(executionId, state.name, updatedAt) == 1
+        ) {
+            "Execution projection state update did not affect exactly one row"
+        }
+        true
     }
 
-    /** Returns a consistent snapshot or fails closed if persisted rows are malformed. */
+    /** Returns a consistent snapshot or fails closed if any persisted rows are malformed. */
     suspend fun loadOwners(): List<ResourceClaimOwner> = database.withTransaction {
         readOwnersOrNull() ?: throw IllegalStateException(
-            "Persisted resource-claim owner snapshot is malformed"
+            "Persisted execution/resource-claim snapshot is malformed"
         )
     }
 
     private suspend fun readOwnersOrNull(): List<ResourceClaimOwner>? {
         val owners = dao.getOwners()
-        val result = ArrayList<ResourceClaimOwner>(owners.size)
+        val projections = dao.getExecutionProjections()
+        if (projections.size != owners.size) return null
 
+        val projectionById = projections.associateBy { it.executionId }
+        if (projectionById.size != projections.size) return null
+
+        val result = ArrayList<ResourceClaimOwner>(owners.size)
         for (owner in owners) {
             if (owner.claimCount <= 0) return null
             val state = enumValueOrNull<ResourceClaimOwnerState>(owner.state) ?: return null
+            val projection = projectionById[owner.executionId] ?: return null
+            if (projection.state != owner.state) return null
+            if (projection.createdAtEpochMs <= 0L ||
+                projection.updatedAtEpochMs < projection.createdAtEpochMs
+            ) return null
+
             val storedClaims = dao.getClaims(owner.executionId)
             if (storedClaims.size != owner.claimCount) return null
             if (storedClaims.map { it.claimIndex } != storedClaims.indices.toList()) return null
