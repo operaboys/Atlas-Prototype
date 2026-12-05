@@ -34,7 +34,7 @@ class ExecutionTimerRegistryTest {
         val timedOut = mutableListOf<String>()
 
         registry.schedule("execution-a", 1_000L) { timedOut += it }
-        registry.schedule("execution-b", 2_000L, timedOut::add)
+        registry.schedule("execution-b", 2_000L) { timedOut += it }
 
         assertEquals(setOf("execution-a", "execution-b"), registry.activeExecutionIds())
         scheduler.fire(scheduler.tasks[1])
@@ -51,7 +51,7 @@ class ExecutionTimerRegistryTest {
         val registry = ExecutionTimerRegistry(scheduler)
         val timedOut = mutableListOf<String>()
 
-        registry.schedule("execution-a", 1_000L, timedOut::add)
+        registry.schedule("execution-a", 1_000L) { timedOut += it }
         registry.schedule("execution-b", 1_000L) { timedOut += it }
 
         assertTrue(registry.cancel("execution-a"))
