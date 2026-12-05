@@ -53,9 +53,16 @@ interface ResourceClaimDao {
     @Query(
         """
         UPDATE experiment5_resource_claim_owners
-        SET state = :state
+        SET state = :state, claimCount = :claimCount
         WHERE executionId = :executionId
         """
     )
-    suspend fun updateState(executionId: String, state: String): Int
+    suspend fun updateState(
+        executionId: String,
+        state: String,
+        claimCount: Int
+    ): Int
+
+    @Query("DELETE FROM experiment5_resource_claims WHERE executionId = :executionId")
+    suspend fun deleteClaims(executionId: String): Int
 }

@@ -50,7 +50,35 @@ enum class ResourceClaimOwnerState {
     PREPARING,
     DISPATCH_INTENT,
     DISPATCHED,
-    UNKNOWN
+    UNKNOWN,
+    SUCCEEDED,
+    FAILED;
+
+    val isTerminal: Boolean
+        get() = this == SUCCEEDED || this == FAILED
+}
+
+/**
+ * The source-specific verifier's proof token for a complete, authoritative terminal result.
+ *
+ * The internal constructor prevents callers outside this module from passing raw callbacks
+ * or result-file contents directly to the persistence boundary. A future adapter must issue
+ * this value only after validating the source record and matching its execution ID.
+ *
+ * This contract does not parse or claim to verify Termux payloads; no runtime adapter is
+ * wired in this implementation slice.
+ */
+data class VerifiedTerminalEvidence internal constructor(
+    val executionId: String,
+    val terminalState: ResourceClaimOwnerState,
+    val source: TerminalEvidenceSource,
+    val evidenceId: String,
+    val verifiedAtEpochMs: Long
+)
+
+enum class TerminalEvidenceSource {
+    CALLBACK,
+    RESULT_FILE
 }
 
 data class ResourceClaimOwner(

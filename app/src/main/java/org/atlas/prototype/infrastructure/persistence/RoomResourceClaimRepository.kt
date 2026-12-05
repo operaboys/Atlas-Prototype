@@ -10,17 +10,19 @@ import org.atlas.prototype.domain.execution.ResourceClaimAdmission
 import org.atlas.prototype.domain.execution.ResourceClaimOwner
 import org.atlas.prototype.domain.execution.ResourceClaimOwnerState
 import org.atlas.prototype.domain.execution.ResourceKey
+import org.atlas.prototype.domain.execution.VerifiedTerminalEvidence
 
 /**
  * Transactional persistence boundary for execution projection + resource admission.
  *
- * Admission reads the complete unresolved-owner snapshot, evaluates it, and inserts the
- * execution projection, owner and every claim in one SQLite transaction. This prevents
- * two callers from evaluating stale snapshots and both acquiring overlapping resources.
+ * Admission reads and validates the complete persisted lifecycle snapshot, but only
+ * unresolved executions participate in conflict and capacity evaluation. Terminal
+ * executions remain as history while their resource-claim rows are removed atomically.
  *
  * This repository is not wired into the Application, dispatch path, or any existing DB.
- * Claims remain held for every unresolved state, including UNKNOWN. Terminal release is
- * intentionally unavailable until an authoritative per-execution result verifier exists.
+ * Terminal release requires a VerifiedTerminalEvidence token from a trusted,
+ * source-specific verifier. Raw callbacks, timeouts, missing evidence, and generic state
+ * updates cannot release claims.
  */
 class RoomResourceClaimRepository(
     private val database: Experiment5ResourceClaimDatabase,
@@ -32,10 +34,16 @@ class RoomResourceClaimRepository(
         request: ResourceAdmissionRequest,
         maxConcurrentExecutions: Int
     ): ResourceAdmissionDecision = database.withTransaction {
-        val activeOwners = readOwnersOrNull()
+        val allOwners = readOwnersOrNull()
             ?: return@withTransaction ResourceAdmissionDecision.NotAdmitted(
                 ResourceAdmissionReason.INVALID_ACTIVE_OWNERS
             )
+        if (allOwners.any { it.executionId == request.executionId }) {
+            return@withTransaction ResourceAdmissionDecision.NotAdmitted(
+                ResourceAdmissionReason.EXECUTION_ALREADY_OWNED
+            )
+        }
+        val activeOwners = allOwners.filterNot { it.state.isTerminal }
 
         val decision = ResourceClaimAdmission.evaluate(
             request = request,
@@ -45,6 +53,7 @@ class RoomResourceClaimRepository(
 
         if (decision is ResourceAdmissionDecision.Granted) {
             val now = clockMillis()
+            check(now > 0L) { "Clock must return a positive epoch timestamp" }
             dao.insertExecutionProjection(
                 Experiment5ExecutionProjectionEntity(
                     executionId = decision.executionId,
@@ -77,8 +86,8 @@ class RoomResourceClaimRepository(
     }
 
     /**
-     * Advances the owner and execution projection together. A mismatch or partial update
-     * fails closed; the surrounding transaction rolls back both rows.
+     * Advances only non-terminal execution phases. Terminal states are deliberately
+     * rejected here; they can be reached only through [complete] with verified evidence.
      */
     suspend fun updateState(
         executionId: String,
@@ -94,7 +103,9 @@ class RoomResourceClaimRepository(
         if (!canAdvance(currentState, state)) return@withTransaction false
 
         val updatedAt = clockMillis()
-        check(dao.updateState(executionId, state.name) == 1) {
+        if (updatedAt <= 0L) return@withTransaction false
+
+        check(dao.updateState(executionId, state.name, currentOwner.claimCount) == 1) {
             "Resource owner state update did not affect exactly one row"
         }
         check(
@@ -105,13 +116,87 @@ class RoomResourceClaimRepository(
         true
     }
 
-    /** Returns a consistent snapshot or fails closed if any persisted rows are malformed. */
-    suspend fun loadOwners(): List<ResourceClaimOwner> = database.withTransaction {
-        readOwnersOrNull() ?: throw IllegalStateException(
-            "Persisted execution/resource-claim snapshot is malformed"
-        )
+    /**
+     * Atomically records a verified terminal outcome and releases the complete claim set.
+     *
+     * DISPATCH_INTENT, DISPATCHED, and UNKNOWN may be resolved. PREPARING may not, because
+     * it is before the durable dispatch boundary. Repeating the same terminal outcome is
+     * idempotent; contradictory evidence cannot overwrite the first accepted outcome.
+     *
+     * The evidence token is a trust boundary, not a parser. A production caller must obtain
+     * it from a source-specific verifier; this isolated slice does not wire such a verifier.
+     */
+    suspend fun complete(evidence: VerifiedTerminalEvidence): Boolean {
+        if (!isValidEvidence(evidence)) return false
+
+        return database.withTransaction {
+            val allOwners = readOwnersOrNull() ?: return@withTransaction false
+            val owner = allOwners.singleOrNull { it.executionId == evidence.executionId }
+                ?: return@withTransaction false
+            val projection = dao.getExecutionProjection(evidence.executionId)
+                ?: return@withTransaction false
+            if (projection.state != owner.state.name) return@withTransaction false
+
+            if (owner.state.isTerminal) {
+                return@withTransaction owner.state == evidence.terminalState
+            }
+
+            if (owner.state !in setOf(
+                    ResourceClaimOwnerState.DISPATCH_INTENT,
+                    ResourceClaimOwnerState.DISPATCHED,
+                    ResourceClaimOwnerState.UNKNOWN
+                )
+            ) {
+                return@withTransaction false
+            }
+
+            val persistedOwner = dao.getOwner(evidence.executionId)
+                ?: return@withTransaction false
+            if (persistedOwner.claimCount <= 0 ||
+                owner.claims.size != persistedOwner.claimCount
+            ) {
+                return@withTransaction false
+            }
+
+            val updatedAt = clockMillis()
+            if (updatedAt <= 0L) return@withTransaction false
+
+            check(
+                dao.updateState(
+                    evidence.executionId,
+                    evidence.terminalState.name,
+                    claimCount = 0
+                ) == 1
+            ) {
+                "Terminal resource owner update did not affect exactly one row"
+            }
+            check(dao.deleteClaims(evidence.executionId) == persistedOwner.claimCount) {
+                "Terminal claim release did not delete the complete claim set"
+            }
+            check(
+                dao.updateExecutionProjectionState(
+                    evidence.executionId,
+                    evidence.terminalState.name,
+                    updatedAt
+                ) == 1
+            ) {
+                "Terminal execution projection update did not affect exactly one row"
+            }
+            true
+        }
     }
 
+    /** Returns only unresolved owners; terminal history is retained but owns no claims. */
+    suspend fun loadOwners(): List<ResourceClaimOwner> = database.withTransaction {
+        (readOwnersOrNull() ?: throw IllegalStateException(
+            "Persisted execution/resource-claim snapshot is malformed"
+        )).filterNot { it.state.isTerminal }
+    }
+
+    /**
+     * Returns a consistent lifecycle snapshot or fails closed if any persisted rows are
+     * malformed. Terminal rows must have zero claims; unresolved rows must have all claims.
+     */
     private suspend fun readOwnersOrNull(): List<ResourceClaimOwner>? {
         val owners = dao.getOwners()
         val projections = dao.getExecutionProjections()
@@ -122,14 +207,17 @@ class RoomResourceClaimRepository(
 
         val result = ArrayList<ResourceClaimOwner>(owners.size)
         for (owner in owners) {
-            if (owner.claimCount <= 0) return null
             val state = enumValueOrNull<ResourceClaimOwnerState>(owner.state) ?: return null
             val projection = projectionById[owner.executionId] ?: return null
             if (projection.state != owner.state) return null
             if (projection.createdAtEpochMs <= 0L || projection.updatedAtEpochMs <= 0L) return null
 
             val storedClaims = dao.getClaims(owner.executionId)
-            if (storedClaims.size != owner.claimCount) return null
+            if (state.isTerminal) {
+                if (owner.claimCount != 0 || storedClaims.isNotEmpty()) return null
+            } else {
+                if (owner.claimCount <= 0 || storedClaims.size != owner.claimCount) return null
+            }
             if (storedClaims.map { it.claimIndex } != storedClaims.indices.toList()) return null
 
             val claims = storedClaims.map { stored ->
@@ -149,6 +237,15 @@ class RoomResourceClaimRepository(
         return result
     }
 
+    private fun isValidEvidence(evidence: VerifiedTerminalEvidence): Boolean =
+        evidence.executionId.isNotBlank() &&
+            evidence.executionId == evidence.executionId.trim() &&
+            evidence.terminalState.isTerminal &&
+            evidence.evidenceId.isNotBlank() &&
+            evidence.evidenceId == evidence.evidenceId.trim() &&
+            evidence.evidenceId.none { it.isISOControl() } &&
+            evidence.verifiedAtEpochMs > 0L
+
     private fun canAdvance(
         current: ResourceClaimOwnerState,
         next: ResourceClaimOwnerState
@@ -165,6 +262,8 @@ class RoomResourceClaimRepository(
                 next == ResourceClaimOwnerState.UNKNOWN
         ResourceClaimOwnerState.UNKNOWN ->
             next == ResourceClaimOwnerState.UNKNOWN
+        ResourceClaimOwnerState.SUCCEEDED,
+        ResourceClaimOwnerState.FAILED -> false
     }
 
     private fun encodeSegments(segments: List<String>): String =

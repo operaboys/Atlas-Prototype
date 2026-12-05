@@ -15,6 +15,8 @@ import org.atlas.prototype.domain.execution.ResourceClaim
 import org.atlas.prototype.domain.execution.ResourceClaimOwner
 import org.atlas.prototype.domain.execution.ResourceClaimOwnerState
 import org.atlas.prototype.domain.execution.ResourceKey
+import org.atlas.prototype.domain.execution.TerminalEvidenceSource
+import org.atlas.prototype.domain.execution.VerifiedTerminalEvidence
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -367,4 +369,254 @@ class RoomResourceClaimRepositoryTest {
             (decision as ResourceAdmissionDecision.NotAdmitted).reason
         )
     }
+
+    private fun evidence(
+        id: String,
+        state: ResourceClaimOwnerState,
+        source: TerminalEvidenceSource = TerminalEvidenceSource.CALLBACK,
+        evidenceId: String = "$id-terminal",
+        verifiedAt: Long = clock
+    ) = VerifiedTerminalEvidence(
+        executionId = id,
+        terminalState = state,
+        source = source,
+        evidenceId = evidenceId,
+        verifiedAtEpochMs = verifiedAt
+    )
+
+    @Test
+    fun verifiedSuccessReleasesAllClaimsAndPreservesTerminalHistory() = runBlocking {
+        val originalClaims = listOf(claim("home", "project"), claim("home", "cache"))
+        assertTrue(
+            repository.admit(request("success", *originalClaims.toTypedArray()), 2)
+                is ResourceAdmissionDecision.Granted
+        )
+        assertTrue(repository.updateState("success", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("success", ResourceClaimOwnerState.DISPATCHED))
+
+        assertTrue(repository.complete(evidence("success", ResourceClaimOwnerState.SUCCEEDED)))
+
+        assertTrue(repository.loadOwners().isEmpty())
+        val owner = database.resourceClaimDao().getOwner("success")!!
+        val projection = database.resourceClaimDao().getExecutionProjection("success")!!
+        assertEquals(ResourceClaimOwnerState.SUCCEEDED.name, owner.state)
+        assertEquals(0, owner.claimCount)
+        assertTrue(database.resourceClaimDao().getClaims("success").isEmpty())
+        assertEquals(ResourceClaimOwnerState.SUCCEEDED.name, projection.state)
+        assertEquals(clock, projection.updatedAtEpochMs)
+
+        val replacement = repository.admit(
+            request("replacement", claim("home", "project")),
+            1
+        )
+        assertTrue(replacement is ResourceAdmissionDecision.Granted)
+        assertEquals(listOf("replacement"), repository.loadOwners().map { it.executionId })
+        assertEquals(ResourceClaimOwnerState.SUCCEEDED.name,
+            database.resourceClaimDao().getExecutionProjection("success")!!.state)
+    }
+
+    @Test
+    fun verifiedFailureAlsoReleasesTheCompleteClaimSet() = runBlocking {
+        assertTrue(repository.admit(request("failed", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("failed", ResourceClaimOwnerState.DISPATCH_INTENT))
+
+        assertTrue(
+            repository.complete(
+                evidence(
+                    "failed",
+                    ResourceClaimOwnerState.FAILED,
+                    source = TerminalEvidenceSource.RESULT_FILE
+                )
+            )
+        )
+
+        assertTrue(repository.loadOwners().isEmpty())
+        assertEquals(
+            ResourceClaimOwnerState.FAILED.name,
+            database.resourceClaimDao().getExecutionProjection("failed")!!.state
+        )
+        assertEquals(0, database.resourceClaimDao().getOwner("failed")!!.claimCount)
+    }
+
+    @Test
+    fun unknownRetainsClaimsUntilVerifiedEvidenceResolvesIt() = runBlocking {
+        assertTrue(repository.admit(request("uncertain", claim("home", "project")), 3)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("uncertain", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("uncertain", ResourceClaimOwnerState.UNKNOWN))
+
+        val conflict = repository.admit(
+            request("blocked", claim("home", "project")),
+            3
+        )
+        assertEquals(
+            ResourceAdmissionReason.RESOURCE_CONFLICT,
+            (conflict as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+        assertTrue(repository.admit(request("unrelated", claim("home", "other")), 3)
+            is ResourceAdmissionDecision.Granted)
+
+        assertTrue(
+            repository.complete(
+                evidence("uncertain", ResourceClaimOwnerState.SUCCEEDED,
+                    source = TerminalEvidenceSource.RESULT_FILE)
+            )
+        )
+        assertTrue(repository.admit(request("after-resolution", claim("home", "project")), 3)
+            is ResourceAdmissionDecision.Granted)
+        assertEquals(
+            setOf("unrelated", "after-resolution"),
+            repository.loadOwners().map { it.executionId }.toSet()
+        )
+    }
+
+    @Test
+    fun genericStateUpdateCannotCreateTerminalOutcomeOrReleaseClaims() = runBlocking {
+        assertTrue(repository.admit(request("guarded", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("guarded", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("guarded", ResourceClaimOwnerState.DISPATCHED))
+
+        assertFalse(repository.updateState("guarded", ResourceClaimOwnerState.SUCCEEDED))
+        assertFalse(repository.updateState("guarded", ResourceClaimOwnerState.FAILED))
+        assertEquals(ResourceClaimOwnerState.DISPATCHED, repository.loadOwners().single().state)
+        assertEquals(1, database.resourceClaimDao().getClaims("guarded").size)
+    }
+
+    @Test
+    fun preparingExecutionCannotBeCompletedByTerminalEvidence() = runBlocking {
+        assertTrue(repository.admit(request("preparing", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+
+        assertFalse(repository.complete(evidence("preparing", ResourceClaimOwnerState.SUCCEEDED)))
+
+        assertEquals(ResourceClaimOwnerState.PREPARING, repository.loadOwners().single().state)
+        assertEquals(1, database.resourceClaimDao().getClaims("preparing").size)
+    }
+
+    @Test
+    fun malformedOrMismatchedTerminalEvidenceCannotReleaseClaims() = runBlocking {
+        assertTrue(repository.admit(request("evidence-owner", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("evidence-owner", ResourceClaimOwnerState.DISPATCH_INTENT))
+
+        assertFalse(repository.complete(evidence("different-id", ResourceClaimOwnerState.SUCCEEDED)))
+        assertFalse(repository.complete(evidence(
+            "evidence-owner", ResourceClaimOwnerState.SUCCEEDED, evidenceId = "  "
+        )))
+        assertFalse(repository.complete(evidence(
+            "evidence-owner", ResourceClaimOwnerState.SUCCEEDED, verifiedAt = 0L
+        )))
+        assertFalse(repository.complete(evidence(
+            "evidence-owner", ResourceClaimOwnerState.UNKNOWN
+        )))
+        assertFalse(repository.complete(evidence(
+            "evidence-owner", ResourceClaimOwnerState.SUCCEEDED, evidenceId = "bad\u0001id"
+        )))
+
+        assertEquals(ResourceClaimOwnerState.DISPATCH_INTENT, repository.loadOwners().single().state)
+        assertEquals(1, database.resourceClaimDao().getClaims("evidence-owner").size)
+    }
+
+    @Test
+    fun repeatedSameOutcomeIsIdempotentButConflictingOutcomeCannotOverwriteIt() = runBlocking {
+        assertTrue(repository.admit(request("duplicate", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("duplicate", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("duplicate", ResourceClaimOwnerState.DISPATCHED))
+
+        assertTrue(repository.complete(evidence("duplicate", ResourceClaimOwnerState.SUCCEEDED)))
+        assertTrue(repository.complete(evidence(
+            "duplicate",
+            ResourceClaimOwnerState.SUCCEEDED,
+            source = TerminalEvidenceSource.RESULT_FILE,
+            evidenceId = "second-authoritative-record"
+        )))
+        assertFalse(repository.complete(evidence("duplicate", ResourceClaimOwnerState.FAILED)))
+
+        assertEquals(ResourceClaimOwnerState.SUCCEEDED.name,
+            database.resourceClaimDao().getExecutionProjection("duplicate")!!.state)
+        assertEquals(0, database.resourceClaimDao().getOwner("duplicate")!!.claimCount)
+        assertTrue(database.resourceClaimDao().getClaims("duplicate").isEmpty())
+    }
+
+    @Test
+    fun terminalUpdateFailureRollsBackOwnerAndClaimRelease() = runBlocking {
+        assertTrue(repository.admit(request("rollback-terminal", claim("home", "project")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("rollback-terminal", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("rollback-terminal", ResourceClaimOwnerState.DISPATCHED))
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER reject_terminal_projection
+            BEFORE UPDATE OF state ON experiment5_execution_projections
+            WHEN NEW.state = 'SUCCEEDED'
+            BEGIN
+                SELECT RAISE(ABORT, 'test-only terminal projection failure');
+            END
+            """.trimIndent()
+        )
+
+        try {
+            repository.complete(evidence("rollback-terminal", ResourceClaimOwnerState.SUCCEEDED))
+            fail("Expected the test trigger to abort the terminal projection update")
+        } catch (_: RuntimeException) {
+            // The owner update and claim deletion must roll back with the projection update.
+        }
+
+        assertEquals(ResourceClaimOwnerState.DISPATCHED, repository.loadOwners().single().state)
+        assertEquals(1, database.resourceClaimDao().getOwner("rollback-terminal")!!.claimCount)
+        assertEquals(1, database.resourceClaimDao().getClaims("rollback-terminal").size)
+        assertEquals(ResourceClaimOwnerState.DISPATCHED.name,
+            database.resourceClaimDao().getExecutionProjection("rollback-terminal")!!.state)
+    }
+
+    @Test
+    fun malformedTerminalOwnerWithClaimsFailsClosed() = runBlocking {
+        insertProjection("bad-terminal", ResourceClaimOwnerState.SUCCEEDED)
+        database.resourceClaimDao().insertOwner(
+            ResourceClaimOwnerEntity("bad-terminal", ResourceClaimOwnerState.SUCCEEDED.name, claimCount = 1)
+        )
+        database.resourceClaimDao().insertClaims(
+            listOf(
+                ResourceClaimEntity(
+                    executionId = "bad-terminal",
+                    claimIndex = 0,
+                    namespace = "termux.fs",
+                    encodedSegments = "home",
+                    accessMode = ResourceAccessMode.EXCLUSIVE_WRITE.name
+                )
+            )
+        )
+
+        val decision = repository.admit(request("new-owner", claim("elsewhere")), 3)
+        assertEquals(
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS,
+            (decision as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+    }
+
+    @Test
+    fun terminalExecutionIdCannotBeReusedAndEraseItsHistory() = runBlocking {
+        assertTrue(repository.admit(request("reused-id", claim("home", "first")), 2)
+            is ResourceAdmissionDecision.Granted)
+        assertTrue(repository.updateState("reused-id", ResourceClaimOwnerState.DISPATCH_INTENT))
+        assertTrue(repository.updateState("reused-id", ResourceClaimOwnerState.DISPATCHED))
+        assertTrue(repository.complete(evidence("reused-id", ResourceClaimOwnerState.SUCCEEDED)))
+
+        val duplicateId = repository.admit(
+            request("reused-id", claim("home", "second")),
+            2
+        )
+
+        assertEquals(
+            ResourceAdmissionReason.EXECUTION_ALREADY_OWNED,
+            (duplicateId as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+        assertEquals(ResourceClaimOwnerState.SUCCEEDED.name,
+            database.resourceClaimDao().getExecutionProjection("reused-id")!!.state)
+        assertTrue(database.resourceClaimDao().getClaims("reused-id").isEmpty())
+    }
+
 }
