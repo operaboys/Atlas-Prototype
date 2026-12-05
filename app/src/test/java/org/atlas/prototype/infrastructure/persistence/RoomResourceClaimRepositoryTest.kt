@@ -182,6 +182,20 @@ class RoomResourceClaimRepositoryTest {
     }
 
     @Test
+    fun wallClockAdjustmentDoesNotInvalidateAnActiveExecutionProjection() = runBlocking {
+        assertTrue(repository.admit(request("clock-shift", claim("home", "project")), 4) is ResourceAdmissionDecision.Granted)
+
+        clock = 900L
+        assertTrue(repository.updateState("clock-shift", ResourceClaimOwnerState.DISPATCH_INTENT))
+
+        val owner = repository.loadOwners().single()
+        val projection = database.resourceClaimDao().getExecutionProjection("clock-shift")!!
+        assertEquals(ResourceClaimOwnerState.DISPATCH_INTENT, owner.state)
+        assertEquals(1_000L, projection.createdAtEpochMs)
+        assertEquals(900L, projection.updatedAtEpochMs)
+    }
+
+    @Test
     fun rejectedMultiClaimRequestDoesNotPersistAnyPartOfTheRequest() = runBlocking {
         repository.admit(request("owner", claim("home", "occupied")), 4)
 
