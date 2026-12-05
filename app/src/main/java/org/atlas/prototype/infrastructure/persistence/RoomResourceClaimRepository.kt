@@ -323,6 +323,7 @@ class RoomResourceClaimRepository(
                 next == ResourceClaimOwnerState.UNKNOWN
         ResourceClaimOwnerState.UNKNOWN ->
             next == ResourceClaimOwnerState.UNKNOWN
+        ResourceClaimOwnerState.NOT_STARTED,
         ResourceClaimOwnerState.SUCCEEDED,
         ResourceClaimOwnerState.FAILED -> false
     }
