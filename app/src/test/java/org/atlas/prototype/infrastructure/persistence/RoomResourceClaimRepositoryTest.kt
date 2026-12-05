@@ -147,6 +147,8 @@ class RoomResourceClaimRepositoryTest {
         assertTrue(
             repository.admit(request("unrelated", claim("home", "other")), 4) is ResourceAdmissionDecision.Granted
         )
+        assertFalse(repository.updateState("owner", ResourceClaimOwnerState.DISPATCHED))
+        assertEquals(ResourceClaimOwnerState.UNKNOWN, repository.loadOwners().first { it.executionId == "owner" }.state)
     }
 
     @Test
@@ -212,12 +214,36 @@ class RoomResourceClaimRepositoryTest {
     @Test
     fun malformedPersistedOwnerSnapshotFailsClosed() = runBlocking {
         database.resourceClaimDao().insertOwner(
-            ResourceClaimOwnerEntity("malformed", "NOT_A_REAL_STATE")
+            ResourceClaimOwnerEntity("malformed", "NOT_A_REAL_STATE", claimCount = 1)
         )
         database.resourceClaimDao().insertClaims(
             listOf(
                 ResourceClaimEntity(
                     executionId = "malformed",
+                    claimIndex = 0,
+                    namespace = "termux.fs",
+                    encodedSegments = "home",
+                    accessMode = ResourceAccessMode.EXCLUSIVE_WRITE.name
+                )
+            )
+        )
+
+        val decision = repository.admit(request("new", claim("elsewhere")), 4)
+        assertEquals(
+            ResourceAdmissionReason.INVALID_ACTIVE_OWNERS,
+            (decision as ResourceAdmissionDecision.NotAdmitted).reason
+        )
+    }
+
+    @Test
+    fun incompletePersistedClaimSetFailsClosed() = runBlocking {
+        database.resourceClaimDao().insertOwner(
+            ResourceClaimOwnerEntity("incomplete", ResourceClaimOwnerState.UNKNOWN.name, claimCount = 2)
+        )
+        database.resourceClaimDao().insertClaims(
+            listOf(
+                ResourceClaimEntity(
+                    executionId = "incomplete",
                     claimIndex = 0,
                     namespace = "termux.fs",
                     encodedSegments = "home",

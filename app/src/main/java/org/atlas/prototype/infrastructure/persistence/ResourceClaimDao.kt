@@ -16,6 +16,9 @@ interface ResourceClaimDao {
     @Query("SELECT * FROM experiment5_resource_claim_owners ORDER BY executionId ASC")
     suspend fun getOwners(): List<ResourceClaimOwnerEntity>
 
+    @Query("SELECT * FROM experiment5_resource_claim_owners WHERE executionId = :executionId LIMIT 1")
+    suspend fun getOwner(executionId: String): ResourceClaimOwnerEntity?
+
     @Query(
         """
         SELECT * FROM experiment5_resource_claims

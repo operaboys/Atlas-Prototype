@@ -45,7 +45,8 @@ class RoomResourceClaimRepository(
             dao.insertOwner(
                 ResourceClaimOwnerEntity(
                     executionId = decision.executionId,
-                    state = ResourceClaimOwnerState.PREPARING.name
+                    state = ResourceClaimOwnerState.PREPARING.name,
+                    claimCount = decision.claims.size
                 )
             )
             dao.insertClaims(
@@ -64,11 +65,18 @@ class RoomResourceClaimRepository(
         decision
     }
 
-    /** Updates only the unresolved owner state; claims remain held unchanged. */
+    /**
+     * Advances only through unresolved lifecycle states. UNKNOWN is sticky and claims
+     * cannot be released or downgraded by this repository.
+     */
     suspend fun updateState(
         executionId: String,
         state: ResourceClaimOwnerState
     ): Boolean = database.withTransaction {
+        val current = dao.getOwner(executionId) ?: return@withTransaction false
+        val currentState = enumValueOrNull<ResourceClaimOwnerState>(current.state)
+            ?: return@withTransaction false
+        if (!canAdvance(currentState, state)) return@withTransaction false
         dao.updateState(executionId, state.name) == 1
     }
 
@@ -84,9 +92,11 @@ class RoomResourceClaimRepository(
         val result = ArrayList<ResourceClaimOwner>(owners.size)
 
         for (owner in owners) {
+            if (owner.claimCount <= 0) return null
             val state = enumValueOrNull<ResourceClaimOwnerState>(owner.state) ?: return null
             val storedClaims = dao.getClaims(owner.executionId)
-            if (storedClaims.isEmpty()) return null
+            if (storedClaims.size != owner.claimCount) return null
+            if (storedClaims.map { it.claimIndex } != storedClaims.indices.toList()) return null
 
             val claims = storedClaims.map { stored ->
                 val accessMode = enumValueOrNull<ResourceAccessMode>(stored.accessMode)
@@ -103,6 +113,24 @@ class RoomResourceClaimRepository(
 
         if (result.map { it.executionId }.distinct().size != result.size) return null
         return result
+    }
+
+    private fun canAdvance(
+        current: ResourceClaimOwnerState,
+        next: ResourceClaimOwnerState
+    ): Boolean = when (current) {
+        ResourceClaimOwnerState.PREPARING ->
+            next == ResourceClaimOwnerState.PREPARING ||
+                next == ResourceClaimOwnerState.DISPATCH_INTENT
+        ResourceClaimOwnerState.DISPATCH_INTENT ->
+            next == ResourceClaimOwnerState.DISPATCH_INTENT ||
+                next == ResourceClaimOwnerState.DISPATCHED ||
+                next == ResourceClaimOwnerState.UNKNOWN
+        ResourceClaimOwnerState.DISPATCHED ->
+            next == ResourceClaimOwnerState.DISPATCHED ||
+                next == ResourceClaimOwnerState.UNKNOWN
+        ResourceClaimOwnerState.UNKNOWN ->
+            next == ResourceClaimOwnerState.UNKNOWN
     }
 
     private fun encodeSegments(segments: List<String>): String =
