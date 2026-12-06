@@ -1,7 +1,7 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain state contract implemented; platform adapter and UI integration not implemented.
-Related: G2-ADR-001; Termux CreateDirectory Test Card.
+Status: Domain execution model, coordinator, isolated G2 Room database and repository are implemented on the isolated G2 branch and covered by unit tests. Phase-level durable intent, Termux platform adapter, callback correlation integration, exact-target verification, startup recovery for G2, UI integration and device acceptance are not implemented.
+Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
 
@@ -61,9 +61,9 @@ The current synchronous `DirectoryCreationPort` remains in place for the existin
 
 A terminal state is not overwritten by late duplicate or contradictory transport notifications. If later authoritative evidence conflicts with a terminal result, record an integrity/reconciliation incident rather than silently rewriting history.
 
-## 5. Execution correlation and persistence
+## 5. Execution identity, phase correlation and persistence contract
 
-The execution ID must be created before dispatch and included in:
+The execution ID is created before dispatch and included in:
 - the durable Atlas execution record;
 - adapter request metadata;
 - callback/result correlation;
@@ -71,15 +71,24 @@ The execution ID must be created before dispatch and included in:
 
 Do not use Activity instance identity as execution identity. Activity recreation, navigation, or process lifecycle must not cause a result to attach to another operation.
 
-The current reducer is pure and in-memory. It does not yet provide durable persistence, WorkManager scheduling, a process-death recovery store, or exactly-once execution. Those are intentionally unimplemented.
+The accepted phase-correlation contract is:
+- Each RUN_COMMAND phase has a unique tuple `(executionId, phase, resultDirectoryId)`.
+- The expected phase and resultDirectoryId are durably persisted before that phase crosses the IPC boundary.
+- Receiver validates action, all tuple fields, and the persisted expected phase before cancelling timeout, reading result, changing projection, or dispatching the next phase.
+- Invalid, stale, duplicate and out-of-order callbacks are idempotently rejected and cannot mutate timeout/state/phase progression.
+- Result content is read only from the registered result directory for that execution and phase, with marker/identity validation.
 
-Before real device dispatch, the next infrastructure design must specify:
-1. durable record creation before external dispatch;
-2. idempotent handling of duplicate callbacks;
-3. what evidence is retained if Atlas process dies;
-4. reconciliation by execution ID and exact target;
-5. no blind retry of a possibly completed CREATE_ONLY operation;
-6. result retention and privacy boundaries.
+### Current persistence implementation
+
+The isolated G2 branch adds:
+- `AtlasG2ExecutionDatabase`, database name `atlas-g2-executions.db`;
+- `RoomG2DirectoryExecutionRepository`;
+- generated Room schema version 1;
+- Robolectric tests for insert/read, request snapshot round-trip, duplicate insert rejection, revision-guarded updates, unfinished-state query, physical separation from an active-database test instance, and close/reopen durability.
+
+The G2 database class explicitly documents that the application does not open it in this stage. The repository stores the current `DirectoryExecution` state and request snapshot. The current entity does not yet store per-phase dispatch intent, expected phase, or resultDirectoryId. Therefore the accepted phase-correlation contract is not yet implemented by this persistence layer.
+
+The G2 store must remain isolated. Do not route G2 records through `atlas-executions.db`, the active application repository, or Logger/Journal persistence.
 
 ## 6. Verification and CREATE_ONLY
 
@@ -104,42 +113,42 @@ If the callback is lost, reconciliation may verify the target. If another actor 
 
 Transport-specific exceptions and Termux internal error codes must be mapped in infrastructure. Domain receives semantic events only.
 
-## 8. Implemented now
+## 8. Implemented and tested
 
 - Pure domain execution state and event model.
-- Correlation by ExecutionId.
+- Correlation by ExecutionId at the domain reducer level.
 - Guard against events for another execution.
 - Dispatch acceptance is not success.
-- UNKNOWN state and reconciliation transition from UNKNOWN to verified success/failure.
+- UNKNOWN state and reconciliation transition from UNKNOWN to verified success/failure at the domain-model level.
 - Terminal-state protection.
-- Unit tests for these reducer behaviors.
-
-## 9. Implemented after initial design
-
 - Asynchronous adapter interface and coordinator.
 - Request snapshot retained with each prepared execution.
 - Coordinator invokes external adapter outside its lock and buffers callback races.
 - Repository update failures are surfaced rather than silently ignored.
+- Isolated G2 Room database and repository, with the persistence tests listed above.
 
-## 10. Not implemented yet
+Evidence: manual GitHub Actions run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528), job `domain-tests`, ran `gradle --no-daemon testDebugUnitTest` successfully on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`. The schema-only follow-up commit `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e` was not independently rebuilt. CI is not device evidence.
 
-- Durable execution repository.
-- Android RUN_COMMAND service adapter.
-- PendingIntent callback integration for CreateDirectory.
-- Termux-side verifier and atomic mkdir operation.
-- Process-death reconciliation.
-- UI states for pending/unknown/reconciled outcomes.
+## 9. Not implemented
+
+- Durable per-phase dispatch intent and expected phase/resultDirectoryId fields.
+- G2 Android RUN_COMMAND service adapter.
+- G2 PendingIntent callback receiver integration.
+- Termux-side exact-target verifier and atomic mkdir execution.
+- G2 startup/process-death recovery using only the isolated G2 store.
+- UI states for pending/unknown/reconciled G2 outcomes.
 - Device evidence required by the Termux Test Card.
 
-## 11. Next sequence
+## 10. Next sequence — design/implementation gates
 
-1. Run coordinator concurrency and persistence-failure tests in CI.
-2. Implement the approved durable execution schema and Room-backed repository.
-3. Test process restart and revision-guarded updates.
-4. Implement Termux adapter with fixed operation and safely separated arguments.
-5. Integrate callback/result files and independent Termux-side verification.
-6. Execute the device Test Card.
+1. Define the isolated G2 schema/repository extension for phase intent, expected phase and resultDirectoryId; preserve the active database untouched.
+2. Add persistence and revision/idempotency tests for phase registration and callback acceptance/rejection.
+3. Define startup reconciliation rules over known G2 execution IDs and exact phase result directories; no redispatch, broad scan or cleanup.
+4. Implement the fixed-operation Termux adapter only after the phase metadata and callback contracts are implemented and reviewed.
+5. Integrate receiver/result parsing and exact-target verification with full tuple validation.
+6. Obtain a separate safety approval before any Application/bootstrap/UI/Manifest wiring or device-side dispatch.
+7. Execute the Test Card only after all preceding gates pass.
 
-Do not start step 4 until steps 1–3 pass review.
+No automatic retry is introduced. No active database, bootstrap, schema, migration, user data, Logger/Journal or device state is in scope for the current stage.
 
 End.
