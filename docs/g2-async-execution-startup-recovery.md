@@ -1,7 +1,7 @@
 # G2 — Isolated persistence boundary and recovery contract
 
-Status: Isolated G2 Room database/repository now includes schema v2 phase-intent persistence, callback tuple/action acceptance and explicit phase-result resolution. The 1→2 migration and new tests are committed; CI for the current SHA is pending. G2 startup recovery and receiver/Termux integration are NOT implemented. The G2 database is not opened by the application.
-G2 phase-persistence code/test commit: `91eb788da0ade6ecac2ccad551bf8ce460a9e195` (CI pending; later commits on this branch update documentation and workflow artifact naming only).
+Status: Isolated G2 Room database/repository includes schema v2 phase-intent persistence, callback tuple/action acceptance and explicit phase-result resolution. The 1→2 migration and tests passed the manual `domain-tests` workflow on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated Room schema v2 was reviewed and committed at `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e`. G2 startup recovery and receiver/Termux integration are NOT implemented. The G2 database is not opened by the application.
+G2 phase-persistence code/test commit: `91eb788da0ade6ecac2ccad551bf8ce460a9e195`. CI evidence is run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886), job `domain-tests`, `gradle --no-daemon testDebugUnitTest`, `BUILD SUCCESSFUL`; artifact `room-schema-v2`, ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
 Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
 ## 1. Current implementation — verified in source
@@ -36,7 +36,7 @@ GitHub Actions evidence:
 - Follow-up schema commit: `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`; it was not independently rebuilt.
 - Artifact: `room-schema-v1`, artifact ID `16006063709`.
 
-This is historical unit/persistence CI evidence for schema v1 only. The new implementation SHA `91eb788da0ade6ecac2ccad551bf8ce460a9e195` has no CI run yet. Even a green run will not prove Application startup recovery, receiver integration, Termux dispatch, exact-target verification, or device acceptance.
+This is historical unit/persistence CI evidence for schema v1 only. Current Phase B CI evidence is run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`, job `domain-tests`, with `BUILD SUCCESSFUL`. The generated artifact `room-schema-v2` (ID `16012175585`) was reviewed: G2 schema version 2 contains the new `g2_directory_execution_phases` table, its composite primary key and unique per-execution sequence/resultDirectoryId indices; the existing `directory_executions` table is unchanged. The artifact also includes `AtlasExecutionDatabase/1.json` at schema version 1. This remains unit/persistence and migration evidence only; it does not prove Application startup recovery, receiver integration, Termux dispatch, exact-target verification, or device acceptance.
 
 ## 3. Accepted G2 recovery contract — design decision, not implementation
 
