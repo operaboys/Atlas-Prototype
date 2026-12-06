@@ -1,6 +1,6 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: Coordinator concurrency hardening and request snapshot implemented; durable repository and Termux adapter not implemented.
+Status: Domain coordinator and G2-only Room execution repository are implemented. Phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating are implemented in schema v2; current CI is pending. Android receiver integration, startup recovery and Termux adapter remain unimplemented.
 Related decision: G2-ADR-001.
 
 ## Implemented contracts
@@ -46,8 +46,12 @@ It deliberately does not store resolved shell commands, credentials, callback to
 
 The coordinator lock only serializes in-process state changes. It is not a cross-process transaction guarantee. A process crash can occur between any two durable writes or between PREPARED persistence and external dispatch.
 
-## Required durable storage design
-The first durable implementation should use a transactional local database (Room/SQLite is the current candidate; no dependency or schema has been committed yet). The table should be versioned and include at least:
+## Implemented G2 durable persistence
+The G2 branch uses `atlas-g2-executions.db`, owned only by `AtlasG2ExecutionDatabase`. Schema version 1 stored the existing execution record. Schema version 2 adds a separate `g2_directory_execution_phases` table through an explicit 1→2 migration; the existing execution entity/DAO and active `AtlasExecutionDatabase` remain unchanged.
+
+The phase table stores execution ID, opaque phase key, sequence, resultDirectoryId, expected callback action, intent timestamp, callback-accepted timestamp and phase-result-resolved timestamp. It contains no shell command, credentials, callback token or Android Intent object.
+
+The G2 repository exposes these persistence rules:
 
 | Field | Purpose |
 |---|---|
@@ -64,16 +68,15 @@ The first durable implementation should use a transactional local database (Room
 | created_at, updated_at | Ordering and stale-record detection |
 | revision | Optimistic concurrency / stale update guard |
 
-Requirements:
-1. Insert PREPARED in a committed transaction before dispatch.
-2. Update state with a conditional revision/status check so stale callbacks cannot overwrite newer state.
-3. Keep each execution row independently addressable by execution ID.
-4. On startup, enumerate PREPARED, DISPATCHED, UNKNOWN. Do not automatically dispatch them again.
-5. PREPARED after process death is ambiguous: the crash may have happened before or after the adapter call. Reconcile first.
-6. DISPATCHED/UNKNOWN require adapter-specific evidence. If evidence cannot establish whether this execution created the target, retain UNKNOWN.
-7. Never infer success from mere existence when another actor could have created the same name.
-8. Retain terminal rows for audit/reconciliation policy; deletion/expiry policy must be decided separately.
-9. Do not persist secrets, raw shell strings, or transient Android callback objects.
+1. The execution row is inserted before dispatch; phase intent must also be durably committed before its corresponding IPC boundary.
+2. Phase registration is atomic and sequence-guarded. Only a new `REGISTERED` result authorizes a future caller to dispatch; `ALREADY_REGISTERED` must not trigger a repeat dispatch.
+3. A new phase cannot be registered until the previous phase callback has been accepted and its result explicitly resolved.
+4. Callback acceptance requires the latest persisted phase, exact resultDirectoryId and expected action; a callback can be consumed only once.
+5. Invalid, stale, out-of-order and duplicate callbacks do not advance state or phase sequence.
+6. The persistence API does not itself cancel timeout, read result files, update UI, verify the filesystem or dispatch another phase; those remain receiver/adapter responsibilities.
+7. The schema migration changes only the isolated G2 database. The active database is not migrated or opened by this stage.
+8. Do not automatically redispatch after restart or when a phase intent already exists.
+9. Do not persist secrets, raw shell strings, callback tokens or transient Android callback objects.
 
 ## Crash-window analysis
 - Crash before PREPARED commit: no durable operation record; adapter must not yet have been called.
@@ -91,20 +94,18 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 - existing callback ordering, duplicate, rejection, exception, and validation cases remain covered.
 
 ## Still not implemented
-- Schema version 1 Room/SQLite database, execution entity, DAO, and repository are now implemented.
-- Repository updates are guarded by the record revision inside a database transaction; successful updates increment the revision.
-- Robolectric tests cover round-trip serialization, duplicate IDs, stale writers, unfinished-state enumeration, and close/reopen persistence.
-- Migration from schema version 1 onward is not implemented yet; future schema changes must add explicit Room migrations and commit exported schema JSON.
-- Startup reconciliation policy and resource-reference resolver.
+- CI execution and review of the current phase-persistence implementation SHA; the last green run predates schema v2.
+- Commit/review of the KSP-generated schema-v2 JSON artifact after the manual G2 workflow runs.
+- Startup reconciliation coordinator and resource-reference resolver.
+- Android callback receiver integration with the persistence API.
 - Production asynchronous Termux adapter.
 - Termux-side atomic create and exact-target verification.
-- UI integration.
+- UI integration and device acceptance.
 
 ## Next order
-1. Run CI for the Room-backed repository and persistence tests.
-2. Inspect and commit the generated Room schema JSON for version 1.
-3. Add migration tests whenever the schema changes.
-4. Integrate the durable repository with app lifecycle/startup reconciliation.
-5. Only then implement the Termux RUN_COMMAND adapter and device validation.
+1. Run the existing manual-only G2 Domain Tests workflow on the current branch head and inspect its job logs.
+2. Download and review the generated `room-schema-v2` artifact, then commit the exact generated schema JSON; do not hand-author its identity hash.
+3. Keep this persistence milestone separate from startup recovery, receiver integration and Termux adapter work; each requires its own safety review and approval.
+4. Only after those later gates are separately approved should Application/bootstrap/UI/Manifest wiring or device-side dispatch be considered.
 
 No APK installation or device-side operation is required for the current stage.
