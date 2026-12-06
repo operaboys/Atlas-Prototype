@@ -1,52 +1,79 @@
-# G2 — Durable execution repository and startup recovery
+# G2 — Isolated persistence boundary and recovery contract
 
-Status: Room persistence implemented and tested; application startup recovery integrated; generated Room schema committed.
-Repository: `operaboys/Atlas-Prototype`, branch `main`.
+Status: Isolated G2 Room database/repository and persistence tests are implemented on `g2/createdirectory-isolated-persistence`. G2 startup recovery and phase-level recovery evidence are NOT implemented. The G2 database is not opened by the application.
+Current branch baseline before this documentation-only update: `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`.
+Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
-## Startup behavior
+## 1. Current implementation — verified in source
 
-The application owns one Room database named `atlas-executions.db` and exposes its Room-backed repository. On process startup, recovery runs on a dedicated single-thread executor, never on the main thread.
+The isolated G2 persistence boundary consists of:
+- `AtlasG2ExecutionDatabase`, with database name `atlas-g2-executions.db`;
+- `RoomG2DirectoryExecutionRepository`;
+- the existing `DirectoryExecutionEntity` and `DirectoryExecutionDao` reused by the G2 database;
+- generated Room schema version 1;
+- `AtlasG2ExecutionDatabaseTest`.
 
-The recovery pass enumerates only PREPARED, DISPATCHED, and UNKNOWN records. PREPARED and DISPATCHED are changed to UNKNOWN using the domain reducer and the repository's revision-guarded update. UNKNOWN remains unchanged. Terminal records are not returned by the unfinished query and are never rewritten.
+The database class comment explicitly says this database is not opened by the application in this stage. The repository is constructed from `AtlasG2ExecutionDatabase`, not `AtlasExecutionDatabase`.
 
-This is intentionally not a retry mechanism. A crash can happen before or after the external dispatch boundary; startup cannot infer which. No operation is automatically dispatched again. Adapter-specific, execution-ID-correlated evidence is required before UNKNOWN can become SUCCEEDED or FAILED.
+The current entity stores execution ID, overall status, request snapshot and existing result/error fields. It does NOT store per-phase dispatch intent, expected phase, or resultDirectoryId. The DAO's unfinished query returns PREPARED, DISPATCHED and UNKNOWN records; this is a query capability, not a startup recovery process.
 
-## Tests
+## 2. Verified test scope and CI evidence
 
-- PREPARED and DISPATCHED become UNKNOWN.
-- UNKNOWN remains UNKNOWN.
-- SUCCEEDED and FAILED remain terminal.
-- A second recovery pass is idempotent.
-- Existing Room repository tests continue to cover persistence, revisions, and close/reopen behavior.
+The G2 persistence tests cover:
+- insert/read and request snapshot round-trip;
+- duplicate insert rejection;
+- revision-guarded update and stale-writer rejection;
+- unfinished-state query for PREPARED, DISPATCHED and UNKNOWN;
+- physical independence between a G2 database instance and a separately opened active-database test instance;
+- record durability across G2 database close/reopen.
 
-The GitHub Actions run for startup recovery completed successfully:
-- Workflow run: `41205708764`
-- Commit under test: `6d7bda742058301643fba38ffc8ca5cf1f592523`
-- Result: all job steps succeeded, including unit tests and Room schema export.
+GitHub Actions evidence:
+- Workflow run: [47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528)
+- Job: `domain-tests`, completed successfully.
+- Command: `gradle --no-daemon testDebugUnitTest`; result: `BUILD SUCCESSFUL`.
+- Code/test commit: `a558b711efbcdf56956b038e03788e8c95a7cfe8`.
+- Follow-up schema commit: `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`; it was not independently rebuilt.
+- Artifact: `room-schema-v1`, artifact ID `16006063709`.
 
-## Schema artifact
+This is unit/persistence CI evidence only. It does not prove application startup recovery, Termux dispatch, callback correlation, exact-target verification, or device acceptance.
 
-The exact KSP-generated Room schema JSON was downloaded from artifact `room-schema-v1` (artifact ID `13044368189`) produced by workflow run `41205708764`.
+## 3. Accepted G2 recovery contract — design decision, not implementation
 
-It is committed unchanged at:
-`app/schemas/org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase/1.json`
+- G2 unresolved execution recovery may read only `atlas-g2-executions.db`.
+- The active `atlas-executions.db` remains outside this G2 gate. No G2 repository is to be wired to the active database.
+- Each phase's dispatch intent, expected phase and resultDirectoryId must be durably recorded before IPC.
+- A restart before a durable dispatch intent may be classified `NOT_STARTED`.
+- A restart after durable intent, or whenever RUN_COMMAND may have been sent, must conservatively remain `UNKNOWN` until correlated evidence resolves it.
+- Startup reconciliation may inspect only evidence for a known execution and the exact result directory registered for that phase.
+- No new RUN_COMMAND, automatic retry, broad filesystem/result scan, or cleanup is allowed during recovery.
+- Target directory existence after callback loss does not prove that this execution created it. Without valid correlated result and attribution, preserve `UNKNOWN`.
 
-The generated file's SHA-256 is `51f7b884da15556ca146dd46b35b77cd256bd572290e71e2797699ee5a29fba4`. Its Git blob SHA is `557be30d265f3784d88875a7f0622972ebb4ac4d`. The Room identity hash is retained exactly as generated; it was not hand-authored.
+## 4. Not implemented — explicit boundary
 
-## Boundaries still open
+- No G2 startup recovery coordinator or Application startup hook.
+- No phase-level durable dispatch-intent fields or phase/result-directory registration API.
+- No G2 callback receiver integration or full tuple validation.
+- No Termux RUN_COMMAND adapter.
+- No exact-target verifier.
+- No automatic retry or WorkManager dispatch.
+- No device acceptance evidence.
 
-- No Termux CreateDirectory adapter is wired.
-- No automatic retry or WorkManager dispatch is introduced.
-- No resource-reference resolver or adapter-specific reconciliation verifier is introduced.
-- The existing Experiment 5 SAF result-file recovery remains a separate prototype path and is not treated as proof of G2 execution completion.
-- No final architecture decision is implied by this prototype integration.
+The presence of `getUnfinished()` does not mean recovery runs at startup. It only exposes records in recoverable states to a future, explicitly scoped recovery component.
 
-## Completed sequence
+## 5. Historical clarification — superseded G2 attribution
 
-1. Verify the CI run and download the generated Room schema artifact.
-2. Commit the generated schema JSON unchanged.
-3. Review startup recovery behavior and test evidence.
+An earlier version of this document described startup recovery through `atlas-executions.db`, an application-owned active database, and cited workflow run `41205708764`. Those statements describe the earlier active Prototype persistence/recovery path and its historical test evidence. They are NOT evidence that G2 uses that database or that G2 startup recovery is implemented.
 
-## Next sequence
+For G2, the governing implementation is the isolated `atlas-g2-executions.db` boundary described above. The active database and its bootstrap/recovery behavior are excluded from this G2 scope. The historical run `41205708764` is retained only as historical evidence for its original path; it is not a G2 acceptance run.
 
-Design the Termux adapter and exact-target verifier before implementation. The design must define how a dispatch is correlated to its original execution ID, what evidence is authoritative for success or failure, how ambiguity remains UNKNOWN, and how duplicate dispatch is prevented. Do not introduce automatic retry as a substitute for reconciliation.
+## 6. Next gated work
+
+1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId.
+2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, revision conflicts and restart classification.
+3. Design recovery over known G2 execution IDs and exact result directories, without redispatch or broad scans.
+4. Review the adapter/receiver and exact-target verification design.
+5. Obtain separate explicit approval before Application/bootstrap wiring, Manifest/runtime integration or any device-side Termux dispatch.
+
+No active database, Journal, Logger, schema, migration, bootstrap, user data, workflow trigger, or device state is changed by this document.
+
+End.
