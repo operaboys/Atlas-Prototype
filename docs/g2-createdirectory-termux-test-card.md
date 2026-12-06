@@ -1,8 +1,9 @@
 # G2 Test Card — Termux Private Filesystem CreateDirectory
 
-Status: READY FOR CONTROLLED DEVICE EXECUTION after adapter implementation
-Decision: G2-ADR-001
-Target: disposable directory under Termux private home
+Status: NOT READY FOR DEVICE EXECUTION.
+Current evidence: isolated G2 persistence foundation is implemented and unit-tested; Termux adapter, phase-level durable intent, callback correlation, exact-target verifier, and device acceptance are not implemented.
+Decision: G2-ADR-001 plus accepted G2 callback/recovery contracts (2026-12-06).
+Target: disposable directory under Termux private home.
 Action: atlas.files.create-directory v1
 Policy: CREATE_ONLY
 Adapter candidate: Termux RUN_COMMAND
@@ -36,7 +37,7 @@ Record before each run:
 - parent is writable by Termux;
 - no child with the test target name exists for the success case.
 
-If any precondition fails, stop before dispatch and record the specific reason.
+If any precondition fails, stop before a mutating CREATE dispatch and record the specific reason. A read-only preflight dispatch, if used, must be counted separately as described in TCD-05.
 
 ## 4. Parent reference fixture
 
@@ -59,8 +60,11 @@ This fixture resolver is experimental. It is not the final Project RootReference
 - Termux adapter checks service, permission, package visibility and explicit parent reference.
 - Adapter sends a fixed operation through RUN_COMMAND using safely separated arguments; no interpolation of user-controlled data into shell code.
 - A unique executionId correlates dispatch and result.
+- Each RUN_COMMAND phase is correlated by the accepted tuple `(executionId, phase, resultDirectoryId)`.
+- The expected phase and resultDirectoryId must be durably recorded in the isolated G2 persistence store before that phase is dispatched.
+- Receiver validates action, all tuple fields, and the persisted expected phase before cancelling timeout, reading result, updating projection, or dispatching a next phase.
 - Adapter verifies the postcondition in Termux's authoritative filesystem namespace.
-- SUCCESS only after verification confirms the child is a directory under the intended parent.
+- SUCCESS only after a valid CREATE result and exact-target verification confirm the child is a directory under the intended parent.
 - Existing target maps to CONFLICT; no overwrite or reuse.
 - If command may have run but result/verification is unavailable, return UNKNOWN.
 - A missing callback alone is not proof of failure.
@@ -72,18 +76,32 @@ This fixture resolver is experimental. It is not the final Project RootReference
 | TCD-01 | New absent child | SUCCESS | Termux-side `test -d` or equivalent confirms exact child; independent check after Action |
 | TCD-02 | Same child repeated | FAILURE / CONFLICT | Existing directory remains unchanged; second call does not report success |
 | TCD-03 | Existing regular file at target | FAILURE / CONFLICT | File remains a file; contents/hash unchanged |
-| TCD-04 | Invalid names: empty, `.`, `..`, slash, backslash, control chars | FAILURE / INVALID_INPUT | Adapter dispatch count zero; no filesystem mutation |
-| TCD-05 | Parent missing | FAILURE / precondition | No child created; dispatch zero if resolver detects it before dispatch |
-| TCD-06 | Parent not writable / permission denied | FAILURE / PERMISSION_DENIED or FILESYSTEM_FAILURE with precise category | No false success; observed permission evidence |
-| TCD-07 | RUN_COMMAND permission absent | FAILURE / PERMISSION_DENIED | No Intent sent; log records preflight rejection |
-| TCD-08 | RUN_COMMAND service unavailable / Termux absent | FAILURE / CAPABILITY_UNAVAILABLE | No command sent |
+| TCD-04 | Invalid names: empty, `.`, `..`, slash, backslash, control chars | FAILURE / INVALID_INPUT | Both RUN_COMMAND transport dispatch count and mutating CREATE dispatch count are zero; no filesystem mutation |
+| TCD-05 | Parent missing | FAILURE only when absence is definitive; otherwise UNKNOWN | Read-only preflight RUN_COMMAND may occur; mutating CREATE/mkdir dispatch count must be exactly zero; no filesystem mutation. Report transport and mutating dispatch counters separately |
+| TCD-06 | Parent not writable / permission denied | FAILURE / PERMISSION_DENIED or FILESYSTEM_FAILURE with precise category | No false success; observed permission evidence; no mutating CREATE after failed preflight |
+| TCD-07 | RUN_COMMAND permission absent | FAILURE / PERMISSION_DENIED | No Intent sent; both dispatch counters zero; log records preflight rejection |
+| TCD-08 | RUN_COMMAND service unavailable / Termux absent | FAILURE / CAPABILITY_UNAVAILABLE | No command sent; both dispatch counters zero |
 | TCD-09 | Termux external-app policy rejects caller | FAILURE / ADAPTER_REJECTED or permission category, based on observed platform result | Exact exception/result stage; no claim of execution |
 | TCD-10 | Atlas loses callback after dispatch | UNKNOWN until reconciliation | Command may continue; reconcile by executionId and exact target, never blindly re-run |
-| TCD-11 | Result arrives after Activity stop/recreation | truthful terminal result or UNKNOWN then reconciliation | ExecutionId correlation; late result does not attach to another execution |
+| TCD-11 | Result arrives after Activity stop/recreation | truthful terminal result or UNKNOWN then reconciliation | Full tuple correlation; late result does not attach to another execution |
 | TCD-12 | Concurrent same-name requests | one SUCCESS, one CONFLICT, or serialized equivalent | No duplicate or overwritten target; both IDs have truthful results |
-| TCD-13 | Parent reference with wrong kind/provenance | FAILURE / INVALID_INPUT | Adapter dispatch zero |
-| TCD-14 | Parent reference escapes fixture | FAILURE / INVALID_INPUT | No command sent; no path outside fixture touched |
+| TCD-13 | Parent reference with wrong kind/provenance | FAILURE / INVALID_INPUT | Both dispatch counters zero |
+| TCD-14 | Parent reference escapes fixture | FAILURE / INVALID_INPUT | Both dispatch counters zero; no path outside fixture touched |
 | TCD-15 | Verification says absent or cannot run | FAILURE only if non-execution is proven; otherwise UNKNOWN | Raw verification evidence and accurate status |
+
+### TCD-05 — required dispatch semantics
+
+Maintain two distinct counters:
+1. Total RUN_COMMAND transport dispatches, including read-only preflight phases.
+2. Mutating CREATE/mkdir dispatches.
+
+For a parent-missing scenario:
+- A read-only RUN_COMMAND preflight is permitted, so total transport dispatch may be greater than zero.
+- Mutating CREATE/mkdir dispatch count must be exactly zero.
+- No filesystem mutation may occur.
+- Zero transport dispatch may be claimed only when the error is detectable before IPC (for example invalid input/identity/kind/provenance, missing permission, or unavailable service).
+- Report the exact values of both counters; the phrase “zero dispatch” without naming the counter is not acceptable.
+- Report PARENT_MISSING only with definitive evidence. If preflight cannot reliably distinguish absent parent from permission or I/O failure, report UNKNOWN.
 
 ## 7. CREATE_ONLY race requirement
 
@@ -97,18 +115,22 @@ The test must establish:
 
 If the primitive's behavior cannot be established, document the residual race and do not claim race-safe CREATE_ONLY.
 
-## 8. UNKNOWN and reconciliation
+## 8. Callback correlation, UNKNOWN and reconciliation
 
 A lost callback, timeout, Atlas process death, or unavailable result channel does not prove that the Termux command stopped.
 
-Reconciliation must:
-1. query only the exact expected target associated with the execution record;
-2. verify parent identity and target type;
-3. distinguish created-by-this-execution from pre-existing target where evidence permits;
-4. avoid repeating a non-idempotent create blindly;
-5. remain UNKNOWN if attribution cannot be established.
+For every phase:
+1. Persist the expected phase and resultDirectoryId for the known execution before dispatch.
+2. Accept only a callback whose action, executionId, phase and resultDirectoryId match the persisted expectation.
+3. Reject invalid, stale, duplicate or out-of-order callbacks idempotently; rejection must not cancel timeout, read a result, update state, or dispatch another phase.
+4. Read only the registered result directory for that execution and phase; validate its marker/identity.
+5. Query only the exact expected target associated with the execution record.
+6. Verify parent identity and target type.
+7. Distinguish created-by-this-execution from a pre-existing target where evidence permits.
+8. Avoid repeating a non-idempotent create blindly.
+9. Remain UNKNOWN if attribution cannot be established.
 
-A directory merely existing after a lost callback is not always sufficient proof that this execution created it; concurrent actors may have created it.
+A directory merely existing after callback loss is not always sufficient proof that this execution created it; concurrent actors may have created it.
 
 ## 9. Required evidence bundle
 
@@ -119,29 +141,42 @@ For every test:
 - Android/API and Termux version;
 - preflight states (without secrets);
 - typed parent reference kind and provenance (redact locator where needed);
-- dispatch attempted yes/no and timestamp;
-- callback/result-file observation;
+- total RUN_COMMAND transport dispatch count;
+- mutating CREATE/mkdir dispatch count;
+- dispatch attempted yes/no and timestamp for each phase;
+- callback/result-file observation and validated correlation tuple;
 - shell exit code separately from Termux internal error;
 - independent Termux-side postcondition;
 - final ActionResult status/category;
 - relevant redacted log excerpt;
 - deviations and unresolved ambiguity.
 
-## 10. Exit criteria
+## 10. Current implementation evidence and limits
 
-This spike passes only if TCD-01, TCD-02, TCD-04, TCD-07, TCD-08, TCD-10 and TCD-13/14 behave truthfully, and the race test establishes the CREATE_ONLY guarantee. All failure cases must avoid false SUCCESS. A successful APK build or fake-adapter test is not device evidence.
+- Isolated G2 Room database and repository exist on `g2/createdirectory-isolated-persistence`.
+- The database name is `atlas-g2-executions.db`; its class explicitly states it is not opened by the application in this stage.
+- Current persistence tests cover insert/read, request snapshot round-trip, duplicate insert rejection, revision-guarded update, unfinished-state query, physical separation from a separately opened active-database test instance, and close/reopen durability.
+- Manual CI run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) passed `testDebugUnitTest` on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`; the generated schema was committed separately as `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`.
+- The current entity persists execution status and request snapshot, but not per-phase dispatch intent, expected phase, or resultDirectoryId.
+- No G2 Termux adapter, G2 callback receiver integration, exact-target verifier, or G2 startup recovery is implemented.
+- This CI evidence is not device acceptance and does not prove Termux execution.
+
+## 11. Exit criteria
+
+This spike passes only if TCD-01, TCD-02, TCD-04, TCD-07, TCD-08, TCD-10 and TCD-13/14 behave truthfully, TCD-05 meets its two-counter contract, callback correlation/recovery behave as specified, and the race test establishes the CREATE_ONLY guarantee. All failure cases must avoid false SUCCESS. A successful APK build or fake-adapter test is not device evidence.
 
 A pass validates only the Termux-private CreateDirectory vertical slice. It does not validate WriteFile, RunCommand, SAF, Project root persistence, or G3.
 
-## 11. Stop conditions
+## 12. Stop conditions
 
-Stop without dispatch if:
+Stop without mutating dispatch if:
 - parent reference is not explicit or cannot be safely resolved;
 - target parent is not the dedicated fixture;
 - RUN_COMMAND permission/service preflight fails;
 - operation would require enabling an external-app policy automatically;
 - argument handling would require shell-string interpolation;
-- execution cannot be correlated to its executionId;
+- execution cannot be correlated to its executionId and phase;
+- expected phase/resultDirectoryId has not been durably recorded;
 - postcondition verification would inspect an ambiguous or broader location.
 
 End.
