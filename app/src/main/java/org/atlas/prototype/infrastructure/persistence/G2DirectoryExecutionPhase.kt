@@ -1,0 +1,95 @@
+package org.atlas.prototype.infrastructure.persistence
+
+import androidx.room.Entity
+import androidx.room.Index
+
+/**
+ * Durable, G2-only dispatch intent for one RUN_COMMAND phase.
+ *
+ * The row must be committed before the transport boundary is crossed. A row therefore
+ * means dispatch may have happened; it is not evidence that dispatch or execution succeeded.
+ */
+data class G2PhaseDispatchIntent(
+    val executionId: String,
+    val phase: String,
+    val resultDirectoryId: String,
+    val expectedAction: String,
+    val intentRecordedAtEpochMillis: Long
+)
+
+data class G2PhaseCallback(
+    val executionId: String,
+    val phase: String,
+    val resultDirectoryId: String,
+    val action: String
+)
+
+enum class G2PhaseIntentRegistration {
+    REGISTERED,
+    ALREADY_REGISTERED,
+    INVALID_INPUT,
+    EXECUTION_NOT_FOUND,
+    EXECUTION_TERMINAL,
+    PREVIOUS_PHASE_PENDING,
+    CONFLICT
+}
+
+enum class G2PhaseCallbackAcceptance {
+    ACCEPTED,
+    EXECUTION_NOT_FOUND,
+    EXECUTION_TERMINAL,
+    NO_EXPECTED_PHASE,
+    TUPLE_MISMATCH,
+    ACTION_MISMATCH,
+    DUPLICATE
+}
+
+interface G2PhaseIntentRepository {
+    /** Only REGISTERED authorizes a caller to cross the dispatch boundary. */
+    fun recordPhaseDispatchIntent(intent: G2PhaseDispatchIntent): G2PhaseIntentRegistration
+
+    /** Atomically consumes the callback only when it matches the latest persisted expectation. */
+    fun acceptPhaseCallback(callback: G2PhaseCallback, acceptedAtEpochMillis: Long): G2PhaseCallbackAcceptance
+
+    fun getExpectedPhase(executionId: String): G2PhaseDispatchIntent?
+    fun getPhaseIntents(executionId: String): List<G2PhaseDispatchIntent>
+}
+
+@Entity(
+    tableName = "g2_directory_execution_phases",
+    primaryKeys = ["executionId", "phase"],
+    indices = [
+        Index(value = ["executionId", "sequence"], unique = true),
+        Index(value = ["executionId", "resultDirectoryId"], unique = true)
+    ]
+)
+data class G2DirectoryExecutionPhaseEntity(
+    val executionId: String,
+    val phase: String,
+    val sequence: Int,
+    val resultDirectoryId: String,
+    val expectedAction: String,
+    val intentRecordedAtEpochMillis: Long,
+    val callbackAcceptedAtEpochMillis: Long?
+) {
+    fun toIntent() = G2PhaseDispatchIntent(
+        executionId = executionId,
+        phase = phase,
+        resultDirectoryId = resultDirectoryId,
+        expectedAction = expectedAction,
+        intentRecordedAtEpochMillis = intentRecordedAtEpochMillis
+    )
+
+    companion object {
+        fun fromIntent(intent: G2PhaseDispatchIntent, sequence: Int) =
+            G2DirectoryExecutionPhaseEntity(
+                executionId = intent.executionId,
+                phase = intent.phase,
+                sequence = sequence,
+                resultDirectoryId = intent.resultDirectoryId,
+                expectedAction = intent.expectedAction,
+                intentRecordedAtEpochMillis = intent.intentRecordedAtEpochMillis,
+                callbackAcceptedAtEpochMillis = null
+            )
+    }
+}
