@@ -95,7 +95,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 
 ## Still not implemented
 - CI execution and review of the current phase-persistence implementation SHA; the last green run predates schema v2.
-- Commit/review of the KSP-generated schema-v2 JSON artifact after the manual G2 workflow runs.
+- KSP-generated schema-v2 JSON artifact reviewed and committed at `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e`; artifact ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
 - Startup reconciliation coordinator and resource-reference resolver.
 - Android callback receiver integration with the persistence API.
 - Production asynchronous Termux adapter.
@@ -103,8 +103,8 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 - UI integration and device acceptance.
 
 ## Next order
-1. Run the existing manual-only G2 Domain Tests workflow on the current branch head and inspect its job logs.
-2. Download and review the generated `room-schema-v2` artifact, then commit the exact generated schema JSON; do not hand-author its identity hash.
+1. Run the G2 Domain Tests workflow on the intended branch/SHA and inspect its job result; Phase B validation completed in run #47707111886 using `workflow_dispatch`.
+2. Download/review the generated `room-schema-v2` artifact and commit the exact generated schema JSON; COMPLETED in commit `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e`. Do not hand-author its identity hash.
 3. Keep this persistence milestone separate from startup recovery, receiver integration and Termux adapter work; each requires its own safety review and approval.
 4. Only after those later gates are separately approved should Application/bootstrap/UI/Manifest wiring or device-side dispatch be considered.
 
