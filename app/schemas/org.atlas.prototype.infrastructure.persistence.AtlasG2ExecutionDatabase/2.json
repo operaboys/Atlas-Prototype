@@ -1,0 +1,57 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "89caf0fb918078790551e96dda69a40c",
+    "entities": [
+      {
+        "tableName": "directory_executions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`executionId` TEXT NOT NULL, `status` TEXT NOT NULL, `createdLocationReference` TEXT, `createdLocationKind` TEXT, `errorCategory` TEXT, `errorSource` TEXT, `errorUserMessage` TEXT, `errorTechnicalDetails` TEXT, `parentReferenceId` TEXT, `parentKind` TEXT, `parentProvenance` TEXT, `directoryName` TEXT, `conflictPolicy` TEXT, `revision` INTEGER NOT NULL, PRIMARY KEY(`executionId`))",
+        "fields": [
+          {"fieldPath":"executionId","columnName":"executionId","affinity":"TEXT","notNull":true},
+          {"fieldPath":"status","columnName":"status","affinity":"TEXT","notNull":true},
+          {"fieldPath":"createdLocationReference","columnName":"createdLocationReference","affinity":"TEXT","notNull":false},
+          {"fieldPath":"createdLocationKind","columnName":"createdLocationKind","affinity":"TEXT","notNull":false},
+          {"fieldPath":"errorCategory","columnName":"errorCategory","affinity":"TEXT","notNull":false},
+          {"fieldPath":"errorSource","columnName":"errorSource","affinity":"TEXT","notNull":false},
+          {"fieldPath":"errorUserMessage","columnName":"errorUserMessage","affinity":"TEXT","notNull":false},
+          {"fieldPath":"errorTechnicalDetails","columnName":"errorTechnicalDetails","affinity":"TEXT","notNull":false},
+          {"fieldPath":"parentReferenceId","columnName":"parentReferenceId","affinity":"TEXT","notNull":false},
+          {"fieldPath":"parentKind","columnName":"parentKind","affinity":"TEXT","notNull":false},
+          {"fieldPath":"parentProvenance","columnName":"parentProvenance","affinity":"TEXT","notNull":false},
+          {"fieldPath":"directoryName","columnName":"directoryName","affinity":"TEXT","notNull":false},
+          {"fieldPath":"conflictPolicy","columnName":"conflictPolicy","affinity":"TEXT","notNull":false},
+          {"fieldPath":"revision","columnName":"revision","affinity":"INTEGER","notNull":true}
+        ],
+        "primaryKey": {"autoGenerate":false,"columnNames":["executionId"]},
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "g2_directory_execution_phases",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`executionId` TEXT NOT NULL, `phase` TEXT NOT NULL, `sequence` INTEGER NOT NULL, `resultDirectoryId` TEXT NOT NULL, `expectedAction` TEXT NOT NULL, `intentRecordedAtEpochMillis` INTEGER NOT NULL, `callbackAcceptedAtEpochMillis` INTEGER, `phaseResolvedAtEpochMillis` INTEGER, PRIMARY KEY(`executionId`, `phase`))",
+        "fields": [
+          {"fieldPath":"executionId","columnName":"executionId","affinity":"TEXT","notNull":true},
+          {"fieldPath":"phase","columnName":"phase","affinity":"TEXT","notNull":true},
+          {"fieldPath":"sequence","columnName":"sequence","affinity":"INTEGER","notNull":true},
+          {"fieldPath":"resultDirectoryId","columnName":"resultDirectoryId","affinity":"TEXT","notNull":true},
+          {"fieldPath":"expectedAction","columnName":"expectedAction","affinity":"TEXT","notNull":true},
+          {"fieldPath":"intentRecordedAtEpochMillis","columnName":"intentRecordedAtEpochMillis","affinity":"INTEGER","notNull":true},
+          {"fieldPath":"callbackAcceptedAtEpochMillis","columnName":"callbackAcceptedAtEpochMillis","affinity":"INTEGER","notNull":false},
+          {"fieldPath":"phaseResolvedAtEpochMillis","columnName":"phaseResolvedAtEpochMillis","affinity":"INTEGER","notNull":false}
+        ],
+        "primaryKey": {"autoGenerate":false,"columnNames":["executionId","phase"]},
+        "indices": [
+          {"name":"index_g2_directory_execution_phases_executionId_sequence","unique":true,"columnNames":["executionId","sequence"],"orders":[],"createSql":"CREATE UNIQUE INDEX IF NOT EXISTS `index_g2_directory_execution_phases_executionId_sequence` ON `${TABLE_NAME}` (`executionId`, `sequence`)"},
+          {"name":"index_g2_directory_execution_phases_executionId_resultDirectoryId","unique":true,"columnNames":["executionId","resultDirectoryId"],"orders":[],"createSql":"CREATE UNIQUE INDEX IF NOT EXISTS `index_g2_directory_execution_phases_executionId_resultDirectoryId` ON `${TABLE_NAME}` (`executionId`, `resultDirectoryId`)"}
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '89caf0fb918078790551e96dda69a40c')"
+    ]
+  }
+}
