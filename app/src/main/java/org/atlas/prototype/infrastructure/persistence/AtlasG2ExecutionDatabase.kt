@@ -39,6 +39,7 @@ abstract class AtlasG2ExecutionDatabase : RoomDatabase() {
                         expectedAction TEXT NOT NULL,
                         intentRecordedAtEpochMillis INTEGER NOT NULL,
                         callbackAcceptedAtEpochMillis INTEGER,
+                        phaseResolvedAtEpochMillis INTEGER,
                         PRIMARY KEY(executionId, phase)
                     )
                     """.trimIndent()

@@ -12,7 +12,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -115,7 +114,7 @@ class G2PhaseIntentPersistenceTest {
     }
 
     @Test
-    fun nextPhaseCannotBeRegisteredUntilExpectedCallbackIsAccepted() {
+    fun nextPhaseRequiresAcceptedCallbackAndResolvedPhaseResult() {
         assertTrue(repository.insertIfAbsent(execution("phase-execution")))
         assertEquals(G2PhaseIntentRegistration.REGISTERED, repository.recordPhaseDispatchIntent(intent("PREFLIGHT")))
         assertEquals(
@@ -126,6 +125,14 @@ class G2PhaseIntentPersistenceTest {
         assertEquals(
             G2PhaseCallbackAcceptance.ACCEPTED,
             repository.acceptPhaseCallback(callback("PREFLIGHT"), 1_500L)
+        )
+        assertEquals(
+            G2PhaseIntentRegistration.PREVIOUS_PHASE_PENDING,
+            repository.recordPhaseDispatchIntent(intent("CREATE"))
+        )
+        assertEquals(
+            G2PhaseResolution.RESOLVED,
+            repository.markPhaseResolved("phase-execution", "PREFLIGHT", "result-PREFLIGHT", 1_600L)
         )
         assertEquals(
             G2PhaseIntentRegistration.REGISTERED,
@@ -175,6 +182,7 @@ class G2PhaseIntentPersistenceTest {
             repository.acceptPhaseCallback(callback("PREFLIGHT"), 1_600L)
         )
 
+        repository.markPhaseResolved("phase-execution", "PREFLIGHT", "result-PREFLIGHT", 1_650L)
         repository.recordPhaseDispatchIntent(intent("CREATE"))
         assertEquals(
             G2PhaseCallbackAcceptance.TUPLE_MISMATCH,
@@ -188,6 +196,7 @@ class G2PhaseIntentPersistenceTest {
         assertTrue(repository.insertIfAbsent(execution("phase-execution")))
         repository.recordPhaseDispatchIntent(intent("PREFLIGHT", resultDirectoryId = "shared-result"))
         repository.acceptPhaseCallback(callback("PREFLIGHT", resultDirectoryId = "shared-result"), 1_500L)
+        repository.markPhaseResolved("phase-execution", "PREFLIGHT", "shared-result", 1_600L)
         assertEquals(
             G2PhaseIntentRegistration.CONFLICT,
             repository.recordPhaseDispatchIntent(intent("CREATE", resultDirectoryId = "shared-result"))
@@ -209,6 +218,8 @@ class G2PhaseIntentPersistenceTest {
 
     @Test
     fun phaseIntentAndCallbackConsumptionSurviveDatabaseReopen() {
+        database.close()
+        open("atlas-g2-phase-reopen-test.db")
         assertTrue(repository.insertIfAbsent(execution("phase-execution")))
         repository.recordPhaseDispatchIntent(intent("CREATE"))
         database.close()
@@ -239,7 +250,7 @@ class G2PhaseIntentPersistenceTest {
         legacy.execSQL(
             """
             CREATE TABLE directory_executions (
-                executionId TEXT NOT NULL PRIMARY KEY,
+                executionId TEXT NOT NULL,
                 status TEXT NOT NULL,
                 createdLocationReference TEXT,
                 createdLocationKind TEXT,
@@ -252,7 +263,8 @@ class G2PhaseIntentPersistenceTest {
                 parentProvenance TEXT,
                 directoryName TEXT,
                 conflictPolicy TEXT,
-                revision INTEGER NOT NULL
+                revision INTEGER NOT NULL,
+                PRIMARY KEY(executionId)
             )
             """.trimIndent()
         )

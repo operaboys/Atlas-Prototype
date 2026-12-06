@@ -44,12 +44,33 @@ enum class G2PhaseCallbackAcceptance {
     DUPLICATE
 }
 
+enum class G2PhaseResolution {
+    RESOLVED,
+    EXECUTION_NOT_FOUND,
+    EXECUTION_TERMINAL,
+    NO_EXPECTED_PHASE,
+    TUPLE_MISMATCH,
+    CALLBACK_NOT_ACCEPTED,
+    ALREADY_RESOLVED
+}
+
 interface G2PhaseIntentRepository {
     /** Only REGISTERED authorizes a caller to cross the dispatch boundary. */
     fun recordPhaseDispatchIntent(intent: G2PhaseDispatchIntent): G2PhaseIntentRegistration
 
     /** Atomically consumes the callback only when it matches the latest persisted expectation. */
     fun acceptPhaseCallback(callback: G2PhaseCallback, acceptedAtEpochMillis: Long): G2PhaseCallbackAcceptance
+
+    /**
+     * Records that the accepted callback's phase result has been parsed and validated.
+     * Callback receipt alone must never unlock the next phase.
+     */
+    fun markPhaseResolved(
+        executionId: String,
+        phase: String,
+        resultDirectoryId: String,
+        resolvedAtEpochMillis: Long
+    ): G2PhaseResolution
 
     fun getExpectedPhase(executionId: String): G2PhaseDispatchIntent?
     fun getPhaseIntents(executionId: String): List<G2PhaseDispatchIntent>
@@ -70,7 +91,8 @@ data class G2DirectoryExecutionPhaseEntity(
     val resultDirectoryId: String,
     val expectedAction: String,
     val intentRecordedAtEpochMillis: Long,
-    val callbackAcceptedAtEpochMillis: Long?
+    val callbackAcceptedAtEpochMillis: Long?,
+    val phaseResolvedAtEpochMillis: Long?
 ) {
     fun toIntent() = G2PhaseDispatchIntent(
         executionId = executionId,
@@ -89,7 +111,8 @@ data class G2DirectoryExecutionPhaseEntity(
                 resultDirectoryId = intent.resultDirectoryId,
                 expectedAction = intent.expectedAction,
                 intentRecordedAtEpochMillis = intent.intentRecordedAtEpochMillis,
-                callbackAcceptedAtEpochMillis = null
+                callbackAcceptedAtEpochMillis = null,
+                phaseResolvedAtEpochMillis = null
             )
     }
 }
