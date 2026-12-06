@@ -1,6 +1,6 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, coordinator, isolated G2 Room database and repository are implemented on the isolated G2 branch and covered by unit tests. Phase-level durable intent, Termux platform adapter, callback correlation integration, exact-target verification, startup recovery for G2, UI integration and device acceptance are not implemented.
+Status: Domain execution model, coordinator and isolated G2 persistence are implemented. The G2-only database now has a phase-intent table, schema version 2 migration, atomic intent registration, expected-action/full-tuple callback acceptance, duplicate rejection and an explicit phase-result resolution gate. New persistence and migration tests are committed; CI for the current implementation SHA is pending. Termux adapter, receiver integration, exact-target verification, G2 startup recovery, UI integration and device acceptance remain unimplemented.
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
@@ -83,10 +83,13 @@ The accepted phase-correlation contract is:
 The isolated G2 branch adds:
 - `AtlasG2ExecutionDatabase`, database name `atlas-g2-executions.db`;
 - `RoomG2DirectoryExecutionRepository`;
-- generated Room schema version 1;
-- Robolectric tests for insert/read, request snapshot round-trip, duplicate insert rejection, revision-guarded updates, unfinished-state query, physical separation from an active-database test instance, and close/reopen durability.
+- Room schema version 2, with a new G2-only phase-intent table and an explicit 1→2 migration;
+- a phase-intent API that records `(executionId, phase, resultDirectoryId, expectedAction)` before dispatch, rejects conflicting/repeated registrations, and permits only one unresolved phase at a time;
+- atomic callback acceptance against the latest persisted phase, result-directory ID and expected action; duplicate and out-of-order callbacks are rejected;
+- a separate phase-resolution marker so callback receipt alone cannot authorize the next phase;
+- Robolectric coverage for registration, tuple/action mismatch, duplicate and stale callbacks, phase sequencing, terminal executions, close/reopen durability and v1→v2 migration.
 
-The G2 database class explicitly documents that the application does not open it in this stage. The repository stores the current `DirectoryExecution` state and request snapshot. The current entity does not yet store per-phase dispatch intent, expected phase, or resultDirectoryId. Therefore the accepted phase-correlation contract is not yet implemented by this persistence layer.
+The G2 database class explicitly documents that the application does not open it in this stage. The existing execution entity and DAO are unchanged; phase metadata lives in a separate G2-only table. The active `AtlasExecutionDatabase` remains version 1 and is not part of this migration. These APIs are persistence primitives only: no Android receiver calls them yet, and no transport dispatch is wired.
 
 The G2 store must remain isolated. Do not route G2 records through `atlas-executions.db`, the active application repository, or Logger/Journal persistence.
 
@@ -127,11 +130,10 @@ Transport-specific exceptions and Termux internal error codes must be mapped in 
 - Repository update failures are surfaced rather than silently ignored.
 - Isolated G2 Room database and repository, with the persistence tests listed above.
 
-Evidence: manual GitHub Actions run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528), job `domain-tests`, ran `gradle --no-daemon testDebugUnitTest` successfully on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`. The schema-only follow-up commit `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e` was not independently rebuilt. CI is not device evidence.
+Historical baseline evidence only: manual GitHub Actions run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) passed `testDebugUnitTest` on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`; it predates the phase-intent implementation. The current implementation commit `91eb788da0ade6ecac2ccad551bf8ce460a9e195` has not yet been run in CI. CI, when run, will remain unit/persistence evidence only, not device evidence.
 
 ## 9. Not implemented
 
-- Durable per-phase dispatch intent and expected phase/resultDirectoryId fields.
 - G2 Android RUN_COMMAND service adapter.
 - G2 PendingIntent callback receiver integration.
 - Termux-side exact-target verifier and atomic mkdir execution.
@@ -141,8 +143,8 @@ Evidence: manual GitHub Actions run [#47694739528](https://github.com/operaboys/
 
 ## 10. Next sequence — design/implementation gates
 
-1. Define the isolated G2 schema/repository extension for phase intent, expected phase and resultDirectoryId; preserve the active database untouched.
-2. Add persistence and revision/idempotency tests for phase registration and callback acceptance/rejection.
+1. Define the isolated G2 schema/repository extension for phase intent, expected phase and resultDirectoryId; preserve the active database untouched. — IMPLEMENTED in schema v2; CI pending.
+2. Add persistence and revision/idempotency tests for phase registration and callback acceptance/rejection. — IMPLEMENTED; CI pending.
 3. Define startup reconciliation rules over known G2 execution IDs and exact phase result directories; no redispatch, broad scan or cleanup.
 4. Implement the fixed-operation Termux adapter only after the phase metadata and callback contracts are implemented and reviewed.
 5. Integrate receiver/result parsing and exact-target verification with full tuple validation.

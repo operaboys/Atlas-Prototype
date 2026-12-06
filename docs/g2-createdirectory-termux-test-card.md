@@ -1,7 +1,7 @@
 # G2 Test Card — Termux Private Filesystem CreateDirectory
 
 Status: NOT READY FOR DEVICE EXECUTION.
-Current evidence: isolated G2 persistence foundation is implemented and unit-tested; Termux adapter, phase-level durable intent, callback correlation, exact-target verifier, and device acceptance are not implemented.
+Current evidence: isolated G2 persistence now includes phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating; new tests and v1→v2 migration are committed, but current CI is pending. Termux adapter, Android receiver integration, exact-target verifier and device acceptance are not implemented.
 Decision: G2-ADR-001 plus accepted G2 callback/recovery contracts (2026-12-06).
 Target: disposable directory under Termux private home.
 Action: atlas.files.create-directory v1
@@ -155,9 +155,10 @@ For every test:
 
 - Isolated G2 Room database and repository exist on `g2/createdirectory-isolated-persistence`.
 - The database name is `atlas-g2-executions.db`; its class explicitly states it is not opened by the application in this stage.
-- Current persistence tests cover insert/read, request snapshot round-trip, duplicate insert rejection, revision-guarded update, unfinished-state query, physical separation from a separately opened active-database test instance, and close/reopen durability.
-- Manual CI run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) passed `testDebugUnitTest` on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`; the generated schema was committed separately as `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`.
-- The current entity persists execution status and request snapshot, but not per-phase dispatch intent, expected phase, or resultDirectoryId.
+- Existing persistence tests cover execution insert/read, request snapshot round-trip, duplicate insert rejection, revision-guarded update, unfinished-state query, active-database test-instance separation, and close/reopen durability.
+- New G2 phase tests cover durable registration, idempotent/conflicting registration, callback action and full-tuple checks, duplicate/stale rejection, phase sequencing, explicit result-resolution gating, terminal-state rejection, close/reopen durability and v1→v2 migration.
+- The original execution entity and DAO remain unchanged; phase metadata is stored in a separate table in `atlas-g2-executions.db`.
+- Historical CI run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) covers the earlier schema-v1 baseline only. Current implementation SHA `91eb788da0ade6ecac2ccad551bf8ce460a9e195` has not yet been tested by Actions; no current green evidence is claimed.
 - No G2 Termux adapter, G2 callback receiver integration, exact-target verifier, or G2 startup recovery is implemented.
 - This CI evidence is not device acceptance and does not prove Termux execution.
 

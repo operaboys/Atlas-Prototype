@@ -1,6 +1,6 @@
 # G2 — Isolated persistence boundary and recovery contract
 
-Status: Isolated G2 Room database/repository and persistence tests are implemented on `g2/createdirectory-isolated-persistence`. G2 startup recovery and phase-level recovery evidence are NOT implemented. The G2 database is not opened by the application.
+Status: Isolated G2 Room database/repository now includes schema v2 phase-intent persistence, callback tuple/action acceptance and explicit phase-result resolution. The 1→2 migration and new tests are committed; CI for the current SHA is pending. G2 startup recovery and receiver/Termux integration are NOT implemented. The G2 database is not opened by the application.
 Current branch baseline before this documentation-only update: `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`.
 Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
@@ -9,13 +9,14 @@ Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recov
 The isolated G2 persistence boundary consists of:
 - `AtlasG2ExecutionDatabase`, with database name `atlas-g2-executions.db`;
 - `RoomG2DirectoryExecutionRepository`;
-- the existing `DirectoryExecutionEntity` and `DirectoryExecutionDao` reused by the G2 database;
-- generated Room schema version 1;
-- `AtlasG2ExecutionDatabaseTest`.
+- the existing `DirectoryExecutionEntity` and `DirectoryExecutionDao` reused unchanged by the G2 database;
+- a separate `G2DirectoryExecutionPhaseEntity` and DAO for per-phase intent/correlation metadata;
+- Room schema version 2 and explicit migration 1→2;
+- `AtlasG2ExecutionDatabaseTest` and `G2PhaseIntentPersistenceTest`.
 
 The database class comment explicitly says this database is not opened by the application in this stage. The repository is constructed from `AtlasG2ExecutionDatabase`, not `AtlasExecutionDatabase`.
 
-The current entity stores execution ID, overall status, request snapshot and existing result/error fields. It does NOT store per-phase dispatch intent, expected phase, or resultDirectoryId. The DAO's unfinished query returns PREPARED, DISPATCHED and UNKNOWN records; this is a query capability, not a startup recovery process.
+The original execution entity stores execution ID, overall status, request snapshot and existing result/error fields and remains unchanged. The new G2-only phase table stores phase sequence, resultDirectoryId, expected action, durable intent timestamp, callback-accepted timestamp and phase-result-resolved timestamp. Registration and callback acceptance are transactional; next-phase registration is blocked until the previous phase result is explicitly resolved. The DAO's unfinished query still returns PREPARED, DISPATCHED and UNKNOWN records; this is a query capability, not a startup recovery process.
 
 ## 2. Verified test scope and CI evidence
 
@@ -35,7 +36,7 @@ GitHub Actions evidence:
 - Follow-up schema commit: `a21ac2ad24535fe855fcb5746069d6a57b6e2f2e`; it was not independently rebuilt.
 - Artifact: `room-schema-v1`, artifact ID `16006063709`.
 
-This is unit/persistence CI evidence only. It does not prove application startup recovery, Termux dispatch, callback correlation, exact-target verification, or device acceptance.
+This is historical unit/persistence CI evidence for schema v1 only. The new implementation SHA `91eb788da0ade6ecac2ccad551bf8ce460a9e195` has no CI run yet. Even a green run will not prove Application startup recovery, receiver integration, Termux dispatch, exact-target verification, or device acceptance.
 
 ## 3. Accepted G2 recovery contract — design decision, not implementation
 
@@ -51,8 +52,7 @@ This is unit/persistence CI evidence only. It does not prove application startup
 ## 4. Not implemented — explicit boundary
 
 - No G2 startup recovery coordinator or Application startup hook.
-- No phase-level durable dispatch-intent fields or phase/result-directory registration API.
-- No G2 callback receiver integration or full tuple validation.
+- No G2 callback receiver integration; the current full-tuple/action validation exists only as a persistence API and is not wired to Android callbacks.
 - No Termux RUN_COMMAND adapter.
 - No exact-target verifier.
 - No automatic retry or WorkManager dispatch.
@@ -68,8 +68,8 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId.
-2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, revision conflicts and restart classification.
+1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId. — IMPLEMENTED; current CI pending.
+2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, phase-result gating and v1→v2 migration. — IMPLEMENTED; current CI pending.
 3. Design recovery over known G2 execution IDs and exact result directories, without redispatch or broad scans.
 4. Review the adapter/receiver and exact-target verification design.
 5. Obtain separate explicit approval before Application/bootstrap wiring, Manifest/runtime integration or any device-side Termux dispatch.
