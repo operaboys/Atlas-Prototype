@@ -68,8 +68,8 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId. — IMPLEMENTED; current CI pending.
-2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, phase-result gating and v1→v2 migration. — IMPLEMENTED; current CI pending.
+1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId. — IMPLEMENTED; CI PASS in run #47707111886.
+2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, phase-result gating and v1→v2 migration. — IMPLEMENTED; CI PASS in run #47707111886.
 3. Design recovery over known G2 execution IDs and exact result directories, without redispatch or broad scans.
 4. Review the adapter/receiver and exact-target verification design.
 5. Obtain separate explicit approval before Application/bootstrap wiring, Manifest/runtime integration or any device-side Termux dispatch.
