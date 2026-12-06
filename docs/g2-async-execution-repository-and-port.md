@@ -95,7 +95,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 
 ## Still not implemented
 - CI execution and review of the current phase-persistence implementation SHA; the last green run predates schema v2.
-- KSP-generated schema-v2 JSON artifact reviewed and committed at `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e`; artifact ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
+- KSP-generated schema-v2 JSON artifact reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`; artifact ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
 - Startup reconciliation coordinator and resource-reference resolver.
 - Android callback receiver integration with the persistence API.
 - Production asynchronous Termux adapter.
