@@ -1,7 +1,7 @@
 # G2 Test Card — Termux Private Filesystem CreateDirectory
 
 Status: NOT READY FOR DEVICE EXECUTION.
-Current evidence: isolated G2 persistence includes phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating. Phase B unit/persistence tests and v1→v2 migration passed manual CI run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated schema v2 artifact ID `16012175585` was reviewed and committed at `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e`. Termux adapter, Android receiver integration, exact-target verifier and device acceptance are not implemented.
+Current evidence: isolated G2 persistence includes phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating. Phase B unit/persistence tests and v1→v2 migration passed manual CI run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated schema v2 artifact ID `16012175585` was reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. Termux adapter, Android receiver integration, exact-target verifier and device acceptance are not implemented.
 Decision: G2-ADR-001 plus accepted G2 callback/recovery contracts (2026-12-06).
 Target: disposable directory under Termux private home.
 Action: atlas.files.create-directory v1
