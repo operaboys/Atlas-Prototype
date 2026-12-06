@@ -1,7 +1,7 @@
 # G2 — Isolated persistence boundary and recovery contract
 
 Status: Isolated G2 Room database/repository now includes schema v2 phase-intent persistence, callback tuple/action acceptance and explicit phase-result resolution. The 1→2 migration and new tests are committed; CI for the current SHA is pending. G2 startup recovery and receiver/Termux integration are NOT implemented. The G2 database is not opened by the application.
-Current G2 phase-persistence implementation head: `11ab8449e0b809976043ab7339b4f8105c7ce78e` (CI pending).
+G2 phase-persistence code/test commit: `91eb788da0ade6ecac2ccad551bf8ce460a9e195` (CI pending; later commits on this branch update documentation and workflow artifact naming only).
 Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
 ## 1. Current implementation — verified in source
