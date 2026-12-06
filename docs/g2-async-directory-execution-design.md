@@ -1,6 +1,6 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, coordinator and isolated G2 persistence are implemented. The G2-only database now has a phase-intent table, schema version 2 migration, atomic intent registration, expected-action/full-tuple callback acceptance, duplicate rejection and an explicit phase-result resolution gate. New persistence and migration tests are committed; CI for the current implementation SHA is pending. Termux adapter, receiver integration, exact-target verification, G2 startup recovery, UI integration and device acceptance remain unimplemented.
+Status: Domain execution model, coordinator and isolated G2 persistence are implemented. The G2-only database now has a phase-intent table, schema version 2 migration, atomic intent registration, expected-action/full-tuple callback acceptance, duplicate rejection and an explicit phase-result resolution gate. New persistence and migration tests are committed; CI for the current implementation SHA is pending; the manual G2 workflow now exports the generated Room schema as `room-schema-v2`. Termux adapter, receiver integration, exact-target verification, G2 startup recovery, UI integration and device acceptance remain unimplemented.
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
