@@ -1,6 +1,6 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: Domain coordinator and G2-only Room execution repository are implemented. Phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating are implemented in schema v2; current CI is pending. Android receiver integration, startup recovery and Termux adapter remain unimplemented.
+Status: Domain coordinator and G2-only Room execution repository are implemented. Phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating are implemented in schema v2; unit/persistence and migration tests passed manual workflow run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`. Generated schema artifact `room-schema-v2` (ID `16012175585`) was reviewed and committed at `26c4ebc4acdc8c4397836e4cf451a6613a41aa6e. Android receiver integration, startup recovery and Termux adapter remain unimplemented.
 Related decision: G2-ADR-001.
 
 ## Implemented contracts
