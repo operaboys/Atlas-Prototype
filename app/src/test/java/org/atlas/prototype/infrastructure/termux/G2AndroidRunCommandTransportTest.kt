@@ -113,7 +113,7 @@ class G2AndroidRunCommandTransportTest {
             command.workingDirectory,
             intent.getStringExtra(G2AndroidTermuxContract.EXTRA_WORKDIR)
         )
-        assertTrue(intent.getBooleanExtra(G2AndroidTermuxContract.EXTRA_BACKGROUND, false))
+        assertEquals(G2AndroidTermuxContract.RUNNER_APP_SHELL, intent.getStringExtra(G2AndroidTermuxContract.EXTRA_RUNNER))
         assertEquals(
             G2AndroidTermuxContract.COMMAND_LABEL,
             intent.getStringExtra(G2AndroidTermuxContract.EXTRA_COMMAND_LABEL)
