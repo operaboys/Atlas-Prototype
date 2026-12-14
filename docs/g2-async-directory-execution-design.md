@@ -145,7 +145,7 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 10. Next sequence — implementation gates
 
-1. C2-A is validated by run `49361039969`. Validate C2-B with the existing manual G2 Domain Tests workflow on exact head `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`; inspect compile/test logs and generated schema artifact.
+1. C2-A is validated by run `49361039969`. Validate C2-B with the existing manual G2 Domain Tests workflow on exact head `648a2b811ee6fea50b381f6a8a2ab1c6936b774d`; inspect compile/test logs and generated schema artifact.
 2. C2-B source is implemented and awaits CI validation; keep the legacy receiver unchanged. C2-C remains a separate gate.
 3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
 4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.

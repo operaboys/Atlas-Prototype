@@ -71,7 +71,7 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. C2-A is validated by manual run `49361039969` on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. Run the existing G2 Domain Tests workflow manually on C2-B head `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`; inspect compile/test logs and the generated schema artifact. C2-B remains unvalidated until this exact SHA passes.
+1. C2-A is validated by manual run `49361039969` on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. Run the existing G2 Domain Tests workflow manually on C2-B head `648a2b811ee6fea50b381f6a8a2ab1c6936b774d`; inspect compile/test logs and the generated schema artifact. C2-B remains unvalidated until this exact SHA passes.
 2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
 4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
