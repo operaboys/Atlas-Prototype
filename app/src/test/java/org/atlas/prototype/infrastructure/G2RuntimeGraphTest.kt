@@ -1,5 +1,6 @@
 package org.atlas.prototype.infrastructure
 
+import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -16,7 +17,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(application = G2RuntimeTestApplication::class, sdk = [35])
+class G2RuntimeTestApplication : Application()
+
 class G2RuntimeGraphTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private var database: AtlasG2ExecutionDatabase? = null
