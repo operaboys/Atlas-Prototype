@@ -136,7 +136,7 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 9. Remaining implementation gates
 
-- C2-A Android RUN_COMMAND transport core and tests passed manual CI on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter invokes a timeout-arm hook after durable intent and before transport dispatch; C2-C must inject the Android controller (the isolated default remains no-op). C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists.
+- C2-A Android RUN_COMMAND transport and C2-B Android callback/SAF/timeout source passed manual unit CI. C2-B evidence is run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; later docs-only commits do not alter the tested code. No Application/UI/startup wiring or actual Termux dispatch exists.
 - C2-B implementation source is committed and awaits exact-SHA CI validation; the legacy receiver remains unchanged.
 - C2-B includes exact SAF per-phase result-directory allocation/marker reads and the Android process-local timeout controller. The adapter exposes the timeout-arm hook after durable intent and before IPC; C2-C must inject the Android controller (the isolated default remains no-op).
 - C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
