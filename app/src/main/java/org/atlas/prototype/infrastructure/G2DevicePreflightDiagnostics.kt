@@ -6,7 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import org.atlas.prototype.TermuxResultFiles
 import org.atlas.prototype.infrastructure.termux.AndroidG2SafDocumentOperations
-import org.atlas.prototype.infrastructure.termux.G2AndroidTermuxPackageInspector
+import org.atlas.prototype.infrastructure.termux.AndroidG2TermuxPackageInspector
 import org.atlas.prototype.infrastructure.termux.G2SafDocumentLookup
 import org.atlas.prototype.infrastructure.termux.G2TermuxPackageInspector
 import org.atlas.prototype.infrastructure.termux.G2TermuxProtocol
