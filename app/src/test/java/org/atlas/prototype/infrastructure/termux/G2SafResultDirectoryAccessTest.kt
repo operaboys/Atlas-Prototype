@@ -216,6 +216,16 @@ class G2SafResultDirectoryAccessTest {
     }
 
     @Test
+    fun unknownParentDoesNotQueryTargetOrCallCreateDocument() {
+        val operations = FakeOperations(G2SafDocumentLookup.Unknown)
+        val gateway = AndroidG2SafResultDocumentGateway(operations)
+
+        assertFalse(gateway.createDirectory(context, root.uri, "result-phase-0010"))
+        assertEquals(1, operations.queriedUris.size)
+        assertEquals(0, operations.createCalls)
+    }
+
+    @Test
     fun unknownTargetNeverCallsCreateDocument() {
         val operations = FakeOperations(
             G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null),
