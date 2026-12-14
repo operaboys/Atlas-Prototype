@@ -24,7 +24,8 @@ object G2AndroidTermuxContract {
     const val EXTRA_COMMAND_PATH = "com.termux.RUN_COMMAND_PATH"
     const val EXTRA_ARGUMENTS = "com.termux.RUN_COMMAND_ARGUMENTS"
     const val EXTRA_WORKDIR = "com.termux.RUN_COMMAND_WORKDIR"
-    const val EXTRA_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
+    const val EXTRA_RUNNER = "com.termux.RUN_COMMAND_RUNNER"
+    const val RUNNER_APP_SHELL = "app-shell"
     const val EXTRA_COMMAND_LABEL = "com.termux.RUN_COMMAND_COMMAND_LABEL"
     const val EXTRA_PENDING_INTENT = "com.termux.RUN_COMMAND_PENDING_INTENT"
     const val EXTRA_RESULT_DIRECTORY = "com.termux.RUN_COMMAND_RESULT_DIRECTORY"
@@ -251,7 +252,7 @@ class G2AndroidRunCommandTransport(
         .putExtra(G2AndroidTermuxContract.EXTRA_COMMAND_PATH, command.executable)
         .putExtra(G2AndroidTermuxContract.EXTRA_ARGUMENTS, command.arguments.toTypedArray())
         .putExtra(G2AndroidTermuxContract.EXTRA_WORKDIR, command.workingDirectory)
-        .putExtra(G2AndroidTermuxContract.EXTRA_BACKGROUND, true)
+        .putExtra(G2AndroidTermuxContract.EXTRA_RUNNER, G2AndroidTermuxContract.RUNNER_APP_SHELL)
         .putExtra(G2AndroidTermuxContract.EXTRA_COMMAND_LABEL, G2AndroidTermuxContract.COMMAND_LABEL)
         .putExtra(G2AndroidTermuxContract.EXTRA_PENDING_INTENT, pendingIntent)
         .putExtra(G2AndroidTermuxContract.EXTRA_RESULT_DIRECTORY, command.resultDirectoryPath)
