@@ -112,6 +112,8 @@ class AndroidG2TermuxPackageInspector(
 /**
  * Preflight only checks facts Android exposes locally. Termux's allow-external-apps property is
  * checked inside RunCommandService after IPC and is intentionally not guessed or modified here.
+ * Termux storage permission for the external result path is also a manual device prerequisite;
+ * Atlas must not infer it from its own permission state or change it automatically.
  */
 class G2TermuxTransportPreflight(
     private val packageInspector: G2TermuxPackageInspector
