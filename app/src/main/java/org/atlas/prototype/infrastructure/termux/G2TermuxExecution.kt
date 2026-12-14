@@ -459,14 +459,11 @@ class G2TermuxCallbackReceiver(
             ))
             return G2CallbackDisposition.RESULT_INVALID
         }
-        if (phase == G2TermuxProtocol.PARENT_PREFLIGHT) {
-            runCatching { onParentPreflightResult(manifest) }
-        }
-
         return when (phase) {
             G2TermuxProtocol.PARENT_PREFLIGHT -> when {
                 manifest.status == "PARENT_READY" && manifest.exitCode == 0 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
+                    runCatching { onParentPreflightResult(manifest) }
                     if (continuation.dispatchNext(id, G2TermuxProtocol.CREATE, eventSink)) {
                         G2CallbackDisposition.ACCEPTED_AND_ADVANCED
                     } else {
@@ -478,6 +475,7 @@ class G2TermuxCallbackReceiver(
                 }
                 manifest.status == "TARGET_EXISTS" && manifest.exitCode == 14 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
+                    runCatching { onParentPreflightResult(manifest) }
                     eventSink.emit(DirectoryExecutionEvent.CompletionFailed(
                         ExecutionId(id), ActionError(ActionErrorCategory.CONFLICT, ActionErrorSource.RUNTIME,
                             "A folder with that name already exists.")
@@ -487,6 +485,7 @@ class G2TermuxCallbackReceiver(
                 manifest.status in setOf("PARENT_MISSING", "PARENT_NOT_DIRECTORY", "PARENT_NOT_WRITABLE", "PARENT_PATH_MISMATCH") &&
                     manifest.exitCode in setOf(10, 11, 12, 13) -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
+                    runCatching { onParentPreflightResult(manifest) }
                     eventSink.emit(DirectoryExecutionEvent.CompletionFailed(
                         ExecutionId(id), ActionError(ActionErrorCategory.FILESYSTEM_FAILURE, ActionErrorSource.RUNTIME,
                             "The approved G2 parent failed its read-only preflight.", manifest.status)
