@@ -23,14 +23,15 @@ data class G2DiagnosticItem(
 )
 
 data class G2DevicePreflightReport(
+    val runtime: G2DiagnosticItem,
     val termux: G2DiagnosticItem,
     val saf: G2DiagnosticItem
 ) {
     val overall: G2DiagnosticState
         get() = when {
-            termux.state == G2DiagnosticState.BLOCKED || saf.state == G2DiagnosticState.BLOCKED ->
+            listOf(runtime, termux, saf).any { it.state == G2DiagnosticState.BLOCKED } ->
                 G2DiagnosticState.BLOCKED
-            termux.state == G2DiagnosticState.UNKNOWN || saf.state == G2DiagnosticState.UNKNOWN ->
+            listOf(runtime, termux, saf).any { it.state == G2DiagnosticState.UNKNOWN } ->
                 G2DiagnosticState.UNKNOWN
             else -> G2DiagnosticState.READY
         }
@@ -38,7 +39,9 @@ data class G2DevicePreflightReport(
     val displayText: String
         get() = buildString {
             append("G2 read-only preflight: ").append(overall).append('\n')
-            append("Termux: ").append(termux.state).append(" — ").append(termux.summary)
+            append("Runtime recovery: ").append(runtime.state).append(" — ").append(runtime.summary)
+            runtime.details.forEach { append('\n').append("  ").append(it) }
+            append('\n').append("Termux: ").append(termux.state).append(" — ").append(termux.summary)
             termux.details.forEach { append('\n').append("  ").append(it) }
             append('\n').append("SAF: ").append(saf.state).append(" — ").append(saf.summary)
             saf.details.forEach { append('\n').append("  ").append(it) }
@@ -94,10 +97,34 @@ class G2DevicePreflightDiagnostics(
         AndroidG2SafRootSnapshotProvider(context.applicationContext)
     )
 
-    fun inspect(): G2DevicePreflightReport = G2DevicePreflightReport(
+    fun inspect(runtimeStatus: G2RuntimeStatus): G2DevicePreflightReport = G2DevicePreflightReport(
+        runtime = inspectRuntime(runtimeStatus),
         termux = inspectTermux(),
         saf = inspectSaf()
     )
+
+    private fun inspectRuntime(status: G2RuntimeStatus): G2DiagnosticItem = when (status.phase) {
+        G2RuntimePhase.READY -> G2DiagnosticItem(
+            G2DiagnosticState.READY,
+            "G2-only startup recovery completed.",
+            listOf(
+                "Inspected: ${status.recovery?.inspected ?: 0}",
+                "Marked UNKNOWN: ${status.recovery?.markedUnknown ?: 0}"
+            )
+        )
+        G2RuntimePhase.STARTING -> G2DiagnosticItem(
+            G2DiagnosticState.UNKNOWN,
+            "G2 startup recovery has not completed."
+        )
+        G2RuntimePhase.FAILED -> G2DiagnosticItem(
+            G2DiagnosticState.BLOCKED,
+            "G2 startup initialization/recovery failed (${status.errorType ?: "unknown"})."
+        )
+        G2RuntimePhase.CLOSED -> G2DiagnosticItem(
+            G2DiagnosticState.BLOCKED,
+            "G2 runtime is closed."
+        )
+    }
 
     private fun inspectTermux(): G2DiagnosticItem {
         val inspection = try {
