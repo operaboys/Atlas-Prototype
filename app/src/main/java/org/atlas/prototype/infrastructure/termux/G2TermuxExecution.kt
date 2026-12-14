@@ -41,7 +41,7 @@ fun interface G2TermuxCommandTransport {
     fun dispatch(command: G2TermuxCommand): G2TermuxTransportReceipt
 }
 
-fun fun interface G2TermuxPhaseContinuation {
+fun interface G2TermuxPhaseContinuation {
     fun dispatchNext(executionId: String, phase: String, eventSink: DirectoryExecutionEventSink): Boolean
 }
 
@@ -138,9 +138,8 @@ class G2TermuxCreateDirectoryAdapter(
 
     private fun rejectOrFail(id: String, sink: DirectoryExecutionEventSink, initial: Boolean, reason: String): DirectoryDispatchReceipt {
         if (initial) return DirectoryDispatchReceipt.Rejected(reason)
-        sink.emit(DirectoryExecutionEvent.CompletionFailed(
-            ExecutionId(id), ActionError(ActionErrorCategory.ADAPTER_REJECTED, ActionErrorSource.ADAPTER, reason)
-        ))
+        // A later-phase failure cannot prove that an earlier phase had no side effect.
+        sink.emit(DirectoryExecutionEvent.OutcomeUncertain(ExecutionId(id), reason))
         return DirectoryDispatchReceipt.Accepted
     }
 
@@ -237,7 +236,6 @@ class G2TermuxCreateDirectoryAdapter(
               exit 30
             fi
         """.trimIndent()
-    }
     }
 }
 
