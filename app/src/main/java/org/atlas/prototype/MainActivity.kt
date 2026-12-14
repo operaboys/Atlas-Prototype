@@ -13,7 +13,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import java.util.UUID
+import java.util.concurrent.Executors
 import org.atlas.prototype.presentation.createdirectory.CreateDirectoryDemoFactory
+import org.atlas.prototype.infrastructure.G2DevicePreflightDiagnostics
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -47,6 +49,11 @@ class MainActivity : ComponentActivity() {
     private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
     private var g2RuntimeStatus by mutableStateOf("G2 runtime: starting; G2 dispatch is disabled.")
     private var g2RuntimeSubscription: AutoCloseable? = null
+    private var g2PreflightRunning by mutableStateOf(false)
+    private var g2PreflightText by mutableStateOf("G2 device preflight has not been run.")
+    private val g2DiagnosticsExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "atlas-g2-read-only-preflight").apply { isDaemon = true }
+    }
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
@@ -104,6 +111,16 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
                             Text(g2RuntimeStatus, style = MaterialTheme.typography.bodySmall)
+                            Text("G2 device preflight · read-only", style = MaterialTheme.typography.titleMedium)
+                            Button(
+                                onClick = { runG2ReadOnlyPreflight() },
+                                enabled = !g2PreflightRunning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (g2PreflightRunning) "Checking G2 prerequisites…" else "Run read-only G2 preflight")
+                            }
+                            Text(g2PreflightText, style = MaterialTheme.typography.bodySmall)
+                            Text("This check does not send RUN_COMMAND or create any files.")
                             Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
                             Text("Demo parent: not a real folder. This test does not access storage.")
                             OutlinedTextField(
@@ -185,11 +202,30 @@ class MainActivity : ComponentActivity() {
     override fun onPause() { AtlasLogger.log("lifecycle", "MainActivity paused"); super.onPause() }
     override fun onStop() { AtlasLogger.log("lifecycle", "MainActivity stopped"); super.onStop() }
     override fun onDestroy() {
+        g2DiagnosticsExecutor.shutdownNow()
         g2RuntimeSubscription?.close()
         g2RuntimeSubscription = null
         cancelPendingTimeout()
         AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
         super.onDestroy()
+    }
+
+    private fun runG2ReadOnlyPreflight() {
+        if (g2PreflightRunning) return
+        g2PreflightRunning = true
+        g2PreflightText = "Inspecting local Termux metadata and the exact persisted SAF root; no IPC or filesystem mutation."
+        g2DiagnosticsExecutor.execute {
+            val result = runCatching {
+                val runtime = (application as AtlasPrototypeApplication).g2Runtime.status
+                G2DevicePreflightDiagnostics(applicationContext).inspect(runtime).displayText
+            }.getOrElse { error ->
+                "G2 read-only preflight: UNKNOWN — diagnostic inspection failed (${error.javaClass.simpleName}). No RUN_COMMAND was sent."
+            }
+            runOnUiThread {
+                g2PreflightText = result
+                g2PreflightRunning = false
+            }
+        }
     }
 
     private fun recoverLatestResult(silent: Boolean = false) {
