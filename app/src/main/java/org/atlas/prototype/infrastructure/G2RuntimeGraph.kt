@@ -124,7 +124,11 @@ class G2RuntimeGraph internal constructor(
                 G2TermuxResultParser()
             ).recover()
 
-            if (closed.get()) return
+            if (closed.get()) {
+                g2Database.close()
+                database = null
+                return
+            }
 
             val timeout = timeoutControllerFactory()
             timeoutController = timeout

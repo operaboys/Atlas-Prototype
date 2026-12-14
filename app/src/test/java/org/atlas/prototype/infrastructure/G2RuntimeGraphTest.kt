@@ -30,7 +30,6 @@ class G2RuntimeGraphTest {
     @After
     fun tearDown() {
         graph?.close()
-        database?.close()
         G2AndroidCallbackReceiverRegistry.dispatcherFactory = null
     }
 
@@ -102,6 +101,10 @@ class G2RuntimeGraphTest {
 
         assertEquals(G2CallbackDisposition.ADVANCEMENT_BLOCKED, disposition)
         assertEquals(DirectoryExecutionStatus.UNKNOWN, store.get(ExecutionId(id))?.status)
+        assertEquals(
+            G2PhaseResolution.ALREADY_RESOLVED,
+            store.markPhaseResolved(id, intent.phase, intent.resultDirectoryId, 2_000L)
+        )
         assertEquals(0, transport.dispatchCount)
     }
 
