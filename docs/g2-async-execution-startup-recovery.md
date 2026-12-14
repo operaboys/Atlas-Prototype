@@ -1,8 +1,8 @@
 # G2 — Isolated persistence boundary and recovery contract
 
-Current exact-HEAD SAF hardening CI: PASS — manual run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301), event `workflow_dispatch`, branch `g2/createdirectory-isolated-persistence`, SHA `42f3ae735ed42f7b3678e80586e36ecdfa4956f5`, job `domain-tests`. The log shows `kspDebugKotlin`, production Kotlin/Java compilation, `kspDebugUnitTestKotlin`, `compileDebugUnitTestKotlin`, and `testDebugUnitTest` completed with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16804223326`, SHA-256 `2f87d1ef8da50174a93b3d8ab3928ebe812220ee512e17675c41448e50779f5a`. This is unit-CI only; no live SAF provider, real Termux RUN_COMMAND dispatch, Application/UI/startup wiring, or device acceptance is established.
+Latest pre-C2-C SAF hardening CI: PASS — manual run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301), event `workflow_dispatch`, exact tested SHA `42f3ae735ed42f7b3678e80586e36ecdfa4956f5`, job `domain-tests`. KSP, Kotlin/Java production and test compilation, and `testDebugUnitTest` completed with `BUILD SUCCESSFUL`; artifact `room-schema-v2` ID `16804223326`, SHA-256 `2f87d1ef8da50174a93b3d8ab3928ebe812220ee512e17675c41448e50779f5a`. This validates the SAF hardening before C2-C only. C2-C source/test code is now committed at `1c2c462e23d491340dd24f58c9b1c3225c5386df` and `83a7a2a5f4da8a45ff7559a3c43fd219569fcfd5`; exact-SHA manual CI for C2-C is pending. No live SAF provider, actual G2 RUN_COMMAND dispatch, or device acceptance is established.
 
-Status: G2 Phase B persistence and C1 recovery/callback/parser cores are implemented; C2-A transport and the pre-hardening C2-B Android callback/SAF/timeout baseline are committed and passed unit CI. The pre-hardening C2-B baseline passed the existing manual G2 Domain Tests run [49369193281](https://github.com/operaboys/Atlas-Prototype/actions/runs/49369193281) on exact branch HEAD `e7a3979426f3182cf4a4ec8a59189b59f7874792` (event `workflow_dispatch`, job `domain-tests`, `BUILD SUCCESSFUL`). Artifact `room-schema-v2` ID `16797798148`, digest `sha256:65e7bf44eceb3fad4e5708284b13815bb58ecc5c347028c7d801cbd14109c848` was uploaded. This is unit-CI evidence only; it does not prove Application/UI/startup wiring, actual Termux RUN_COMMAND dispatch, or device acceptance. The G2 database and recovery coordinator are still not opened/wired by Application. No real Termux dispatch, startup hook or UI wiring exists.
+Status: C2-C runtime wiring is source-implemented and exact-SHA manual unit CI is pending. G2 startup recovery now runs from the isolated G2 database before the Android callback dispatcher is installed. No G2 RUN_COMMAND or CREATE is dispatched; device execution remains NOT READY.
 SAF hardening CI evidence (2026-12-14): manual run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301) on exact branch HEAD `42f3ae735ed42f7b3678e80586e36ecdfa4956f5` (event `workflow_dispatch`, job `domain-tests`, attempt 1) completed successfully. Logs confirm KSP, Kotlin/Java main and unit-test compilation, and `testDebugUnitTest` all completed; Gradle reported `BUILD SUCCESSFUL` (25 actionable tasks). Artifact `room-schema-v2` ID `16804223326`, size 4,965 bytes, SHA-256 `2f87d1ef8da50174a93b3d8ab3928ebe812220ee512e17675c41448e50779f5a` was uploaded. This validates the SAF hardening unit/Robolectric test suite on this exact SHA; it is not live SAF-provider or device acceptance and does not prove real Termux RUN_COMMAND dispatch, Application/UI/startup wiring, or C2-C integration.
 
 Current SAF hardening follow-up (2026-12-14): commits `3b0f733f88bebb680cb73d777c7ddcc372768d61` and `15a88cf62fb646b354761db3cedf74e89a84b4a7` add tri-state exact-document lookup. The selected parent must first be confirmed as an existing directory; the exact target is created only after its query returns the explicit `FileNotFoundException` not-found signal (`DEFINITIVELY_MISSING`). Null cursor, empty/malformed/multi-row cursor, and provider/security errors are `UNKNOWN` and must not create anything. Source commit: `3b0f733f88bebb680cb73d777c7ddcc372768d61`; test commit: `15a88cf62fb646b354761db3cedf74e89a84b4a7`. The current branch tip contains these source/test commits; CI for this follow-up passed in manual run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301) on exact HEAD `42f3ae735ed42f7b3678e80586e36ecdfa4956f5`; see current evidence below. Earlier run #49369193281 validates pre-hardening SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` only. These are Robolectric/unit tests with injected SAF operations, not live-provider or device acceptance. Application wiring and actual Termux dispatch remain out of scope.
@@ -24,9 +24,9 @@ C1 source-level cores now include:
 - `G2TermuxResultParser` and `G2RegisteredResultDirectoryResolver`, which validate the marker and read only the exact registered result directory;
 - `G2StartupRecoveryCoordinator`, which reads only the G2 store and exact registered phase directory, never redispatches, retries, scans broadly or cleans up.
 
-C2-A adds `G2AndroidRunCommandTransport` and its Android package/service/permission/version preflight. C2-B adds the production callback PendingIntent factory, Android G2 BroadcastReceiver/Manifest registration, exact SAF result-directory access and process-local timeout controller. No Application wiring or real Termux dispatch has occurred.
+C2-A adds `G2AndroidRunCommandTransport` and its Android package/service/permission/version preflight. C2-B adds the production callback PendingIntent factory, Android G2 BroadcastReceiver/Manifest registration, exact SAF result-directory access and process-local timeout controller. C2-C adds `G2RuntimeGraph`, G2-only Application startup/recovery wiring, callback dispatcher installation after recovery, shared timeout-controller injection and read-only MainActivity status. The phase-advancement gate remains closed; no G2 Termux dispatch occurs.
 
-The database class comment explicitly says the G2 database is not opened by the application. The repository and recovery coordinator are constructed only from the G2-specific store, not `AtlasExecutionDatabase`.
+The G2 database is opened only by `G2RuntimeGraph` through `atlas-g2-executions.db`; the repository and recovery coordinator are constructed from the G2-specific store, never `AtlasExecutionDatabase`. The active database/bootstrap path remains unchanged.
 ## 2. Verified test scope and CI evidence
 
 The G2 persistence tests cover:
@@ -58,17 +58,17 @@ This is historical unit/persistence CI evidence for schema v1 only. Current Phas
 - No new RUN_COMMAND, automatic retry, broad filesystem/result scan, or cleanup is allowed during recovery.
 - Target directory existence after callback loss does not prove that this execution created it. Without valid correlated result and attribution, preserve `UNKNOWN`.
 
-C1 implements this recovery logic as an isolated coordinator and unit-tested core. It is not connected to the Android Application startup lifecycle.
-## 4. Not implemented — explicit boundary
+C1 implements the recovery logic as an isolated coordinator and unit-tested core. C2-C now connects it to the Application lifecycle through `G2RuntimeGraph`; recovery completes before the callback dispatcher becomes available.
+## 4. Current runtime wiring and explicit boundary
 
-- No Application startup hook opens `atlas-g2-executions.db` or invokes `G2StartupRecoveryCoordinator`.
-- C2-B implements the Android G2 `BroadcastReceiver` and Manifest registration; it delegates to the C1 callback core. The application-scoped dispatcher factory remains intentionally uninstalled until C2-C.
-- C2-B implements the production G2 PendingIntent factory with an explicit receiver target, tuple-specific identity, `FLAG_MUTABLE` for Termux result fill-in, and `FLAG_ONE_SHOT` against replay.
-- C2-B implements exact SAF per-phase directory allocation and marker-only reads without broad enumeration, plus a process-local timeout controller. The adapter arms timeout after durable intent and before IPC; C2-C must inject the real controller (the isolated adapter default remains no-op).
-- No MainActivity/UI wiring for pending, unknown or reconciled G2 outcomes.
-- No app-triggered Termux RUN_COMMAND dispatch, APK/device acceptance or real filesystem evidence for C1/C2-A.
-
-The presence of the coordinator and `getUnfinished()` does not mean recovery runs at startup. It is an isolated core awaiting C2-C wiring under a separate gate.
+- `AtlasPrototypeApplication` starts `G2RuntimeGraph` independently of the legacy execution database recovery.
+- `G2RuntimeGraph` opens only `atlas-g2-executions.db` with the explicit G2 migration; it never receives or opens `AtlasExecutionDatabase`.
+- Startup recovery reads only the G2 store and exact registered phase result directories. The Android callback dispatcher is installed only after recovery completes successfully; on initialization/recovery failure it remains unavailable and runtime status is BLOCKED.
+- One `G2AndroidPhaseTimeoutController` instance is injected into both `G2TermuxCreateDirectoryAdapter` and `G2TermuxCallbackReceiver`.
+- MainActivity displays read-only G2 runtime/recovery readiness. The CreateDirectory demo remains Fake; no G2 submission button or initial dispatch path is wired.
+- Phase advancement is deliberately disabled in C2-C. If a valid late callback would require another phase, the callback is resolved only as far as the accepted evidence permits, the execution becomes UNKNOWN, and the receiver reports `ADVANCEMENT_BLOCKED`. It does not dispatch the next phase.
+- C2-C source commits are `1c2c462e23d491340dd24f58c9b1c3225c5386df` and `83a7a2a5f4da8a45ff7559a3c43fd219569fcfd5`; exact-SHA manual unit CI is pending.
+- No actual G2 RUN_COMMAND, mutating CREATE, live SAF-provider test, APK/device acceptance, PR or merge is claimed. Device execution remains a separate safety gate.
 ## 5. Historical clarification — superseded G2 attribution
 
 An earlier version of this document described startup recovery through `atlas-executions.db`, an application-owned active database, and cited workflow run `41205708764`. Those statements describe the earlier active Prototype persistence/recovery path and its historical test evidence. They are NOT evidence that G2 uses that database or that G2 startup recovery is implemented.
@@ -77,11 +77,12 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. Manual run `49369193281` validates the pre-hardening C2-B baseline on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; it does not cover the current branch tip containing SAF source/test commits `3b0f733` and `15a88cf`, runtime wiring, real Termux dispatch or device acceptance.
-2. The pre-hardening C2-B implementation baseline and its unit CI are complete on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; current SAF tri-state hardening passed exact-HEAD manual unit CI in run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301) on SHA `42f3ae735ed42f7b3678e80586e36ecdfa4956f5`. This does not establish live-provider or device acceptance. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
-3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
-4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
+1. Run the existing manual G2 Domain Tests workflow against exact C2-C code-under-test SHA `83a7a2a5f4da8a45ff7559a3c43fd219569fcfd5`.
+2. Inspect the exact run SHA, `domain-tests` job, KSP/compile/test logs and Room schema artifact; record only the tests that actually ran.
+3. If CI passes, review runtime initialization, callback gating and status UI before considering another gate.
+4. Actual Termux dispatch and mutating CREATE require a separate device safety plan, explicit approval and the complete Test Card. No device action is authorized by C2-C.
 5. No PR or merge is created by this milestone; merge still requires separate explicit approval.
+
 No active database, Journal, Logger, schema, migration, bootstrap, user data, workflow trigger, or device state is changed by this document.
 
 End.
