@@ -302,6 +302,6 @@ class G2AndroidRunCommandTransport(
 
     private companion object {
         val IDENTITY_PATTERN = Regex("[A-Za-z0-9._-]{8,160}")
-        const val MAX_ARGUMENT_BYTES = 16 * 1024
+        const val MAX_ARGUMENT_BYTES = 8 * 1024
     }
 }
