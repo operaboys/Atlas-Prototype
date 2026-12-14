@@ -18,7 +18,7 @@ Accepted means only that the adapter accepted responsibility for dispatch. It is
 - `prepare(command)` performs local Android/package/permission/version checks and creates the inert callback resource before a phase intent is durably registered. It must not call `startService` or cross the Termux IPC boundary.
 - A preflight rejection occurs before the phase intent is written, so it can truthfully mean zero RUN_COMMAND dispatches.
 - After preparation succeeds, the adapter durably records the exact phase intent and only then calls `dispatch(command)`.
-- The Android transport targets the explicit `com.termux.app.RunCommandService` component and uses the documented RUN_COMMAND action, argument array, working directory, result directory and PendingIntent extras.
+- The Android transport targets the explicit `com.termux.app.RunCommandService` component and uses the documented RUN_COMMAND action, argument array, working directory, `app-shell` runner, result directory and PendingIntent extras. The argument vector is capped at 8 KiB; the deprecated background boolean extra is not used.
 - A successful Android `startService` return means only that Android accepted the service start. It does not prove Termux ran the command. Any failure after entering `startService` remains `UNKNOWN`; automatic retry is forbidden.
 - Preflight verifies Termux package/service resolution, exported service permission contract, Termux version `0.115.0+` for result-directory support, and Atlas's RUN_COMMAND permission grant.
 - Termux's `allow-external-apps` property is checked inside Termux after IPC. Atlas cannot reliably preflight it and must never read or modify Termux-private settings automatically.
