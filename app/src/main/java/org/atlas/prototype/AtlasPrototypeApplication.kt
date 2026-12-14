@@ -6,9 +6,12 @@ import java.util.concurrent.Executors
 import org.atlas.prototype.infrastructure.persistence.AtlasExecutionDatabase
 import org.atlas.prototype.infrastructure.persistence.ExecutionStartupRecovery
 import org.atlas.prototype.infrastructure.persistence.RoomDirectoryExecutionRepository
+import org.atlas.prototype.infrastructure.G2RuntimeGraph
 
 class AtlasPrototypeApplication : Application() {
     private val databaseExecutor = Executors.newSingleThreadExecutor()
+
+    val g2Runtime: G2RuntimeGraph by lazy { G2RuntimeGraph(applicationContext) }
 
     val executionDatabase: AtlasExecutionDatabase by lazy {
         Room.databaseBuilder(
@@ -26,6 +29,7 @@ class AtlasPrototypeApplication : Application() {
         super.onCreate()
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "Application created; starting durable execution recovery")
+        g2Runtime.start()
 
         databaseExecutor.execute {
             try {
@@ -46,6 +50,7 @@ class AtlasPrototypeApplication : Application() {
     }
 
     override fun onTerminate() {
+        g2Runtime.close()
         databaseExecutor.shutdown()
         executionDatabase.close()
         super.onTerminate()

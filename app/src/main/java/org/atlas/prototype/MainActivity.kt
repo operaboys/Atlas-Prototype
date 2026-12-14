@@ -45,6 +45,8 @@ class MainActivity : ComponentActivity() {
     private var selectedFolder by mutableStateOf("No result folder selected")
     private var demoDirectoryName by mutableStateOf("AtlasDemo")
     private var demoActionResult by mutableStateOf("Fake adapter only — no real folder will be created.")
+    private var g2RuntimeStatus by mutableStateOf("G2 runtime: starting; G2 dispatch is disabled.")
+    private var g2RuntimeSubscription: AutoCloseable? = null
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
@@ -73,6 +75,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
+        g2RuntimeSubscription = (application as AtlasPrototypeApplication).g2Runtime.observe { status ->
+            runOnUiThread { g2RuntimeStatus = status.displayText }
+        }
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> handleFolderSelection(uri) }
@@ -98,6 +103,7 @@ class MainActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text("Atlas Prototype", style = MaterialTheme.typography.headlineMedium)
+                            Text(g2RuntimeStatus, style = MaterialTheme.typography.bodySmall)
                             Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
                             Text("Demo parent: not a real folder. This test does not access storage.")
                             OutlinedTextField(
@@ -179,6 +185,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() { AtlasLogger.log("lifecycle", "MainActivity paused"); super.onPause() }
     override fun onStop() { AtlasLogger.log("lifecycle", "MainActivity stopped"); super.onStop() }
     override fun onDestroy() {
+        g2RuntimeSubscription?.close()
+        g2RuntimeSubscription = null
         cancelPendingTimeout()
         AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
         super.onDestroy()

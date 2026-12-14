@@ -1,0 +1,209 @@
+package org.atlas.prototype.infrastructure
+
+import android.content.Context
+import androidx.room.Room
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import org.atlas.prototype.infrastructure.persistence.AtlasG2ExecutionDatabase
+import org.atlas.prototype.infrastructure.persistence.G2StartupRecoveryCoordinator
+import org.atlas.prototype.infrastructure.persistence.RoomG2DirectoryExecutionRepository
+import org.atlas.prototype.infrastructure.termux.AndroidG2ResultPendingIntentFactory
+import org.atlas.prototype.infrastructure.termux.G2AndroidCallbackDispatcher
+import org.atlas.prototype.infrastructure.termux.G2AndroidCallbackReceiverRegistry
+import org.atlas.prototype.infrastructure.termux.G2AndroidPhaseTimeoutController
+import org.atlas.prototype.infrastructure.termux.G2AndroidRunCommandTransport
+import org.atlas.prototype.infrastructure.termux.G2AndroidTermuxResultReceiver
+import org.atlas.prototype.infrastructure.termux.G2CallbackDisposition
+import org.atlas.prototype.infrastructure.termux.G2PhaseTimeoutScheduler
+import org.atlas.prototype.infrastructure.termux.G2RegisteredResultDirectoryResolver
+import org.atlas.prototype.infrastructure.termux.G2ResultDirectoryAccess
+import org.atlas.prototype.infrastructure.termux.G2ResultDirectoryAllocator
+import org.atlas.prototype.infrastructure.termux.G2SafResultDirectoryAccess
+import org.atlas.prototype.infrastructure.termux.G2TermuxCallbackEnvelope
+import org.atlas.prototype.infrastructure.termux.G2TermuxCallbackReceiver
+import org.atlas.prototype.infrastructure.termux.G2TermuxCreateDirectoryAdapter
+import org.atlas.prototype.infrastructure.termux.G2TermuxResultParser
+import org.atlas.prototype.infrastructure.termux.G2TermuxCommandTransport
+import org.atlas.prototype.domain.files.DirectoryExecutionEventSink
+import org.atlas.prototype.domain.files.DirectoryExecutionEvent
+import org.atlas.prototype.domain.files.DirectoryExecutionReducer
+
+internal data class G2RuntimeResultDirectories(
+    val allocator: G2ResultDirectoryAllocator,
+    val access: G2ResultDirectoryAccess
+)
+
+enum class G2RuntimePhase { STARTING, READY, FAILED, CLOSED }
+
+data class G2RuntimeStatus(
+    val phase: G2RuntimePhase,
+    val recovery: G2StartupRecoveryCoordinator.Report? = null,
+    val errorType: String? = null
+) {
+    val displayText: String
+        get() = when (phase) {
+            G2RuntimePhase.STARTING -> "G2 runtime: starting isolated recovery; G2 dispatch is disabled."
+            G2RuntimePhase.READY ->
+                "G2 runtime: G2-only recovery ready (inspected=${recovery?.inspected ?: 0}, " +
+                    "unknown=${recovery?.markedUnknown ?: 0}); phase advancement remains disabled in C2-C."
+            G2RuntimePhase.FAILED ->
+                "G2 runtime BLOCKED: isolated initialization/recovery failed (${errorType ?: "unknown"}); G2 dispatch remains disabled."
+            G2RuntimePhase.CLOSED -> "G2 runtime: closed."
+        }
+}
+
+/**
+ * Application-scoped G2 composition root.
+ *
+ * It opens only atlas-g2-executions.db, completes G2 startup recovery before publishing
+ * the Android callback dispatcher, and shares one process-local timeout controller between
+ * the adapter and callback receiver. The phase-advancement gate intentionally remains closed
+ * for C2-C: no RUN_COMMAND is dispatched by this milestone.
+ */
+class G2RuntimeGraph internal constructor(
+    context: Context,
+    private val databaseFactory: (Context) -> AtlasG2ExecutionDatabase = { appContext ->
+        Room.databaseBuilder(
+            appContext,
+            AtlasG2ExecutionDatabase::class.java,
+            AtlasG2ExecutionDatabase.DATABASE_NAME
+        ).addMigrations(AtlasG2ExecutionDatabase.MIGRATION_1_2).build()
+    },
+    private val resultDirectoriesFactory: (Context) -> G2RuntimeResultDirectories = { appContext ->
+        val saf = G2SafResultDirectoryAccess(appContext)
+        G2RuntimeResultDirectories(saf, saf)
+    },
+    private val transportFactory: (Context) -> G2TermuxCommandTransport = { appContext ->
+        G2AndroidRunCommandTransport(appContext, AndroidG2ResultPendingIntentFactory(appContext))
+    },
+    private val timeoutControllerFactory: () -> G2AndroidPhaseTimeoutController = {
+        G2AndroidPhaseTimeoutController()
+    }
+) : AutoCloseable {
+    private val appContext = context.applicationContext
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "atlas-g2-runtime").apply { isDaemon = true }
+    }
+    private val listeners = CopyOnWriteArrayList<(G2RuntimeStatus) -> Unit>()
+    private val started = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+
+    @Volatile
+    private var currentStatus = G2RuntimeStatus(G2RuntimePhase.STARTING)
+
+    @Volatile
+    private var database: AtlasG2ExecutionDatabase? = null
+
+    @Volatile
+    private var timeoutController: G2AndroidPhaseTimeoutController? = null
+
+    val status: G2RuntimeStatus
+        get() = currentStatus
+
+    fun observe(listener: (G2RuntimeStatus) -> Unit): AutoCloseable {
+        listeners += listener
+        runCatching { listener(currentStatus) }
+        return AutoCloseable { listeners -= listener }
+    }
+
+    fun start() {
+        if (!started.compareAndSet(false, true) || closed.get()) return
+        // Never allow a dispatcher from a previous Application/test instance to survive startup.
+        G2AndroidCallbackReceiverRegistry.dispatcherFactory = null
+        publish(G2RuntimeStatus(G2RuntimePhase.STARTING))
+        executor.execute { initialize() }
+    }
+
+    private fun initialize() {
+        try {
+            val g2Database = databaseFactory(appContext)
+            database = g2Database
+            val store = RoomG2DirectoryExecutionRepository(g2Database)
+            val directories = resultDirectoriesFactory(appContext)
+            val resolver = G2RegisteredResultDirectoryResolver(store, directories.access)
+            val recovery = G2StartupRecoveryCoordinator(
+                store,
+                resolver,
+                G2TermuxResultParser()
+            ).recover()
+
+            if (closed.get()) return
+
+            val timeout = timeoutControllerFactory()
+            timeoutController = timeout
+            val transport = transportFactory(appContext)
+            val adapter = G2TermuxCreateDirectoryAdapter(
+                store = store,
+                resultDirectories = directories.allocator,
+                transport = transport,
+                timeoutScheduler = timeout
+            )
+
+            val eventSink = DirectoryExecutionEventSink { event ->
+                val current = store.get(event.executionId) ?: return@DirectoryExecutionEventSink
+                val next = DirectoryExecutionReducer.apply(current, event)
+                if (next != current && !store.update(next)) {
+                    throw IllegalStateException("G2 execution state could not be persisted.")
+                }
+            }
+
+            // C2-C wires the callback path but does not authorize phase advancement or Termux IPC.
+            val continuation = org.atlas.prototype.infrastructure.termux.G2TermuxPhaseContinuation { id, phase, sink ->
+                if (PHASE_ADVANCEMENT_ENABLED) adapter.dispatchNext(id, phase, sink) else false
+            }
+            val callbackReceiver = G2TermuxCallbackReceiver(
+                store = store,
+                resolver = resolver,
+                parser = G2TermuxResultParser(),
+                timeoutController = timeout,
+                continuation = continuation,
+                eventSink = eventSink
+            )
+            val dispatcher = G2AndroidCallbackDispatcher { callback ->
+                callbackReceiver.receive(callback)
+            }
+
+            if (closed.get()) {
+                timeout.close()
+                g2Database.close()
+                return
+            }
+
+            // Publish only after recovery has completed and the complete G2 graph exists.
+            G2AndroidCallbackReceiverRegistry.dispatcherFactory = { dispatcher }
+            publish(G2RuntimeStatus(G2RuntimePhase.READY, recovery = recovery))
+        } catch (error: Exception) {
+            G2AndroidCallbackReceiverRegistry.dispatcherFactory = null
+            timeoutController?.close()
+            timeoutController = null
+            database?.close()
+            database = null
+            publish(G2RuntimeStatus(
+                G2RuntimePhase.FAILED,
+                errorType = error.javaClass.simpleName
+            ))
+        }
+    }
+
+    private fun publish(next: G2RuntimeStatus) {
+        currentStatus = next
+        listeners.forEach { listener -> runCatching { listener(next) } }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        G2AndroidCallbackReceiverRegistry.dispatcherFactory = null
+        timeoutController?.close()
+        timeoutController = null
+        database?.close()
+        database = null
+        executor.shutdownNow()
+        publish(G2RuntimeStatus(G2RuntimePhase.CLOSED))
+    }
+
+    private companion object {
+        // A later separately approved gate may enable phase advancement after device preconditions.
+        const val PHASE_ADVANCEMENT_ENABLED = false
+    }
+}

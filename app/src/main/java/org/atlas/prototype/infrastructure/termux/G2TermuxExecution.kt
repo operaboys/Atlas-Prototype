@@ -384,7 +384,7 @@ private object NoOpG2PhaseTimeoutScheduler : G2PhaseTimeoutScheduler {
 }
 
 enum class G2CallbackDisposition {
-    ACCEPTED_AND_ADVANCED, ACCEPTED_TERMINAL, REJECTED_ACTION, REJECTED_CORRELATION,
+    ACCEPTED_AND_ADVANCED, ADVANCEMENT_BLOCKED, ACCEPTED_TERMINAL, REJECTED_ACTION, REJECTED_CORRELATION,
     REJECTED_DUPLICATE_OR_STALE, RESULT_UNAVAILABLE, RESULT_INVALID, PERSISTENCE_REJECTED
 }
 
@@ -463,8 +463,14 @@ class G2TermuxCallbackReceiver(
             G2TermuxProtocol.PARENT_PREFLIGHT -> when {
                 manifest.status == "PARENT_READY" && manifest.exitCode == 0 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
-                    continuation.dispatchNext(id, G2TermuxProtocol.CREATE, eventSink)
-                    G2CallbackDisposition.ACCEPTED_AND_ADVANCED
+                    if (continuation.dispatchNext(id, G2TermuxProtocol.CREATE, eventSink)) {
+                        G2CallbackDisposition.ACCEPTED_AND_ADVANCED
+                    } else {
+                        eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
+                            ExecutionId(id), "The next G2 phase was not dispatched because the runtime advancement gate is closed."
+                        ))
+                        G2CallbackDisposition.ADVANCEMENT_BLOCKED
+                    }
                 }
                 manifest.status == "TARGET_EXISTS" && manifest.exitCode == 14 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
@@ -493,8 +499,14 @@ class G2TermuxCallbackReceiver(
             G2TermuxProtocol.CREATE -> when {
                 manifest.status == "CREATED" && manifest.exitCode == 0 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
-                    continuation.dispatchNext(id, G2TermuxProtocol.VERIFY, eventSink)
-                    G2CallbackDisposition.ACCEPTED_AND_ADVANCED
+                    if (continuation.dispatchNext(id, G2TermuxProtocol.VERIFY, eventSink)) {
+                        G2CallbackDisposition.ACCEPTED_AND_ADVANCED
+                    } else {
+                        eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
+                            ExecutionId(id), "The verification G2 phase was not dispatched because the runtime advancement gate is closed."
+                        ))
+                        G2CallbackDisposition.ADVANCEMENT_BLOCKED
+                    }
                 }
                 manifest.status == "CONFLICT" && manifest.exitCode == 23 -> {
                     if (!resolvePhase(expected)) return G2CallbackDisposition.PERSISTENCE_REJECTED
