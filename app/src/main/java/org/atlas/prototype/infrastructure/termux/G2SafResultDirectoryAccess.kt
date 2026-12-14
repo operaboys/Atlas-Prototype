@@ -79,19 +79,29 @@ class AndroidG2SafResultDocumentGateway : G2SafResultDocumentGateway {
     private fun queryMetadata(
         resolver: android.content.ContentResolver,
         uri: Uri
-    ): Metadata? = resolver.query(
-        uri,
-        arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE),
-        null,
-        null,
-        null
-    )?.use { cursor ->
-        if (!cursor.moveToFirst()) return null
-        val mime = cursor.getString(cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE))
-            ?: return null
-        val sizeIndex = cursor.getColumnIndex(Document.COLUMN_SIZE)
-        val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null
-        Metadata(mime, size)
+    ): Metadata? {
+        // A missing exact document is the expected pre-create state; providers may return null
+        // or throw FileNotFoundException for that URI. Other failures remain conservative.
+        val cursor = try {
+            resolver.query(
+                uri,
+                arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE),
+                null,
+                null,
+                null
+            )
+        } catch (_: java.io.FileNotFoundException) {
+            null
+        } ?: return null
+
+        return cursor.use {
+            if (!it.moveToFirst()) return null
+            val mime = it.getString(it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE))
+                ?: return null
+            val sizeIndex = it.getColumnIndex(Document.COLUMN_SIZE)
+            val size = if (sizeIndex >= 0 && !it.isNull(sizeIndex)) it.getLong(sizeIndex) else null
+            Metadata(mime, size)
+        }
     }
 
     private companion object {
