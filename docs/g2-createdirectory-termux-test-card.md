@@ -1,7 +1,7 @@
 # G2 Test Card — Termux Private Filesystem CreateDirectory
 
 Status: NOT READY FOR DEVICE EXECUTION.
-Current evidence: isolated G2 persistence includes phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating. Phase B unit/persistence tests and v1→v2 migration passed manual CI run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated schema v2 artifact ID `16012175585` was reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. Termux adapter, Android receiver integration, exact-target verifier and device acceptance are not implemented.
+Current evidence: G2 Phase B persistence and C1 core/domain tests passed manual CI run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core and preflight tests are committed, but C2-A CI is pending. The Android transport is not wired into Application/UI and has not sent a real Termux command. Android callback/SAF integration, startup wiring and device acceptance remain incomplete.
 Decision: G2-ADR-001 plus accepted G2 callback/recovery contracts (2026-12-06).
 Target: disposable directory under Termux private home.
 Action: atlas.files.create-directory v1
@@ -28,10 +28,10 @@ Prove one real semantic CreateDirectory Action can create exactly one child dire
 Record before each run:
 - device model and Android version/API;
 - Atlas Prototype build/commit;
-- Termux version;
+- Termux version (the C2-A result-directory transport requires Termux 0.115.0 or newer);
 - Termux RUN_COMMAND service resolution result;
 - Atlas `com.termux.permission.RUN_COMMAND` grant state;
-- Termux external-app allowance state (observe only; do not modify automatically);
+- Termux external-app allowance state, checked manually in Termux settings only. Atlas cannot preflight this private Termux property; do not read or modify it automatically.
 - exact disposable parent path;
 - parent exists and is a directory;
 - parent is writable by Termux;
@@ -57,8 +57,9 @@ This fixture resolver is experimental. It is not the final Project RootReference
 
 - UI invokes Presenter/Action only.
 - Domain validates one child name and CREATE_ONLY.
-- Termux adapter checks service, permission, package visibility and explicit parent reference.
-- Adapter sends a fixed operation through RUN_COMMAND using safely separated arguments; no interpolation of user-controlled data into shell code.
+- C2-A transport preflight checks Termux package/service resolution, exported RUN_COMMAND permission contract, Termux version 0.115.0+ and Atlas's RUN_COMMAND permission grant. Package visibility is declared in the existing manifest. The explicit parent remains fixture-bound.
+- Termux's `allow-external-apps` policy is evaluated by Termux after IPC; a callback without the registered result marker remains UNKNOWN, not a proven failure.
+- The C2-A transport builds an explicit RUN_COMMAND Intent with a fixed executable, a String[] argument vector, working directory, result directory and callback PendingIntent. The source is not wired or invoked yet; no real dispatch has occurred.
 - A unique executionId correlates dispatch and result.
 - Each RUN_COMMAND phase is correlated by the accepted tuple `(executionId, phase, resultDirectoryId)`.
 - The expected phase and resultDirectoryId must be durably recorded in the isolated G2 persistence store before that phase is dispatched.
@@ -81,7 +82,7 @@ This fixture resolver is experimental. It is not the final Project RootReference
 | TCD-06 | Parent not writable / permission denied | FAILURE / PERMISSION_DENIED or FILESYSTEM_FAILURE with precise category | No false success; observed permission evidence; no mutating CREATE after failed preflight |
 | TCD-07 | RUN_COMMAND permission absent | FAILURE / PERMISSION_DENIED | No Intent sent; both dispatch counters zero; log records preflight rejection |
 | TCD-08 | RUN_COMMAND service unavailable / Termux absent | FAILURE / CAPABILITY_UNAVAILABLE | No command sent; both dispatch counters zero |
-| TCD-09 | Termux external-app policy rejects caller | FAILURE / ADAPTER_REJECTED or permission category, based on observed platform result | Exact exception/result stage; no claim of execution |
+| TCD-09 | Termux external-app policy rejects caller | UNKNOWN unless a correlated result proves a definitive pre-execution rejection | Policy is checked after IPC; missing result marker is not proof of failure; never retry automatically |
 | TCD-10 | Atlas loses callback after dispatch | UNKNOWN until reconciliation | Command may continue; reconcile by executionId and exact target, never blindly re-run |
 | TCD-11 | Result arrives after Activity stop/recreation | truthful terminal result or UNKNOWN then reconciliation | Full tuple correlation; late result does not attach to another execution |
 | TCD-12 | Concurrent same-name requests | one SUCCESS, one CONFLICT, or serialized equivalent | No duplicate or overwritten target; both IDs have truthful results |
@@ -159,8 +160,11 @@ For every test:
 - New G2 phase tests cover durable registration, idempotent/conflicting registration, callback action and full-tuple checks, duplicate/stale rejection, phase sequencing, explicit result-resolution gating, terminal-state rejection, close/reopen durability and v1→v2 migration.
 - The original execution entity and DAO remain unchanged; phase metadata is stored in a separate table in `atlas-g2-executions.db`.
 - Historical CI run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) covers the earlier schema-v1 baseline only. Phase B code/test commit `91eb788da0ade6ecac2ccad551bf8ce460a9e195` was tested by run [#47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886): `domain-tests` completed successfully with `BUILD SUCCESSFUL`; `room-schema-v2` artifact ID `16012175585` (SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`) was reviewed. This remains CI unit/persistence/migration evidence, not device acceptance.
-- No G2 Termux adapter, G2 callback receiver integration, exact-target verifier, or G2 startup recovery is implemented.
-- This CI evidence is not device acceptance and does not prove Termux execution.
+- C1 includes the command adapter, callback correlation/parser and startup recovery core; C2-A adds the Android RUN_COMMAND transport core. These are source-level cores only; C2-A CI is pending.
+- The Android transport is not wired to Application/UI and has not sent a real RUN_COMMAND.
+- The production PendingIntent factory, Android BroadcastReceiver, SAF result-directory allocator/access, Android timeout controller and startup hook are not implemented.
+- The Termux-side scripts include read-only preflight, atomic CREATE_ONLY mkdir and exact-target verification, but no device acceptance evidence exists.
+- C1 CI evidence is not device acceptance. C2-A has not yet passed CI and does not prove Termux execution.
 
 ## 11. Exit criteria
 
