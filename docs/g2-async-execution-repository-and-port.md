@@ -115,7 +115,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 
 ## Next order
 
-1. C2-A CI is complete. Run the existing G2 Domain Tests workflow manually on C2-B head `648a2b811ee6fea50b381f6a8a2ab1c6936b774d`; inspect the exact SHA, compile/test logs and schema artifact. C2-B is not validated until this exact SHA passes.
+1. C2-A CI is complete. Run the existing G2 Domain Tests workflow manually on the current head of `g2/createdirectory-isolated-persistence`; verify the run's head SHA exactly matches the branch head, then inspect compile/test logs and the schema artifact. C2-B is not validated until that exact SHA passes.
 2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application and the G2 UI path; keep active database/bootstrap behavior unchanged.
 4. Device dispatch remains a separate safety gate after A/B/C CI and integration checks. The disposable fixture and full Test Card must be reviewed before any mutating CREATE phase.
