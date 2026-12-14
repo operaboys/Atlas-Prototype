@@ -256,7 +256,7 @@ class G2AndroidRunCommandTransportTest {
             }
         )
         val oversized = command.copy(
-            arguments = command.arguments.toMutableList().also { it[1] = "x".repeat(17 * 1024) }
+            arguments = command.arguments.toMutableList().also { it[1] = "x".repeat(9 * 1024) }
         )
 
         val result = transport.prepare(oversized)
