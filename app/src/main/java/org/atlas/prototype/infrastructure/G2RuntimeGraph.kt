@@ -99,8 +99,8 @@ data class G2RuntimeStatus(
  *
  * It opens only atlas-g2-executions.db, completes G2 startup recovery before publishing
  * the Android callback dispatcher, and shares one process-local timeout controller between
- * the adapter and callback receiver. The phase-advancement gate intentionally remains closed
- * for C2-C: no RUN_COMMAND is dispatched by this milestone.
+ * the adapter and callback receiver. C2-E permits only the explicitly requested PARENT_PREFLIGHT
+ * phase; callback-driven CREATE/VERIFY advancement remains hard-disabled.
  */
 class G2RuntimeGraph internal constructor(
     context: Context,
@@ -329,7 +329,7 @@ class G2RuntimeGraph internal constructor(
             g2Adapter = adapter
             g2EventSink = eventSink
 
-            // C2-C wires the callback path but does not authorize phase advancement or Termux IPC.
+            // C2-E permits the explicit parent-preflight entrypoint; callback-driven phase advancement stays closed.
             val continuation = org.atlas.prototype.infrastructure.termux.G2TermuxPhaseContinuation { id, phase, sink ->
                 if (PHASE_ADVANCEMENT_ENABLED) adapter.dispatchNext(id, phase, sink) else false
             }
