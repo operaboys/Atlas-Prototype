@@ -53,8 +53,9 @@ class G2DevicePreflightDiagnosticsTest {
     @Test
     fun bothReadOnlyPreflightsReadyProducesReadyOverallReport() {
         val saf = FakeSafSnapshotProvider(readySnapshot())
-        val report = G2DevicePreflightDiagnostics(FakeTermuxInspector(), saf).inspect()
+        val report = G2DevicePreflightDiagnostics(FakeTermuxInspector(), saf).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
+        assertEquals(G2DiagnosticState.READY, report.runtime.state)
         assertEquals(G2DiagnosticState.READY, report.termux.state)
         assertEquals(G2DiagnosticState.READY, report.saf.state)
         assertEquals(G2DiagnosticState.READY, report.overall)
@@ -63,11 +64,22 @@ class G2DevicePreflightDiagnosticsTest {
     }
 
     @Test
+    fun incompleteStartupRecoveryKeepsOverallStatusUnknown() {
+        val report = G2DevicePreflightDiagnostics(
+            FakeTermuxInspector(),
+            FakeSafSnapshotProvider(readySnapshot())
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.STARTING))
+
+        assertEquals(G2DiagnosticState.UNKNOWN, report.runtime.state)
+        assertEquals(G2DiagnosticState.UNKNOWN, report.overall)
+    }
+
+    @Test
     fun missingRunCommandPermissionBlocksTermuxWithoutAnyDispatchSurface() {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(permissionGranted = false),
             FakeSafSnapshotProvider(readySnapshot())
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.termux.state)
         assertEquals(G2DiagnosticState.BLOCKED, report.overall)
@@ -82,7 +94,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             inspector,
             FakeSafSnapshotProvider(readySnapshot())
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.termux.state)
         assertTrue(report.termux.summary.contains("could not be resolved"))
@@ -101,7 +113,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             inspector,
             FakeSafSnapshotProvider(readySnapshot())
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.termux.state)
         assertTrue(report.termux.summary.contains("version"))
@@ -114,7 +126,7 @@ class G2DevicePreflightDiagnosticsTest {
             FakeSafSnapshotProvider(
                 G2SafRootSnapshot(null, false, false, G2SafDocumentLookup.Unknown)
             )
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.saf.state)
         assertTrue(report.saf.summary.contains("No persisted result folder"))
@@ -126,7 +138,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(readySnapshot().copy(directory = nested))
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.saf.state)
         assertTrue(report.saf.summary.contains("exact G2 root"))
@@ -137,7 +149,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(readySnapshot().copy(writeGranted = false))
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.saf.state)
         assertTrue(report.saf.summary.contains("read and write grants"))
@@ -148,7 +160,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(readySnapshot().copy(rootMetadata = G2SafDocumentLookup.Unknown))
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.UNKNOWN, report.saf.state)
         assertEquals(G2DiagnosticState.UNKNOWN, report.overall)
@@ -161,7 +173,7 @@ class G2DevicePreflightDiagnosticsTest {
             FakeSafSnapshotProvider(
                 readySnapshot().copy(rootMetadata = G2SafDocumentLookup.DefinitelyMissing)
             )
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.saf.state)
     }
@@ -175,7 +187,7 @@ class G2DevicePreflightDiagnosticsTest {
                     rootMetadata = G2SafDocumentLookup.Found("text/plain", 10L)
                 )
             )
-        ).inspect()
+        ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.BLOCKED, report.saf.state)
         assertTrue(report.saf.summary.contains("not a directory"))
