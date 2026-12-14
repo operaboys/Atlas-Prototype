@@ -130,7 +130,7 @@ class G2TermuxTransportPreflight(
         ) return rejected("Termux RUN_COMMAND service does not match the required exported permission contract.")
 
         if (!supportsResultDirectory(service.versionName)) {
-            return rejected("Termux version is unknown or does not support RUN_COMMAND result directories (0.115.0+ required).")
+            return rejected("Termux version is unknown or does not support RUN_COMMAND result directories (${G2AndroidTermuxContract.MIN_RESULT_DIRECTORY_VERSION}+ required).")
         }
 
         if (!packageInspector.hasRunCommandPermission()) {
@@ -150,7 +150,10 @@ class G2TermuxTransportPreflight(
             match.groupValues[2].toIntOrNull() ?: return false,
             match.groupValues[3].ifEmpty { "0" }.toIntOrNull() ?: return false
         )
-        val required = listOf(0, 115, 0)
+        val required = G2AndroidTermuxContract.MIN_RESULT_DIRECTORY_VERSION
+            .split('.')
+            .map { it.toIntOrNull() ?: return false }
+        if (required.size != 3) return false
         for (index in required.indices) {
             if (current[index] != required[index]) return current[index] > required[index]
         }
