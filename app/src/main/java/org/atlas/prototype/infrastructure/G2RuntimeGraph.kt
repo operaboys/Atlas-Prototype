@@ -48,6 +48,34 @@ internal data class G2RuntimeResultDirectories(
 
 enum class G2RuntimePhase { STARTING, READY, FAILED, CLOSED }
 
+enum class G2ParentPreflightPhase { IDLE, PREPARING, DISPATCHED, READY, FAILED, UNKNOWN, BLOCKED }
+
+data class G2ParentPreflightStatus(
+    val phase: G2ParentPreflightPhase = G2ParentPreflightPhase.IDLE,
+    val executionId: String? = null,
+    val targetPath: String? = null,
+    val resultDirectoryId: String? = null,
+    val detail: String? = null,
+    val parentPreflightDispatches: Int = 0,
+    val createDispatches: Int = 0,
+    val verifyDispatches: Int = 0
+) {
+    val displayText: String
+        get() = buildString {
+            append("G2 one-phase parent preflight: ").append(phase.name)
+            executionId?.let { append("\nExecution: ").append(it) }
+            targetPath?.let { append("\nRead-only target probe: ").append(it) }
+            resultDirectoryId?.let { append("\nSAF result directory: ").append(it) }
+            append("\nRUN_COMMAND dispatches — PARENT_PREFLIGHT: ").append(parentPreflightDispatches)
+            append(", CREATE: ").append(createDispatches)
+            append(", VERIFY: ").append(verifyDispatches)
+            detail?.let { append("\n").append(it) }
+            if (phase == G2ParentPreflightPhase.READY) {
+                append("\nParent preflight passed. CREATE was intentionally not dispatched; the full CreateDirectory execution remains UNKNOWN/incomplete.")
+            }
+        }
+}
+
 data class G2RuntimeStatus(
     val phase: G2RuntimePhase,
     val recovery: G2StartupRecoveryCoordinator.Report? = null,
@@ -98,6 +126,13 @@ class G2RuntimeGraph internal constructor(
         Thread(runnable, "atlas-g2-runtime").apply { isDaemon = true }
     }
     private val listeners = CopyOnWriteArrayList<(G2RuntimeStatus) -> Unit>()
+    private val preflightListeners = CopyOnWriteArrayList<(G2ParentPreflightStatus) -> Unit>()
+    private val preflightStarted = AtomicBoolean(false)
+    private val transportCounts = G2CountingTermuxCommandTransport()
+    @Volatile private var preflightStatus = G2ParentPreflightStatus()
+    @Volatile private var g2Store: RoomG2DirectoryExecutionRepository? = null
+    @Volatile private var g2Adapter: G2TermuxCreateDirectoryAdapter? = null
+    @Volatile private var g2EventSink: DirectoryExecutionEventSink? = null
     private val started = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
