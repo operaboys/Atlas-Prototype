@@ -296,7 +296,8 @@ class G2RuntimeGraph internal constructor(
 
             val timeout = timeoutControllerFactory()
             timeoutController = timeout
-            val transport = transportFactory(appContext)
+            val delegateTransport = transportFactory(appContext)
+            val transport = CountingTransport(delegateTransport, transportCounts)
             val adapter = G2TermuxCreateDirectoryAdapter(
                 store = store,
                 resultDirectories = directories.allocator,
@@ -310,7 +311,22 @@ class G2RuntimeGraph internal constructor(
                 if (next != current && !store.update(next)) {
                     throw IllegalStateException("G2 execution state could not be persisted.")
                 }
+                if (preflightStatus.executionId == event.executionId.value &&
+                    event is DirectoryExecutionEvent.OutcomeUncertain &&
+                    preflightStatus.phase !in setOf(G2ParentPreflightPhase.READY, G2ParentPreflightPhase.FAILED)
+                ) {
+                    publishPreflight(preflightStatus.copy(
+                        phase = G2ParentPreflightPhase.UNKNOWN,
+                        parentPreflightDispatches = transportCounts.parent.get(),
+                        createDispatches = transportCounts.create.get(),
+                        verifyDispatches = transportCounts.verify.get(),
+                        detail = event.reason ?: "The callback outcome is uncertain; no retry will be attempted."
+                    ))
+                }
             }
+            g2Store = store
+            g2Adapter = adapter
+            g2EventSink = eventSink
 
             // C2-C wires the callback path but does not authorize phase advancement or Termux IPC.
             val continuation = org.atlas.prototype.infrastructure.termux.G2TermuxPhaseContinuation { id, phase, sink ->
@@ -322,7 +338,20 @@ class G2RuntimeGraph internal constructor(
                 parser = G2TermuxResultParser(),
                 timeoutController = timeout,
                 continuation = continuation,
-                eventSink = eventSink
+                eventSink = eventSink,
+                onParentPreflightResult = { manifest ->
+                    if (preflightStatus.executionId == manifest.executionId) {
+                        val passed = manifest.status == "PARENT_READY" && manifest.exitCode == 0
+                        publishPreflight(preflightStatus.copy(
+                            phase = if (passed) G2ParentPreflightPhase.READY else G2ParentPreflightPhase.FAILED,
+                            resultDirectoryId = manifest.resultDirectoryId,
+                            parentPreflightDispatches = transportCounts.parent.get(),
+                            createDispatches = transportCounts.create.get(),
+                            verifyDispatches = transportCounts.verify.get(),
+                            detail = "Correlated result: ${manifest.status} (exit=${manifest.exitCode}); target was checked but not created."
+                        ))
+                    }
+                }
             )
             val dispatcher = G2AndroidCallbackDispatcher { callback ->
                 callbackReceiver.receive(callback)
@@ -362,6 +391,9 @@ class G2RuntimeGraph internal constructor(
         timeoutController = null
         database?.close()
         database = null
+        g2Store = null
+        g2Adapter = null
+        g2EventSink = null
         executor.shutdownNow()
         publish(G2RuntimeStatus(G2RuntimePhase.CLOSED))
     }
@@ -369,5 +401,37 @@ class G2RuntimeGraph internal constructor(
     private companion object {
         // A later separately approved gate may enable phase advancement after device preconditions.
         const val PHASE_ADVANCEMENT_ENABLED = false
+    }
+}
+private class G2CountingTermuxCommandTransport {
+    val parent = AtomicInteger(0)
+    val create = AtomicInteger(0)
+    val verify = AtomicInteger(0)
+
+    fun reset() {
+        parent.set(0)
+        create.set(0)
+        verify.set(0)
+    }
+}
+
+private class CountingTransport(
+    private val delegate: G2TermuxCommandTransport,
+    private val counts: G2CountingTermuxCommandTransport
+) : G2TermuxCommandTransport {
+    override fun prepare(command: org.atlas.prototype.infrastructure.termux.G2TermuxCommand): G2TermuxTransportPreparation =
+        delegate.prepare(command)
+
+    override fun dispatch(command: org.atlas.prototype.infrastructure.termux.G2TermuxCommand): G2TermuxTransportReceipt {
+        when (command.phase) {
+            G2TermuxProtocol.PARENT_PREFLIGHT -> counts.parent.incrementAndGet()
+            G2TermuxProtocol.CREATE -> counts.create.incrementAndGet()
+            G2TermuxProtocol.VERIFY -> counts.verify.incrementAndGet()
+        }
+        return delegate.dispatch(command)
+    }
+
+    override fun discardPrepared(command: org.atlas.prototype.infrastructure.termux.G2TermuxCommand) {
+        delegate.discardPrepared(command)
     }
 }
