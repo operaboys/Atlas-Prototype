@@ -216,6 +216,34 @@ class G2PhaseIntentPersistenceTest {
         )
     }
 
+
+    @Test
+    fun recoveryResolutionDoesNotPretendCallbackWasReceivedAndBlocksLateCallback() {
+        assertTrue(repository.insertIfAbsent(execution("phase-execution")))
+        val phaseIntent = intent("CREATE")
+        assertEquals(
+            G2PhaseIntentRegistration.REGISTERED,
+            repository.recordPhaseDispatchIntent(phaseIntent)
+        )
+        assertEquals(
+            G2PhaseResolution.RESOLVED,
+            repository.markPhaseResolvedFromRecovery(
+                phaseIntent.executionId,
+                phaseIntent.phase,
+                phaseIntent.resultDirectoryId,
+                1_700L
+            )
+        )
+        assertEquals(
+            G2PhaseCallbackAcceptance.DUPLICATE,
+            repository.acceptPhaseCallback(callback("CREATE"), 1_800L)
+        )
+        assertEquals(
+            G2PhaseIntentRegistration.REGISTERED,
+            repository.recordPhaseDispatchIntent(intent("VERIFY"))
+        )
+    }
+
     @Test
     fun phaseIntentAndCallbackConsumptionSurviveDatabaseReopen() {
         database.close()

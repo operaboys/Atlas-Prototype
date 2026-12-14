@@ -104,7 +104,7 @@ class RoomG2DirectoryExecutionRepository(
             return@runInTransaction G2PhaseCallbackAcceptance.ACTION_MISMATCH
         }
 
-        if (expected.callbackAcceptedAtEpochMillis != null) {
+        if (expected.callbackAcceptedAtEpochMillis != null || expected.phaseResolvedAtEpochMillis != null) {
             return@runInTransaction G2PhaseCallbackAcceptance.DUPLICATE
         }
 
@@ -154,6 +154,34 @@ class RoomG2DirectoryExecutionRepository(
             phase,
             resultDirectoryId,
             resolvedAtEpochMillis
+        )
+        if (updated == 1) G2PhaseResolution.RESOLVED
+        else G2PhaseResolution.ALREADY_RESOLVED
+    }
+
+
+    override fun markPhaseResolvedFromRecovery(
+        executionId: String,
+        phase: String,
+        resultDirectoryId: String,
+        resolvedAtEpochMillis: Long
+    ): G2PhaseResolution = database.runInTransaction<G2PhaseResolution> {
+        if (resolvedAtEpochMillis < 0) return@runInTransaction G2PhaseResolution.TUPLE_MISMATCH
+        val execution = dao.get(executionId)
+            ?: return@runInTransaction G2PhaseResolution.EXECUTION_NOT_FOUND
+        if (execution.status == DirectoryExecutionStatus.SUCCEEDED.name ||
+            execution.status == DirectoryExecutionStatus.FAILED.name
+        ) return@runInTransaction G2PhaseResolution.EXECUTION_TERMINAL
+        val expected = phaseDao.getExpected(executionId)
+            ?: return@runInTransaction G2PhaseResolution.NO_EXPECTED_PHASE
+        if (expected.phase != phase || expected.resultDirectoryId != resultDirectoryId) {
+            return@runInTransaction G2PhaseResolution.TUPLE_MISMATCH
+        }
+        if (expected.phaseResolvedAtEpochMillis != null) {
+            return@runInTransaction G2PhaseResolution.ALREADY_RESOLVED
+        }
+        val updated = phaseDao.markPhaseResolvedFromRecovery(
+            executionId, phase, resultDirectoryId, resolvedAtEpochMillis
         )
         if (updated == 1) G2PhaseResolution.RESOLVED
         else G2PhaseResolution.ALREADY_RESOLVED

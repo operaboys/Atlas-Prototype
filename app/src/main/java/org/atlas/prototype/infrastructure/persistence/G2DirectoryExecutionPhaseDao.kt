@@ -50,6 +50,7 @@ interface G2DirectoryExecutionPhaseDao {
           AND resultDirectoryId = :resultDirectoryId
           AND expectedAction = :action
           AND callbackAcceptedAtEpochMillis IS NULL
+          AND phaseResolvedAtEpochMillis IS NULL
     """)
     fun markCallbackAccepted(
         executionId: String,
@@ -69,6 +70,21 @@ interface G2DirectoryExecutionPhaseDao {
           AND phaseResolvedAtEpochMillis IS NULL
     """)
     fun markPhaseResolved(
+        executionId: String,
+        phase: String,
+        resultDirectoryId: String,
+        resolvedAtEpochMillis: Long
+    ): Int
+
+    @Query("""
+        UPDATE g2_directory_execution_phases
+        SET phaseResolvedAtEpochMillis = :resolvedAtEpochMillis
+        WHERE executionId = :executionId
+          AND phase = :phase
+          AND resultDirectoryId = :resultDirectoryId
+          AND phaseResolvedAtEpochMillis IS NULL
+    """)
+    fun markPhaseResolvedFromRecovery(
         executionId: String,
         phase: String,
         resultDirectoryId: String,

@@ -72,6 +72,14 @@ interface G2PhaseIntentRepository {
         resolvedAtEpochMillis: Long
     ): G2PhaseResolution
 
+    /** Marks a phase resolved only after startup recovery validates its exact registered result marker. */
+    fun markPhaseResolvedFromRecovery(
+        executionId: String,
+        phase: String,
+        resultDirectoryId: String,
+        resolvedAtEpochMillis: Long
+    ): G2PhaseResolution
+
     fun getExpectedPhase(executionId: String): G2PhaseDispatchIntent?
     fun getPhaseIntents(executionId: String): List<G2PhaseDispatchIntent>
 }
