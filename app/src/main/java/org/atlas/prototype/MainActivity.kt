@@ -42,6 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        // Device dispatch remains locked until a separate, explicit device-execution approval.
+        const val G2_DEVICE_DISPATCH_ENABLED = false
+    }
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
     private var selectedFolder by mutableStateOf("No result folder selected")
@@ -51,9 +55,12 @@ class MainActivity : ComponentActivity() {
     private var g2RuntimeSubscription: AutoCloseable? = null
     private var g2PreflightRunning by mutableStateOf(false)
     private var g2PreflightText by mutableStateOf("G2 device preflight has not been run.")
+    private var g2ParentPreflightText by mutableStateOf("One-phase G2 parent preflight is locked pending separate device approval.")
+    private var g2ParentPreflightSubscription: AutoCloseable? = null
     private val g2DiagnosticsExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "atlas-g2-read-only-preflight").apply { isDaemon = true }
     }
+    private var g2ParentPreflightRunning by mutableStateOf(false)
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
@@ -82,8 +89,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AtlasLogger.initialize(applicationContext)
         AtlasLogger.log("lifecycle", "MainActivity created; sdk=${Build.VERSION.SDK_INT}; targetSdk=${applicationInfo.targetSdkVersion}")
-        g2RuntimeSubscription = (application as AtlasPrototypeApplication).g2Runtime.observe { status ->
+        val g2Runtime = (application as AtlasPrototypeApplication).g2Runtime
+        g2RuntimeSubscription = g2Runtime.observe { status ->
             runOnUiThread { g2RuntimeStatus = status.displayText }
+        }
+        g2ParentPreflightSubscription = g2Runtime.observeParentPreflight { report ->
+            runOnUiThread { g2ParentPreflightText = report.displayText }
         }
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
@@ -121,6 +132,14 @@ class MainActivity : ComponentActivity() {
                             }
                             Text(g2PreflightText, style = MaterialTheme.typography.bodySmall)
                             Text("This check does not send RUN_COMMAND or create any files.")
+                            Text("G2 · one-phase parent preflight", style = MaterialTheme.typography.titleMedium)
+                            Text("The implementation and tests are present, but real device dispatch is locked pending a separate approval. This path would send one PARENT_PREFLIGHT RUN_COMMAND, create one SAF result directory and marker, and never dispatch CREATE/VERIFY.")
+                            Button(
+                                onClick = { runG2ParentPreflightOnly() },
+                                enabled = G2_DEVICE_DISPATCH_ENABLED && !g2ParentPreflightRunning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Run one-phase G2 parent preflight (locked)") }
+                            Text(g2ParentPreflightText, style = MaterialTheme.typography.bodySmall)
                             Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
                             Text("Demo parent: not a real folder. This test does not access storage.")
                             OutlinedTextField(
@@ -205,9 +224,34 @@ class MainActivity : ComponentActivity() {
         g2DiagnosticsExecutor.shutdownNow()
         g2RuntimeSubscription?.close()
         g2RuntimeSubscription = null
+        g2ParentPreflightSubscription?.close()
+        g2ParentPreflightSubscription = null
         cancelPendingTimeout()
         AtlasLogger.log("lifecycle", "MainActivity destroyed; changingConfigurations=$isChangingConfigurations")
         super.onDestroy()
+    }
+
+    private fun runG2ParentPreflightOnly() {
+        if (g2ParentPreflightRunning || !G2_DEVICE_DISPATCH_ENABLED) return
+        g2ParentPreflightRunning = true
+        g2ParentPreflightText = "Preparing the one-phase G2 parent preflight…"
+        g2DiagnosticsExecutor.execute {
+            val report = runCatching {
+                (application as AtlasPrototypeApplication).g2Runtime.runParentPreflightOnly()
+            }.getOrElse { failure ->
+                org.atlas.prototype.infrastructure.G2ParentPreflightStatus(
+                    phase = org.atlas.prototype.infrastructure.G2ParentPreflightPhase.UNKNOWN,
+                    detail = "Preflight dispatch path failed (${failure.javaClass.simpleName}); do not retry automatically."
+                )
+            }
+            runOnUiThread {
+                g2ParentPreflightText = report.displayText
+                g2ParentPreflightRunning = report.phase in setOf(
+                    org.atlas.prototype.infrastructure.G2ParentPreflightPhase.PREPARING,
+                    org.atlas.prototype.infrastructure.G2ParentPreflightPhase.DISPATCHED
+                )
+            }
+        }
     }
 
     private fun runG2ReadOnlyPreflight() {
