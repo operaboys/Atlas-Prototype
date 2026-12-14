@@ -116,7 +116,7 @@ If the callback is lost, reconciliation may verify the target. If another actor 
 
 Transport-specific exceptions and Termux internal error codes must be mapped in infrastructure. Domain receives semantic events only.
 
-For the Android transport, local preflight rejection occurs before durable phase intent and before IPC. Once `startService` is attempted, a null return or exception is conservatively `UNKNOWN`; a non-null return means Android accepted the service start, not that the shell command ran. Termux's `allow-external-apps` check occurs after IPC and is not preflight-readable by Atlas.
+For the Android transport, local preflight rejection occurs before durable phase intent and before IPC. Once `startService` is attempted, a null return or exception is conservatively `UNKNOWN`; a non-null return means Android accepted the service start, not that the shell command ran. Termux's `allow-external-apps` check occurs after IPC and is not preflight-readable by Atlas. Termux's Storage permission for the external result directory is also a manual device prerequisite, not inferred from Atlas's own permission grant.
 
 ## 8. Implemented and tested
 
