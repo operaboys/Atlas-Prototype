@@ -239,4 +239,54 @@ class G2AndroidRunCommandTransportTest {
         assertEquals(G2TermuxTransportPreparation.Ready, transport.prepare(command))
         assertEquals(G2TermuxTransportReceipt.UNKNOWN, transport.dispatch(command))
     }
+    @Test
+    fun oversizedIntentArgumentsAreRejectedBeforePendingIntentCreation() {
+        var pendingFactoryCalls = 0
+        var serviceStarts = 0
+        val transport = G2AndroidRunCommandTransport(
+            context = context,
+            pendingIntentFactory = G2AndroidResultPendingIntentFactory {
+                pendingFactoryCalls++
+                pendingIntent()
+            },
+            packageInspector = FakeInspector(),
+            serviceStarter = G2AndroidTermuxServiceStarter {
+                serviceStarts++
+                ComponentName(G2AndroidTermuxContract.PACKAGE_NAME, G2AndroidTermuxContract.RUN_COMMAND_SERVICE_NAME)
+            }
+        )
+        val oversized = command.copy(
+            arguments = command.arguments.toMutableList().also { it[1] = "x".repeat(17 * 1024) }
+        )
+
+        val result = transport.prepare(oversized)
+
+        assertTrue(result is G2TermuxTransportPreparation.RejectedBeforeIpc)
+        assertEquals(0, pendingFactoryCalls)
+        assertEquals(0, serviceStarts)
+    }
+
+    @Test
+    fun resultDirectoryPathMustMatchItsRegisteredIdentity() {
+        var pendingFactoryCalls = 0
+        val transport = G2AndroidRunCommandTransport(
+            context = context,
+            pendingIntentFactory = G2AndroidResultPendingIntentFactory {
+                pendingFactoryCalls++
+                pendingIntent()
+            },
+            packageInspector = FakeInspector(),
+            serviceStarter = G2AndroidTermuxServiceStarter { null }
+        )
+        val mismatched = command.copy(
+            resultDirectoryPath = G2TermuxProtocol.RESULTS_ROOT_PATH + "/different-result-directory"
+        )
+
+        val result = transport.prepare(mismatched)
+
+        assertTrue(result is G2TermuxTransportPreparation.RejectedBeforeIpc)
+        assertEquals(0, pendingFactoryCalls)
+    }
+
+
 }
