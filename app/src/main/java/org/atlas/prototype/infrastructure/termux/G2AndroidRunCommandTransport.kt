@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.PackageInfo
 import android.os.Build
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
@@ -292,7 +291,7 @@ class G2AndroidRunCommandTransport(
         if (!args[4].startsWith(targetPrefix)) return false
         val childName = args[4].removePrefix(targetPrefix)
         if (childName.isBlank() || childName == "." || childName == ".." ||
-            childName.contains('/') || childName.any(Char::isISOControl)
+            childName.contains('/') || childName.any { Character.isISOControl(it) }
         ) return false
 
         val commandBytes = args.sumOf { it.toByteArray(StandardCharsets.UTF_8).size }
