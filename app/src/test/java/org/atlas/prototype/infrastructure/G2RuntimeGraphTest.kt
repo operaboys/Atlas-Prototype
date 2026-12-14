@@ -16,10 +16,10 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-@RunWith(RobolectricTestRunner::class)
-@Config(application = G2RuntimeTestApplication::class, sdk = [35])
 class G2RuntimeTestApplication : Application()
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = G2RuntimeTestApplication::class, sdk = [35])
 class G2RuntimeGraphTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private var database: AtlasG2ExecutionDatabase? = null

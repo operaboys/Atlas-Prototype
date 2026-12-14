@@ -13,9 +13,6 @@ import org.atlas.prototype.infrastructure.termux.G2AndroidCallbackDispatcher
 import org.atlas.prototype.infrastructure.termux.G2AndroidCallbackReceiverRegistry
 import org.atlas.prototype.infrastructure.termux.G2AndroidPhaseTimeoutController
 import org.atlas.prototype.infrastructure.termux.G2AndroidRunCommandTransport
-import org.atlas.prototype.infrastructure.termux.G2AndroidTermuxResultReceiver
-import org.atlas.prototype.infrastructure.termux.G2CallbackDisposition
-import org.atlas.prototype.infrastructure.termux.G2PhaseTimeoutScheduler
 import org.atlas.prototype.infrastructure.termux.G2RegisteredResultDirectoryResolver
 import org.atlas.prototype.infrastructure.termux.G2ResultDirectoryAccess
 import org.atlas.prototype.infrastructure.termux.G2ResultDirectoryAllocator
@@ -26,7 +23,6 @@ import org.atlas.prototype.infrastructure.termux.G2TermuxCreateDirectoryAdapter
 import org.atlas.prototype.infrastructure.termux.G2TermuxResultParser
 import org.atlas.prototype.infrastructure.termux.G2TermuxCommandTransport
 import org.atlas.prototype.domain.files.DirectoryExecutionEventSink
-import org.atlas.prototype.domain.files.DirectoryExecutionEvent
 import org.atlas.prototype.domain.files.DirectoryExecutionReducer
 
 internal data class G2RuntimeResultDirectories(
