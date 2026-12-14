@@ -9,7 +9,12 @@ import org.atlas.prototype.infrastructure.termux.G2TermuxPackageInspector
 import org.atlas.prototype.infrastructure.termux.G2TermuxServiceInspection
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class G2DevicePreflightDiagnosticsTest {
     private val rootUri = Uri.parse(
         "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FAtlasResults"
