@@ -50,11 +50,13 @@ data class G2DevicePreflightReport(
         }
 }
 
+enum class G2SafRootMetadataState { DIRECTORY, NOT_DIRECTORY, DEFINITIVELY_MISSING, UNKNOWN }
+
 data class G2SafRootSnapshot(
     val directory: TermuxResultFiles.Directory?,
     val readGranted: Boolean,
     val writeGranted: Boolean,
-    val rootMetadata: G2SafDocumentLookup
+    val rootMetadata: G2SafRootMetadataState
 )
 
 fun interface G2SafRootSnapshotProvider {
@@ -66,7 +68,7 @@ class AndroidG2SafRootSnapshotProvider(
 ) : G2SafRootSnapshotProvider {
     override fun inspect(): G2SafRootSnapshot {
         val directory = TermuxResultFiles.selectedDirectory(context)
-            ?: return G2SafRootSnapshot(null, false, false, G2SafDocumentLookup.Unknown)
+            ?: return G2SafRootSnapshot(null, false, false, G2SafRootMetadataState.UNKNOWN)
 
         val permission = context.contentResolver.persistedUriPermissions
             .firstOrNull { it.uri == directory.uri }
@@ -74,7 +76,7 @@ class AndroidG2SafRootSnapshotProvider(
         val writeGranted = permission?.isWritePermission == true
 
         if (!readGranted) {
-            return G2SafRootSnapshot(directory, false, writeGranted, G2SafDocumentLookup.Unknown)
+            return G2SafRootSnapshot(directory, false, writeGranted, G2SafRootMetadataState.UNKNOWN)
         }
 
         val metadata = try {
@@ -84,7 +86,14 @@ class AndroidG2SafRootSnapshotProvider(
         } catch (_: Exception) {
             G2SafDocumentLookup.Unknown
         }
-        return G2SafRootSnapshot(directory, readGranted, writeGranted, metadata)
+        val metadataState = when (metadata) {
+            is G2SafDocumentLookup.Found ->
+                if (metadata.mimeType == Document.MIME_TYPE_DIR) G2SafRootMetadataState.DIRECTORY
+                else G2SafRootMetadataState.NOT_DIRECTORY
+            G2SafDocumentLookup.DefinitelyMissing -> G2SafRootMetadataState.DEFINITIVELY_MISSING
+            G2SafDocumentLookup.Unknown -> G2SafRootMetadataState.UNKNOWN
+        }
+        return G2SafRootSnapshot(directory, readGranted, writeGranted, metadataState)
     }
 }
 
@@ -219,23 +228,20 @@ class G2DevicePreflightDiagnostics(
             "Persisted read grant: ${snapshot.readGranted}",
             "Persisted write grant: ${snapshot.writeGranted}"
         )
-        return when (val metadata = snapshot.rootMetadata) {
-            is G2SafDocumentLookup.Found -> if (metadata.mimeType == Document.MIME_TYPE_DIR) {
-                G2DiagnosticItem(
-                    G2DiagnosticState.READY,
-                    "Exact SAF root exists and is readable as a directory; no write probe was attempted.",
-                    details
-                )
-            } else {
-                G2DiagnosticItem(
-                    G2DiagnosticState.BLOCKED,
-                    "The selected SAF root is not a directory.",
-                    details + "Provider MIME type: ${metadata.mimeType}"
-                )
-            }
-            G2SafDocumentLookup.DefinitelyMissing ->
+        return when (snapshot.rootMetadata) {
+            G2SafRootMetadataState.DIRECTORY -> G2DiagnosticItem(
+                G2DiagnosticState.READY,
+                "Exact SAF root exists and is readable as a directory; no write probe was attempted.",
+                details
+            )
+            G2SafRootMetadataState.NOT_DIRECTORY -> G2DiagnosticItem(
+                G2DiagnosticState.BLOCKED,
+                "The selected SAF root is not a directory.",
+                details
+            )
+            G2SafRootMetadataState.DEFINITIVELY_MISSING ->
                 G2DiagnosticItem(G2DiagnosticState.BLOCKED, "The exact SAF root document is definitively missing.", details)
-            G2SafDocumentLookup.Unknown ->
+            G2SafRootMetadataState.UNKNOWN ->
                 G2DiagnosticItem(G2DiagnosticState.UNKNOWN, "SAF provider did not return authoritative root metadata.", details)
         }
     }
