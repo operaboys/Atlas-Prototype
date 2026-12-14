@@ -22,6 +22,7 @@ Accepted means only that the adapter accepted responsibility for dispatch. It is
 - A successful Android `startService` return means only that Android accepted the service start. It does not prove Termux ran the command. Any failure after entering `startService` remains `UNKNOWN`; automatic retry is forbidden.
 - Preflight verifies Termux package/service resolution, exported service permission contract, Termux version `0.115.0+` for result-directory support, and Atlas's RUN_COMMAND permission grant.
 - Termux's `allow-external-apps` property is checked inside Termux after IPC. Atlas cannot reliably preflight it and must never read or modify Termux-private settings automatically.
+- The G2 result root is under external shared storage. Termux's own Storage permission is therefore a manual device prerequisite; Atlas cannot infer it from Atlas's permission state and must not change it automatically.
 - The production PendingIntent factory, Android BroadcastReceiver, SAF result-directory allocator/access, timeout arming, Application wiring and UI integration are not part of C2-A.
 
 ### DirectoryExecutionRepository
