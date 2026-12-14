@@ -1,7 +1,11 @@
 package org.atlas.prototype.infrastructure.termux
 
+import android.content.ContentResolver
 import android.content.Context
+import android.database.MatrixCursor
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import androidx.test.core.app.ApplicationProvider
 import org.atlas.prototype.TermuxResultFiles
 import org.junit.Assert.*
@@ -9,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.FileNotFoundException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -32,6 +37,35 @@ class G2SafResultDirectoryAccessTest {
         override fun readMarker(context: Context, treeUri: Uri, directoryId: String): String? {
             reads += directoryId
             return marker
+        }
+    }
+
+    private class FakeOperations(
+        vararg results: G2SafDocumentLookup
+    ) : G2SafDocumentOperations {
+        private val queuedResults = results.toMutableList()
+        val queriedUris = mutableListOf<Uri>()
+        var createCalls = 0
+        var returnUnexpectedCreatedId = false
+
+        override fun queryMetadata(
+            resolver: ContentResolver,
+            uri: Uri
+        ): G2SafDocumentLookup {
+            queriedUris += uri
+            return queuedResults.removeAt(0)
+        }
+
+        override fun createDocument(
+            resolver: ContentResolver,
+            parentUri: Uri,
+            mimeType: String,
+            displayName: String
+        ): Uri? {
+            createCalls++
+            val parentId = DocumentsContract.getTreeDocumentId(root.uri)
+            val createdId = if (returnUnexpectedCreatedId) "$parentId/unexpected" else "$parentId/$displayName"
+            return DocumentsContract.buildDocumentUriUsingTree(root.uri, createdId)
         }
     }
 
@@ -99,5 +133,141 @@ class G2SafResultDirectoryAccessTest {
 
         assertNull(access.readExact("../outside"))
         assertTrue(gateway.reads.isEmpty())
+    }
+
+    @Test
+    fun nullCursorIsUnknownRatherThanDefinitelyMissing() {
+        assertSame(G2SafDocumentLookup.Unknown, querySafDocumentMetadata { null })
+    }
+
+    @Test
+    fun emptyCursorIsUnknownRatherThanDefinitelyMissing() {
+        val cursor = MatrixCursor(arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE))
+
+        assertSame(G2SafDocumentLookup.Unknown, querySafDocumentMetadata { cursor })
+        assertTrue(cursor.isClosed)
+    }
+
+    @Test
+    fun fileNotFoundFromExactDocumentQueryIsTheOnlyDefinitiveMissingSignal() {
+        assertSame(
+            G2SafDocumentLookup.DefinitelyMissing,
+            querySafDocumentMetadata { throw FileNotFoundException("exact document does not exist") }
+        )
+    }
+
+    @Test
+    fun providerFailureIsUnknown() {
+        assertSame(
+            G2SafDocumentLookup.Unknown,
+            querySafDocumentMetadata { throw SecurityException("provider access unavailable") }
+        )
+    }
+
+    @Test
+    fun malformedMetadataCursorIsUnknown() {
+        val cursor = MatrixCursor(arrayOf(Document.COLUMN_SIZE)).apply {
+            addRow(arrayOf(12L))
+        }
+
+        assertSame(G2SafDocumentLookup.Unknown, querySafDocumentMetadata { cursor })
+        assertTrue(cursor.isClosed)
+    }
+
+    @Test
+    fun validSingleDocumentCursorReturnsFoundMetadata() {
+        val cursor = MatrixCursor(arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)).apply {
+            addRow(arrayOf(Document.MIME_TYPE_DIR, 0L))
+        }
+
+        assertEquals(
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, 0L),
+            querySafDocumentMetadata { cursor }
+        )
+        assertTrue(cursor.isClosed)
+    }
+
+    @Test
+    fun multipleRowsFromAnExactDocumentQueryAreUnknown() {
+        val cursor = MatrixCursor(arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)).apply {
+            addRow(arrayOf(Document.MIME_TYPE_DIR, 0L))
+            addRow(arrayOf(Document.MIME_TYPE_DIR, 0L))
+        }
+
+        assertSame(G2SafDocumentLookup.Unknown, querySafDocumentMetadata { cursor })
+        assertTrue(cursor.isClosed)
+    }
+
+    @Test
+    fun parentMustBeConfirmedAsADirectoryBeforeTargetLookupOrCreation() {
+        val missingParent = FakeOperations(G2SafDocumentLookup.DefinitelyMissing)
+        val missingParentGateway = AndroidG2SafResultDocumentGateway(missingParent)
+
+        assertFalse(missingParentGateway.createDirectory(context, root.uri, "result-phase-0004"))
+        assertEquals(1, missingParent.queriedUris.size)
+        assertEquals(0, missingParent.createCalls)
+
+        val fileParent = FakeOperations(G2SafDocumentLookup.Found("text/plain", 0L))
+        val fileParentGateway = AndroidG2SafResultDocumentGateway(fileParent)
+
+        assertFalse(fileParentGateway.createDirectory(context, root.uri, "result-phase-0005"))
+        assertEquals(1, fileParent.queriedUris.size)
+        assertEquals(0, fileParent.createCalls)
+    }
+
+    @Test
+    fun unknownTargetNeverCallsCreateDocument() {
+        val operations = FakeOperations(
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null),
+            G2SafDocumentLookup.Unknown
+        )
+        val gateway = AndroidG2SafResultDocumentGateway(operations)
+
+        assertFalse(gateway.createDirectory(context, root.uri, "result-phase-0006"))
+        assertEquals(2, operations.queriedUris.size)
+        assertEquals(0, operations.createCalls)
+    }
+
+    @Test
+    fun existingTargetNeverCallsCreateDocument() {
+        val operations = FakeOperations(
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null),
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null)
+        )
+        val gateway = AndroidG2SafResultDocumentGateway(operations)
+
+        assertFalse(gateway.createDirectory(context, root.uri, "result-phase-0007"))
+        assertEquals(0, operations.createCalls)
+    }
+
+    @Test
+    fun createDocumentIsCalledOnlyAfterConfirmedParentAndDefinitivelyMissingExactTarget() {
+        val operations = FakeOperations(
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null),
+            G2SafDocumentLookup.DefinitelyMissing
+        )
+        val gateway = AndroidG2SafResultDocumentGateway(operations)
+
+        assertTrue(gateway.createDirectory(context, root.uri, "result-phase-0008"))
+        assertEquals(2, operations.queriedUris.size)
+        assertEquals(
+            "primary:Documents/AtlasResults/result-phase-0008",
+            DocumentsContract.getDocumentId(operations.queriedUris[1])
+        )
+        assertEquals(1, operations.createCalls)
+    }
+
+    @Test
+    fun unexpectedCreatedDocumentIdIsRejected() {
+        val operations = FakeOperations(
+            G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null),
+            G2SafDocumentLookup.DefinitelyMissing
+        ).apply {
+            returnUnexpectedCreatedId = true
+        }
+        val gateway = AndroidG2SafResultDocumentGateway(operations)
+
+        assertFalse(gateway.createDirectory(context, root.uri, "result-phase-0009"))
+        assertEquals(1, operations.createCalls)
     }
 }

@@ -1,11 +1,14 @@
 package org.atlas.prototype.infrastructure.termux
 
+import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import org.atlas.prototype.TermuxResultFiles
 import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
@@ -19,19 +22,107 @@ interface G2SafResultDocumentGateway {
     fun readMarker(context: Context, treeUri: Uri, directoryId: String): String?
 }
 
-class AndroidG2SafResultDocumentGateway : G2SafResultDocumentGateway {
+internal sealed interface G2SafDocumentLookup {
+    data class Found(val mimeType: String, val size: Long?) : G2SafDocumentLookup
+    data object DefinitelyMissing : G2SafDocumentLookup
+    data object Unknown : G2SafDocumentLookup
+}
+
+internal interface G2SafDocumentOperations {
+    fun queryMetadata(resolver: ContentResolver, uri: Uri): G2SafDocumentLookup
+    fun createDocument(
+        resolver: ContentResolver,
+        parentUri: Uri,
+        mimeType: String,
+        displayName: String
+    ): Uri?
+}
+
+internal object AndroidG2SafDocumentOperations : G2SafDocumentOperations {
+    override fun queryMetadata(
+        resolver: ContentResolver,
+        uri: Uri
+    ): G2SafDocumentLookup = querySafDocumentMetadata {
+        resolver.query(
+            uri,
+            arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE),
+            null,
+            null,
+            null
+        )
+    }
+
+    override fun createDocument(
+        resolver: ContentResolver,
+        parentUri: Uri,
+        mimeType: String,
+        displayName: String
+    ): Uri? = DocumentsContract.createDocument(resolver, parentUri, mimeType, displayName)
+}
+
+/**
+ * A null/empty/malformed cursor is not proof that a document is absent.
+ * Only FileNotFoundException from the exact-document query is treated as the provider's
+ * explicit not-found signal. Exceptions while reading a returned cursor remain UNKNOWN.
+ */
+internal fun querySafDocumentMetadata(query: () -> Cursor?): G2SafDocumentLookup {
+    val cursor = try {
+        query()
+    } catch (_: FileNotFoundException) {
+        return G2SafDocumentLookup.DefinitelyMissing
+    } catch (_: Exception) {
+        return G2SafDocumentLookup.Unknown
+    } ?: return G2SafDocumentLookup.Unknown
+
+    return try {
+        cursor.use {
+            if (!it.moveToFirst()) return G2SafDocumentLookup.Unknown
+
+            val mimeIndex = it.getColumnIndex(Document.COLUMN_MIME_TYPE)
+            if (mimeIndex < 0) return G2SafDocumentLookup.Unknown
+            val mimeType = it.getString(mimeIndex)?.takeIf(String::isNotBlank)
+                ?: return G2SafDocumentLookup.Unknown
+
+            val sizeIndex = it.getColumnIndex(Document.COLUMN_SIZE)
+            val size = if (sizeIndex >= 0 && !it.isNull(sizeIndex)) it.getLong(sizeIndex) else null
+            if (size != null && size < 0L) return G2SafDocumentLookup.Unknown
+
+            // queryDocument represents one exact document; multiple rows are not authoritative.
+            if (it.moveToNext()) return G2SafDocumentLookup.Unknown
+
+            G2SafDocumentLookup.Found(mimeType, size)
+        }
+    } catch (_: Exception) {
+        G2SafDocumentLookup.Unknown
+    }
+}
+
+internal class AndroidG2SafResultDocumentGateway(
+    private val operations: G2SafDocumentOperations = AndroidG2SafDocumentOperations
+) : G2SafResultDocumentGateway {
     override fun createDirectory(context: Context, treeUri: Uri, directoryId: String): Boolean =
         runCatching {
             val resolver = context.contentResolver
             val parentId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+
+            // Establish that the selected parent still exists and is a directory before creation.
+            val parent = operations.queryMetadata(resolver, parentUri)
+            if (parent !is G2SafDocumentLookup.Found ||
+                parent.mimeType != Document.MIME_TYPE_DIR
+            ) return false
+
             val expectedId = "$parentId/$directoryId"
             val expectedUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, expectedId)
 
-            // Do not enumerate the selected tree. Check only the exact proposed document ID.
-            if (queryMetadata(resolver, expectedUri) != null) return false
+            // Query only the exact proposed child; never enumerate the selected tree.
+            when (operations.queryMetadata(resolver, expectedUri)) {
+                is G2SafDocumentLookup.Found -> return false
+                G2SafDocumentLookup.DefinitelyMissing -> Unit
+                G2SafDocumentLookup.Unknown -> return false
+            }
 
-            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-            val created = DocumentsContract.createDocument(
+            val created = operations.createDocument(
                 resolver,
                 parentUri,
                 Document.MIME_TYPE_DIR,
@@ -47,12 +138,16 @@ class AndroidG2SafResultDocumentGateway : G2SafResultDocumentGateway {
             val parentId = DocumentsContract.getTreeDocumentId(treeUri)
             val directoryDocumentId = "$parentId/$directoryId"
             val directoryUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, directoryDocumentId)
-            val directoryMetadata = queryMetadata(resolver, directoryUri) ?: return null
+            val directoryMetadata = (
+                operations.queryMetadata(resolver, directoryUri) as? G2SafDocumentLookup.Found
+            ) ?: return null
             if (directoryMetadata.mimeType != Document.MIME_TYPE_DIR) return null
 
-            val markerDocumentId = "$directoryDocumentId/${G2TermuxProtocol.MARKER_FILE}"
+            val markerDocumentId = "$directoryDocumentId/\${G2TermuxProtocol.MARKER_FILE}"
             val markerUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, markerDocumentId)
-            val markerMetadata = queryMetadata(resolver, markerUri) ?: return null
+            val markerMetadata = (
+                operations.queryMetadata(resolver, markerUri) as? G2SafDocumentLookup.Found
+            ) ?: return null
             if (markerMetadata.mimeType == Document.MIME_TYPE_DIR) return null
             val size = markerMetadata.size ?: return null
             if (size !in 0..MAX_MARKER_BYTES.toLong()) return null
@@ -73,36 +168,6 @@ class AndroidG2SafResultDocumentGateway : G2SafResultDocumentGateway {
                 String(output.toByteArray(), StandardCharsets.UTF_8)
             }
         }.getOrNull()
-
-    private data class Metadata(val mimeType: String, val size: Long?)
-
-    private fun queryMetadata(
-        resolver: android.content.ContentResolver,
-        uri: Uri
-    ): Metadata? {
-        // A missing exact document is the expected pre-create state; providers may return null
-        // or throw FileNotFoundException for that URI. Other failures remain conservative.
-        val cursor = try {
-            resolver.query(
-                uri,
-                arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE),
-                null,
-                null,
-                null
-            )
-        } catch (_: java.io.FileNotFoundException) {
-            null
-        } ?: return null
-
-        return cursor.use {
-            if (!it.moveToFirst()) return null
-            val mime = it.getString(it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE))
-                ?: return null
-            val sizeIndex = it.getColumnIndex(Document.COLUMN_SIZE)
-            val size = if (sizeIndex >= 0 && !it.isNull(sizeIndex)) it.getLong(sizeIndex) else null
-            Metadata(mime, size)
-        }
-    }
 
     private companion object {
         const val MAX_MARKER_BYTES = 64 * 1024
