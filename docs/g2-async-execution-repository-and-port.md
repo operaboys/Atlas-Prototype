@@ -1,6 +1,6 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: G2 Phase B persistence and C1 core are implemented. C1 domain/unit CI passed in manual run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A now adds an isolated Android RUN_COMMAND transport core and a preflight-before-durable-intent gate; its CI is pending. No actual Termux RUN_COMMAND has been sent by C2-A. The transport is not wired into Application or UI. C2-B PendingIntent/Android receiver/SAF integration, C2-C startup/UI wiring, and device acceptance remain separate gates.
+Status: G2 Phase B persistence and C1 core are implemented. C2-A Android RUN_COMMAND transport core and preflight-before-durable-intent ordering passed manual run [49361039969](https://github.com/operaboys/Atlas-Prototype/actions/runs/49361039969) on SHA `3813caa96e722230ca9a31e723b878d0030a233d`, job `domain-tests`, with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16795412238`, digest `sha256:80b81e35b1c2e9a45d4d5c80091ac3039c59370000c1ceb435d208deeaaefcc2` was uploaded. This is unit-CI evidence only; no actual Termux command was sent. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists. C2-C startup/UI wiring and device acceptance remain separate gates.
 Related decision: G2-ADR-001.
 
 ## Implemented contracts
@@ -107,7 +107,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 ## Current validation and remaining gates
 
 - C1 core/domain unit tests passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`; this is not Android runtime or device evidence.
-- C2-A Android RUN_COMMAND transport source and tests are committed on the G2 branch; CI is pending. No C2-A test has yet been reported green.
+- C2-A Android RUN_COMMAND transport source and tests passed the exact manual CI run described above. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists.
 - The existing Manifest already declares `com.termux.permission.RUN_COMMAND` and package visibility for `com.termux`; C2-A did not modify it.
 - The C1 callback correlation/parser/recovery cores exist, but no Android BroadcastReceiver, production PendingIntent factory, SAF result-directory allocator/access, or Android timeout controller is wired.
 - `AtlasG2ExecutionDatabase` and the G2 startup recovery coordinator remain isolated; the Application does not open the G2 database and no startup recovery hook exists.
@@ -115,8 +115,8 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 
 ## Next order
 
-1. Run the existing G2 Domain Tests workflow manually on the current C2-A branch head; inspect the exact SHA, compile/test logs and schema artifact. CI must pass before C2-A is called validated.
-2. C2-B, under its own approval, implements the production PendingIntent factory, Android G2 BroadcastReceiver, SAF result-directory allocation/access and timeout integration. Do not patch the legacy receiver.
+1. C2-A CI is complete. Run the existing G2 Domain Tests workflow manually on C2-B head `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`; inspect the exact SHA, compile/test logs and schema artifact. C2-B is not validated until this exact SHA passes.
+2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application and the G2 UI path; keep active database/bootstrap behavior unchanged.
 4. Device dispatch remains a separate safety gate after A/B/C CI and integration checks. The disposable fixture and full Test Card must be reviewed before any mutating CREATE phase.
 5. No PR merge is authorized by these implementation approvals.

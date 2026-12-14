@@ -1,6 +1,6 @@
 # G2 — Isolated persistence boundary and recovery contract
 
-Status: G2 Phase B persistence and C1 recovery/callback/parser cores are implemented. C1 domain/unit CI passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core is committed on the G2 branch; its CI is pending. The G2 database and recovery coordinator are still not opened/wired by Application. No Android receiver, production PendingIntent/SAF result provider, startup hook, UI wiring or real Termux dispatch exists.
+Status: G2 Phase B persistence and C1 recovery/callback/parser cores are implemented. C2-A Android RUN_COMMAND transport core and preflight-before-durable-intent ordering passed manual run [49361039969](https://github.com/operaboys/Atlas-Prototype/actions/runs/49361039969) on SHA `3813caa96e722230ca9a31e723b878d0030a233d`, job `domain-tests`, with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16795412238`, digest `sha256:80b81e35b1c2e9a45d4d5c80091ac3039c59370000c1ceb435d208deeaaefcc2` was uploaded. This is unit-CI evidence only; no actual Termux command was sent. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists. The G2 database and recovery coordinator are still not opened/wired by Application. No real Termux dispatch, startup hook or UI wiring exists.
 Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
 ## 1. Current implementation — verified in source
@@ -18,7 +18,7 @@ C1 source-level cores now include:
 - `G2TermuxResultParser` and `G2RegisteredResultDirectoryResolver`, which validate the marker and read only the exact registered result directory;
 - `G2StartupRecoveryCoordinator`, which reads only the G2 store and exact registered phase directory, never redispatches, retries, scans broadly or cleans up.
 
-C2-A adds `G2AndroidRunCommandTransport` and its Android package/service/permission/version preflight. The transport prepares an explicit RUN_COMMAND Intent and PendingIntent supplied by a future C2-B factory. Its `prepare()` path does not call `startService`; the C1 adapter records durable phase intent only after preparation succeeds. The class is not wired into Application/UI and no real Termux dispatch has occurred.
+C2-A adds `G2AndroidRunCommandTransport` and its Android package/service/permission/version preflight. C2-B adds the production callback PendingIntent factory, Android G2 BroadcastReceiver/Manifest registration, exact SAF result-directory access and process-local timeout controller. No Application wiring or real Termux dispatch has occurred.
 
 The database class comment explicitly says the G2 database is not opened by the application. The repository and recovery coordinator are constructed only from the G2-specific store, not `AtlasExecutionDatabase`.
 ## 2. Verified test scope and CI evidence
@@ -56,9 +56,9 @@ C1 implements this recovery logic as an isolated coordinator and unit-tested cor
 ## 4. Not implemented — explicit boundary
 
 - No Application startup hook opens `atlas-g2-executions.db` or invokes `G2StartupRecoveryCoordinator`.
-- No Android G2 `BroadcastReceiver` or Manifest receiver registration; the C1 callback receiver is a platform-independent core.
-- No production G2 PendingIntent factory; C2-A defines the factory boundary but does not instantiate a production receiver target.
-- No SAF result-directory allocator/access implementation and no Android timeout arming.
+- C2-B implements the Android G2 `BroadcastReceiver` and Manifest registration; it delegates to the C1 callback core. The application-scoped dispatcher factory remains intentionally uninstalled until C2-C.
+- C2-B implements the production G2 PendingIntent factory with an explicit receiver target, tuple-specific identity, `FLAG_MUTABLE` for Termux result fill-in, and `FLAG_ONE_SHOT` against replay.
+- C2-B implements exact SAF per-phase directory allocation and marker-only reads without broad enumeration, plus a process-local timeout controller. The adapter arms timeout after durable intent and before IPC; C2-C must inject the real controller (the isolated adapter default remains no-op).
 - No MainActivity/UI wiring for pending, unknown or reconciled G2 outcomes.
 - No app-triggered Termux RUN_COMMAND dispatch, APK/device acceptance or real filesystem evidence for C1/C2-A.
 
@@ -71,8 +71,8 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. Run the existing G2 Domain Tests workflow manually on the current C2-A branch head and inspect compile/test logs and the generated schema artifact. C2-A is not validated until this exact SHA passes.
-2. C2-B, under its own approval, implements the production PendingIntent factory, Android G2 BroadcastReceiver, SAF result-directory allocator/access and timeout integration. Do not patch the legacy receiver.
+1. C2-A is validated by manual run `49361039969` on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. Run the existing G2 Domain Tests workflow manually on C2-B head `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`; inspect compile/test logs and the generated schema artifact. C2-B remains unvalidated until this exact SHA passes.
+2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
 4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
 5. No PR or merge is created by this milestone; merge still requires separate explicit approval.

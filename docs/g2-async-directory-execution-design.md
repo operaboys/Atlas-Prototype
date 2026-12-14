@@ -1,6 +1,6 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores and the C1 command adapter are implemented. C1 domain/unit CI passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core and preflight-before-intent ordering are now committed; C2-A CI is pending. No actual Termux command has been dispatched by this milestone. Android callback/SAF integration, Application startup wiring, UI integration and device acceptance remain separate gates.
+Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores and the C1 command adapter are implemented. C2-A Android RUN_COMMAND transport core and preflight-before-durable-intent ordering passed manual run [49361039969](https://github.com/operaboys/Atlas-Prototype/actions/runs/49361039969) on SHA `3813caa96e722230ca9a31e723b878d0030a233d`, job `domain-tests`, with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16795412238`, digest `sha256:80b81e35b1c2e9a45d4d5c80091ac3039c59370000c1ceb435d208deeaaefcc2` was uploaded. This is unit-CI evidence only; no actual Termux command was sent. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists. No actual Termux command has been dispatched. C2-C Application startup/UI wiring and device acceptance remain separate gates.
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
@@ -136,7 +136,7 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 9. Remaining implementation gates
 
-- C2-A Android RUN_COMMAND transport core and tests are committed; CI is pending. The class is not wired into Application/UI and has not sent a real Termux command.
+- C2-A Android RUN_COMMAND transport core and tests passed manual CI on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists.
 - C2-B production PendingIntent factory and Android G2 BroadcastReceiver; do not modify the legacy receiver.
 - C2-B SAF result-directory allocator/access and Android timeout arming.
 - C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
@@ -145,8 +145,8 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 10. Next sequence — implementation gates
 
-1. Validate C2-A with the existing manual G2 Domain Tests workflow on the exact current branch head; inspect compile/test logs and generated schema artifact.
-2. Implement C2-B only after A passes; keep PendingIntent, receiver, SAF and timeout work separate from legacy receiver behavior.
+1. C2-A is validated by run `49361039969`. Validate C2-B with the existing manual G2 Domain Tests workflow on exact head `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`; inspect compile/test logs and generated schema artifact.
+2. C2-B source is implemented and awaits CI validation; keep the legacy receiver unchanged. C2-C remains a separate gate.
 3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
 4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.
 

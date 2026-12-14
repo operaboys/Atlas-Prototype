@@ -1,7 +1,7 @@
 # G2 Test Card — Termux Private Filesystem CreateDirectory
 
 Status: NOT READY FOR DEVICE EXECUTION.
-Current evidence: G2 Phase B persistence and C1 core/domain tests passed manual CI run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core and preflight tests are committed, but C2-A CI is pending. The Android transport is not wired into Application/UI and has not sent a real Termux command. Android callback/SAF integration, startup wiring and device acceptance remain incomplete.
+Current evidence: G2 Phase B persistence and C1 core/domain tests passed manual CI run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073). C2-A Android RUN_COMMAND transport core and preflight-before-durable-intent ordering passed manual run [49361039969](https://github.com/operaboys/Atlas-Prototype/actions/runs/49361039969) on SHA `3813caa96e722230ca9a31e723b878d0030a233d`, job `domain-tests`, with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16795412238`, digest `sha256:80b81e35b1c2e9a45d4d5c80091ac3039c59370000c1ceb435d208deeaaefcc2` was uploaded. This is unit-CI evidence only; no actual Termux command was sent. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists. The Android transport/receiver are not wired into Application/UI and no real Termux command has been sent. Startup wiring and device acceptance remain incomplete.
 Decision: G2-ADR-001 plus accepted G2 callback/recovery contracts (2026-12-06).
 Target: disposable directory under Termux private home.
 Action: atlas.files.create-directory v1
@@ -161,11 +161,11 @@ For every test:
 - New G2 phase tests cover durable registration, idempotent/conflicting registration, callback action and full-tuple checks, duplicate/stale rejection, phase sequencing, explicit result-resolution gating, terminal-state rejection, close/reopen durability and v1→v2 migration.
 - The original execution entity and DAO remain unchanged; phase metadata is stored in a separate table in `atlas-g2-executions.db`.
 - Historical CI run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) covers the earlier schema-v1 baseline only. Phase B code/test commit `91eb788da0ade6ecac2ccad551bf8ce460a9e195` was tested by run [#47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886): `domain-tests` completed successfully with `BUILD SUCCESSFUL`; `room-schema-v2` artifact ID `16012175585` (SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`) was reviewed. This remains CI unit/persistence/migration evidence, not device acceptance.
-- C1 includes the command adapter, callback correlation/parser and startup recovery core; C2-A adds the Android RUN_COMMAND transport core. These are source-level cores only; C2-A CI is pending.
+- C1 includes the command adapter, callback correlation/parser and startup recovery core. C2-A adds the Android RUN_COMMAND transport core and passed unit CI. C2-B source adds the production PendingIntent factory, Android receiver/Manifest registration, exact SAF result-directory allocator/access and process-local timeout controller; C2-B CI is pending.
 - The Android transport is not wired to Application/UI and has not sent a real RUN_COMMAND.
-- The production PendingIntent factory, Android BroadcastReceiver, SAF result-directory allocator/access, Android timeout controller and startup hook are not implemented.
+- C2-B source now includes the production PendingIntent factory, Android G2 BroadcastReceiver and Manifest registration, exact SAF result-directory allocator/access, and process-local timeout controller. The Application dispatcher factory and startup hook remain deferred to C2-C.
 - The Termux-side scripts include read-only preflight, atomic CREATE_ONLY mkdir and exact-target verification, but no device acceptance evidence exists.
-- C1 CI evidence is not device acceptance. C2-A has not yet passed CI and does not prove Termux execution.
+- C1/C2-A/C2-B unit CI evidence is not device acceptance. C2-A passed CI; C2-B awaits its exact-SHA manual CI run and neither gate proves Termux execution.
 
 ## 11. Exit criteria
 
