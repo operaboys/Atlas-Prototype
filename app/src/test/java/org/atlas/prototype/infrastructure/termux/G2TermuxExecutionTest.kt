@@ -376,4 +376,40 @@ class G2TermuxExecutionTest {
         fun acceptedAt(executionId: String, phase: String): Long? =
             phases[executionId]?.firstOrNull { it.intent.phase == phase }?.acceptedAt
     }
+    @Test
+    fun adapterPreflightRejectionDoesNotPersistPhaseIntentOrDispatch() {
+        val store = seededStore()
+        var dispatches = 0
+        var discards = 0
+        val transport = object : G2TermuxCommandTransport {
+            override fun prepare(command: G2TermuxCommand): G2TermuxTransportPreparation {
+                return G2TermuxTransportPreparation.RejectedBeforeIpc("RUN_COMMAND permission is missing.")
+            }
+
+            override fun dispatch(command: G2TermuxCommand): G2TermuxTransportReceipt {
+                dispatches++
+                return G2TermuxTransportReceipt.ACCEPTED
+            }
+
+            override fun discardPrepared(command: G2TermuxCommand) {
+                discards++
+            }
+        }
+        val adapter = G2TermuxCreateDirectoryAdapter(
+            store,
+            G2ResultDirectoryAllocator { _, _ ->
+                G2ResultDirectory("result-preflight-rejected", G2TermuxProtocol.RESULTS_ROOT_PATH + "/result-preflight-rejected")
+            },
+            transport
+        )
+
+        val result = adapter.dispatch(request, DirectoryExecutionEventSink { })
+
+        assertTrue(result is DirectoryDispatchReceipt.Rejected)
+        assertNull("Preflight rejection must happen before durable phase intent.", store.getExpectedPhase(executionId))
+        assertEquals(0, dispatches)
+        assertEquals(0, discards)
+    }
+
+
 }
