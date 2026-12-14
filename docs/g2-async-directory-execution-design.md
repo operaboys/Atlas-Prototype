@@ -1,6 +1,8 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores, C1 command adapter, C2-A Android transport and C2-B Android callback/SAF/timeout source are implemented. C2-B Android callback/SAF/timeout source passed the existing manual G2 Domain Tests run [49369193281](https://github.com/operaboys/Atlas-Prototype/actions/runs/49369193281) on exact branch HEAD `e7a3979426f3182cf4a4ec8a59189b59f7874792` (event `workflow_dispatch`, job `domain-tests`, `BUILD SUCCESSFUL`). Artifact `room-schema-v2` ID `16797798148`, digest `sha256:65e7bf44eceb3fad4e5708284b13815bb58ecc5c347028c7d801cbd14109c848` was uploaded. This is unit-CI evidence only; it does not prove Application/UI/startup wiring, actual Termux RUN_COMMAND dispatch, or device acceptance. The adapter timeout-arm hook still requires Android controller injection in C2-C; the isolated default remains no-op. No Application/UI/startup wiring or actual Termux dispatch exists. C2-C Application startup/UI wiring and device acceptance remain separate gates.
+Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores, C1 command adapter, C2-A Android transport and C2-B Android callback/SAF/timeout source are implemented. The pre-hardening C2-B baseline passed the existing manual G2 Domain Tests run [49369193281](https://github.com/operaboys/Atlas-Prototype/actions/runs/49369193281) on exact branch HEAD `e7a3979426f3182cf4a4ec8a59189b59f7874792` (event `workflow_dispatch`, job `domain-tests`, `BUILD SUCCESSFUL`). Artifact `room-schema-v2` ID `16797798148`, digest `sha256:65e7bf44eceb3fad4e5708284b13815bb58ecc5c347028c7d801cbd14109c848` was uploaded. This is unit-CI evidence only; it does not prove Application/UI/startup wiring, actual Termux RUN_COMMAND dispatch, or device acceptance. The adapter timeout-arm hook still requires Android controller injection in C2-C; the isolated default remains no-op. No Application/UI/startup wiring or actual Termux dispatch exists. C2-C Application startup/UI wiring and device acceptance remain separate gates.
+Current SAF hardening follow-up (2026-12-14): commits `3b0f733f88bebb680cb73d777c7ddcc372768d61` and `15a88cf62fb646b354761db3cedf74e89a84b4a7` add tri-state exact-document lookup. The selected parent must first be confirmed as an existing directory; the exact target is created only after its query returns the explicit `FileNotFoundException` not-found signal (`DEFINITIVELY_MISSING`). Null cursor, empty/malformed/multi-row cursor, and provider/security errors are `UNKNOWN` and must not create anything. Current branch HEAD is `15a88cf62fb646b354761db3cedf74e89a84b4a7`; CI for this follow-up is PENDING. Earlier run #49369193281 validates pre-hardening SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` only. These are Robolectric/unit tests with injected SAF operations, not live-provider or device acceptance. Application wiring and actual Termux dispatch remain out of scope.
+
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
@@ -136,8 +138,8 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 9. Remaining implementation gates
 
-- C2-A Android RUN_COMMAND transport and C2-B Android callback/SAF/timeout source passed manual unit CI. C2-B evidence is run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; later docs-only commits do not alter the tested code. No Application/UI/startup wiring or actual Termux dispatch exists.
-- C2-B implementation source and unit CI are complete on exact tested SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` in run `49369193281`; the legacy receiver remains unchanged.
+- C2-A Android RUN_COMMAND transport and the pre-hardening C2-B baseline passed manual unit CI. Run `49369193281` validates exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; SAF hardening commits `3b0f733` and `15a88cf` are not covered by that run. No Application/UI/startup wiring or actual Termux dispatch exists.
+- The pre-hardening C2-B implementation baseline and unit CI are complete on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; current SAF hardening remains CI-pending. The legacy receiver remains unchanged.
 - C2-B includes exact SAF per-phase result-directory allocation/marker reads and the Android process-local timeout controller. The adapter exposes the timeout-arm hook after durable intent and before IPC; C2-C must inject the Android controller (the isolated default remains no-op).
 - C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
 - C2-C UI state wiring for pending, unknown and reconciled G2 outcomes.
@@ -145,8 +147,8 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 10. Next sequence — implementation gates
 
-1. C2-B unit CI is validated by run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; this proves only the workflow's unit-test scope.
-2. C2-B source and unit CI are complete; keep the legacy receiver unchanged. C2-C remains a separate gate.
+1. Run `49369193281` validates only the pre-hardening C2-B baseline on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; current SAF hardening at `15a88cf62fb646b354761db3cedf74e89a84b4a7` still requires exact-SHA CI.
+2. The pre-hardening C2-B baseline source and unit CI are complete; the SAF hardening follow-up is not yet CI-validated. Keep the legacy receiver unchanged. C2-C remains a separate gate.
 3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
 4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.
 
