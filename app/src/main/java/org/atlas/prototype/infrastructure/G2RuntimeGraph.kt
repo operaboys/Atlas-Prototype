@@ -154,6 +154,119 @@ class G2RuntimeGraph internal constructor(
         return AutoCloseable { listeners -= listener }
     }
 
+    fun observeParentPreflight(listener: (G2ParentPreflightStatus) -> Unit): AutoCloseable {
+        preflightListeners += listener
+        runCatching { listener(preflightStatus) }
+        return AutoCloseable { preflightListeners -= listener }
+    }
+
+    val parentPreflightStatus: G2ParentPreflightStatus
+        get() = preflightStatus
+
+    /**
+     * Starts one explicitly requested, one-phase fixture probe. It dispatches only PARENT_PREFLIGHT;
+     * callback continuation remains hard-disabled, so CREATE and VERIFY cannot be reached.
+     * Call from a background thread because Room persistence and transport preparation are synchronous.
+     */
+    @Synchronized
+    fun runParentPreflightOnly(): G2ParentPreflightStatus {
+        if (currentStatus.phase != G2RuntimePhase.READY) {
+            return publishPreflight(preflightStatus.copy(
+                phase = G2ParentPreflightPhase.BLOCKED,
+                detail = "G2 runtime is not READY; no RUN_COMMAND was attempted."
+            ))
+        }
+        if (!preflightStarted.compareAndSet(false, true)) return preflightStatus
+
+        val store = g2Store ?: return publishPreflight(preflightStatus.copy(
+            phase = G2ParentPreflightPhase.BLOCKED,
+            detail = "G2 execution store is unavailable; no RUN_COMMAND was attempted."
+        ))
+        val adapter = g2Adapter ?: return publishPreflight(preflightStatus.copy(
+            phase = G2ParentPreflightPhase.BLOCKED,
+            detail = "G2 adapter is unavailable; no RUN_COMMAND was attempted."
+        ))
+        val sink = g2EventSink ?: return publishPreflight(preflightStatus.copy(
+            phase = G2ParentPreflightPhase.BLOCKED,
+            detail = "G2 event sink is unavailable; no RUN_COMMAND was attempted."
+        ))
+
+        val id = UUID.randomUUID().toString()
+        val directoryName = "atlas-g2-preflight-${id.take(8)}"
+        val parent = ParentLocationRef(
+            G2TermuxProtocol.FIXTURE_REFERENCE_ID,
+            LocationKind.TERMUX_PATH,
+            ContextProvenance.EXPLICIT_SELECTION
+        )
+        val input = CreateDirectoryInput(parent, directoryName, ConflictPolicy.CREATE_ONLY)
+        if (!CreateDirectoryValidator().validate(input).isValid) {
+            return publishPreflight(preflightStatus.copy(
+                phase = G2ParentPreflightPhase.FAILED,
+                executionId = id,
+                detail = "The generated fixture probe input failed validation; no RUN_COMMAND was attempted."
+            ))
+        }
+
+        val executionId = ExecutionId(id)
+        val execution = DirectoryExecution(
+            executionId = executionId,
+            request = DirectoryExecutionRequestSnapshot(
+                parent.referenceId, parent.kind, parent.provenance, directoryName, ConflictPolicy.CREATE_ONLY
+            )
+        )
+        if (!store.insertIfAbsent(execution)) {
+            return publishPreflight(preflightStatus.copy(
+                phase = G2ParentPreflightPhase.FAILED,
+                executionId = id,
+                detail = "The isolated G2 execution record could not be persisted; no RUN_COMMAND was attempted."
+            ))
+        }
+
+        transportCounts.reset()
+        publishPreflight(G2ParentPreflightStatus(
+            phase = G2ParentPreflightPhase.PREPARING,
+            executionId = id,
+            targetPath = G2TermuxProtocol.FIXTURE_PARENT_PATH + "/" + directoryName
+        ))
+        val request = DirectoryCreationRequest(executionId, parent, directoryName, ConflictPolicy.CREATE_ONLY)
+        return when (val receipt = adapter.dispatch(request, sink)) {
+            org.atlas.prototype.domain.files.DirectoryDispatchReceipt.Accepted -> {
+                sink.emit(DirectoryExecutionEvent.DispatchAccepted(executionId))
+                if (preflightStatus.phase == G2ParentPreflightPhase.PREPARING) {
+                    publishPreflight(preflightStatus.copy(
+                        phase = G2ParentPreflightPhase.DISPATCHED,
+                        parentPreflightDispatches = transportCounts.parent.get(),
+                        createDispatches = transportCounts.create.get(),
+                        verifyDispatches = transportCounts.verify.get(),
+                        detail = "The initial phase was accepted by the transport boundary; awaiting its correlated callback."
+                    ))
+                } else {
+                    publishPreflight(preflightStatus.copy(
+                        parentPreflightDispatches = transportCounts.parent.get(),
+                        createDispatches = transportCounts.create.get(),
+                        verifyDispatches = transportCounts.verify.get()
+                    ))
+                }
+            }
+            is org.atlas.prototype.domain.files.DirectoryDispatchReceipt.Rejected -> {
+                sink.emit(DirectoryExecutionEvent.DispatchRejected(executionId, receipt.reason))
+                publishPreflight(preflightStatus.copy(
+                    phase = G2ParentPreflightPhase.FAILED,
+                    parentPreflightDispatches = transportCounts.parent.get(),
+                    createDispatches = transportCounts.create.get(),
+                    verifyDispatches = transportCounts.verify.get(),
+                    detail = receipt.reason ?: "The initial phase was rejected before dispatch."
+                ))
+            }
+        }
+    }
+
+    private fun publishPreflight(next: G2ParentPreflightStatus): G2ParentPreflightStatus {
+        preflightStatus = next
+        preflightListeners.forEach { listener -> runCatching { listener(next) } }
+        return next
+    }
+
     fun start() {
         if (!started.compareAndSet(false, true) || closed.get()) return
         // Never allow a dispatcher from a previous Application/test instance to survive startup.
