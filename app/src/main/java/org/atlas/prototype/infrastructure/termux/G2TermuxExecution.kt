@@ -396,7 +396,8 @@ class G2TermuxCallbackReceiver(
     private val timeoutController: G2PhaseTimeoutController,
     private val continuation: G2TermuxPhaseContinuation,
     private val eventSink: DirectoryExecutionEventSink,
-    private val nowEpochMillis: () -> Long = System::currentTimeMillis
+    private val nowEpochMillis: () -> Long = System::currentTimeMillis,
+    private val onParentPreflightResult: (G2TermuxResultManifest) -> Unit = {}
 ) {
     fun receive(callback: G2TermuxCallbackEnvelope): G2CallbackDisposition {
         if (callback.action != G2TermuxProtocol.CALLBACK_ACTION) return G2CallbackDisposition.REJECTED_ACTION
@@ -457,6 +458,9 @@ class G2TermuxCallbackReceiver(
                 ExecutionId(id), "The result does not identify the exact expected parent and target."
             ))
             return G2CallbackDisposition.RESULT_INVALID
+        }
+        if (phase == G2TermuxProtocol.PARENT_PREFLIGHT) {
+            runCatching { onParentPreflightResult(manifest) }
         }
 
         return when (phase) {
