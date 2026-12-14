@@ -1,23 +1,26 @@
 # G2 — Isolated persistence boundary and recovery contract
 
-Status: Isolated G2 Room database/repository includes schema v2 phase-intent persistence, callback tuple/action acceptance and explicit phase-result resolution. The 1→2 migration and tests passed the manual `domain-tests` workflow on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated Room schema v2 was reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. G2 startup recovery and receiver/Termux integration are NOT implemented. The G2 database is not opened by the application.
-G2 phase-persistence code/test commit: `91eb788da0ade6ecac2ccad551bf8ce460a9e195`. CI evidence is run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886), job `domain-tests`, `gradle --no-daemon testDebugUnitTest`, `BUILD SUCCESSFUL`; artifact `room-schema-v2`, ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
+Status: G2 Phase B persistence and C1 recovery/callback/parser cores are implemented. C1 domain/unit CI passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core is committed on the G2 branch; its CI is pending. The G2 database and recovery coordinator are still not opened/wired by Application. No Android receiver, production PendingIntent/SAF result provider, startup hook, UI wiring or real Termux dispatch exists.
 Related: G2 asynchronous execution design; G2 Test Card; accepted callback/recovery contracts (2026-12-06).
 
 ## 1. Current implementation — verified in source
 
 The isolated G2 persistence boundary consists of:
-- `AtlasG2ExecutionDatabase`, with database name `atlas-g2-executions.db`;
+- `AtlasG2ExecutionDatabase`, database name `atlas-g2-executions.db`, schema version 2;
 - `RoomG2DirectoryExecutionRepository`;
-- the existing `DirectoryExecutionEntity` and `DirectoryExecutionDao` reused unchanged by the G2 database;
-- a separate `G2DirectoryExecutionPhaseEntity` and DAO for per-phase intent/correlation metadata;
-- Room schema version 2 and explicit migration 1→2;
-- `AtlasG2ExecutionDatabaseTest` and `G2PhaseIntentPersistenceTest`.
+- the existing `DirectoryExecutionEntity` and `DirectoryExecutionDao`, reused unchanged inside the G2-only database;
+- separate `G2DirectoryExecutionPhaseEntity` and DAO for per-phase intent/correlation metadata;
+- explicit Room migration 1→2.
 
-The database class comment explicitly says this database is not opened by the application in this stage. The repository is constructed from `AtlasG2ExecutionDatabase`, not `AtlasExecutionDatabase`.
+C1 source-level cores now include:
+- `G2TermuxCreateDirectoryAdapter`, which builds only the fixed `PARENT_PREFLIGHT → CREATE → VERIFY` command sequence;
+- `G2TermuxCallbackReceiver`, which validates action, executionId, phase, resultDirectoryId and persisted expected phase before timeout cancellation or result access;
+- `G2TermuxResultParser` and `G2RegisteredResultDirectoryResolver`, which validate the marker and read only the exact registered result directory;
+- `G2StartupRecoveryCoordinator`, which reads only the G2 store and exact registered phase directory, never redispatches, retries, scans broadly or cleans up.
 
-The original execution entity stores execution ID, overall status, request snapshot and existing result/error fields and remains unchanged. The new G2-only phase table stores phase sequence, resultDirectoryId, expected action, durable intent timestamp, callback-accepted timestamp and phase-result-resolved timestamp. Registration and callback acceptance are transactional; next-phase registration is blocked until the previous phase result is explicitly resolved. The DAO's unfinished query still returns PREPARED, DISPATCHED and UNKNOWN records; this is a query capability, not a startup recovery process.
+C2-A adds `G2AndroidRunCommandTransport` and its Android package/service/permission/version preflight. The transport prepares an explicit RUN_COMMAND Intent and PendingIntent supplied by a future C2-B factory. Its `prepare()` path does not call `startService`; the C1 adapter records durable phase intent only after preparation succeeds. The class is not wired into Application/UI and no real Termux dispatch has occurred.
 
+The database class comment explicitly says the G2 database is not opened by the application. The repository and recovery coordinator are constructed only from the G2-specific store, not `AtlasExecutionDatabase`.
 ## 2. Verified test scope and CI evidence
 
 The G2 persistence tests cover:
@@ -38,28 +41,28 @@ GitHub Actions evidence:
 
 This is historical unit/persistence CI evidence for schema v1 only. Current Phase B CI evidence is run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`, job `domain-tests`, with `BUILD SUCCESSFUL`. The generated artifact `room-schema-v2` (ID `16012175585`) was reviewed: G2 schema version 2 contains the new `g2_directory_execution_phases` table, its composite primary key and unique per-execution sequence/resultDirectoryId indices; the existing `directory_executions` table is unchanged. The artifact also includes `AtlasExecutionDatabase/1.json` at schema version 1. This remains unit/persistence and migration evidence only; it does not prove Application startup recovery, receiver integration, Termux dispatch, exact-target verification, or device acceptance.
 
-## 3. Accepted G2 recovery contract — design decision, not implementation
+## 3. Accepted G2 recovery contract — design decision plus C1 core
 
 - G2 unresolved execution recovery may read only `atlas-g2-executions.db`.
-- The active `atlas-executions.db` remains outside this G2 gate. No G2 repository is to be wired to the active database.
-- Each phase's dispatch intent, expected phase and resultDirectoryId must be durably recorded before IPC.
+- The active `atlas-executions.db` remains outside this G2 gate. No G2 repository is wired to the active database.
+- Each phase's dispatch intent, expected phase and resultDirectoryId are durably recorded before IPC. C2-A now performs local transport preflight and callback-resource preparation before writing that intent.
 - A restart before a durable dispatch intent may be classified `NOT_STARTED`.
 - A restart after durable intent, or whenever RUN_COMMAND may have been sent, must conservatively remain `UNKNOWN` until correlated evidence resolves it.
-- Startup reconciliation may inspect only evidence for a known execution and the exact result directory registered for that phase.
+- C1 startup reconciliation inspects only evidence for a known execution and the exact result directory registered for that phase.
 - No new RUN_COMMAND, automatic retry, broad filesystem/result scan, or cleanup is allowed during recovery.
 - Target directory existence after callback loss does not prove that this execution created it. Without valid correlated result and attribution, preserve `UNKNOWN`.
 
+C1 implements this recovery logic as an isolated coordinator and unit-tested core. It is not connected to the Android Application startup lifecycle.
 ## 4. Not implemented — explicit boundary
 
-- No G2 startup recovery coordinator or Application startup hook.
-- No G2 callback receiver integration; the current full-tuple/action validation exists only as a persistence API and is not wired to Android callbacks.
-- No Termux RUN_COMMAND adapter.
-- No exact-target verifier.
-- No automatic retry or WorkManager dispatch.
-- No device acceptance evidence.
+- No Application startup hook opens `atlas-g2-executions.db` or invokes `G2StartupRecoveryCoordinator`.
+- No Android G2 `BroadcastReceiver` or Manifest receiver registration; the C1 callback receiver is a platform-independent core.
+- No production G2 PendingIntent factory; C2-A defines the factory boundary but does not instantiate a production receiver target.
+- No SAF result-directory allocator/access implementation and no Android timeout arming.
+- No MainActivity/UI wiring for pending, unknown or reconciled G2 outcomes.
+- No app-triggered Termux RUN_COMMAND dispatch, APK/device acceptance or real filesystem evidence for C1/C2-A.
 
-The presence of `getUnfinished()` does not mean recovery runs at startup. It only exposes records in recoverable states to a future, explicitly scoped recovery component.
-
+The presence of the coordinator and `getUnfinished()` does not mean recovery runs at startup. It is an isolated core awaiting C2-C wiring under a separate gate.
 ## 5. Historical clarification — superseded G2 attribution
 
 An earlier version of this document described startup recovery through `atlas-executions.db`, an application-owned active database, and cited workflow run `41205708764`. Those statements describe the earlier active Prototype persistence/recovery path and its historical test evidence. They are NOT evidence that G2 uses that database or that G2 startup recovery is implemented.
@@ -68,12 +71,11 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 
 ## 6. Next gated work
 
-1. Extend only the isolated G2 persistence model to durably register phase intent, expected phase and resultDirectoryId. — IMPLEMENTED; CI PASS in run #47707111886.
-2. Test registration-before-dispatch ordering, duplicate/stale callback rejection, phase-result gating and v1→v2 migration. — IMPLEMENTED; CI PASS in run #47707111886.
-3. Design recovery over known G2 execution IDs and exact result directories, without redispatch or broad scans.
-4. Review the adapter/receiver and exact-target verification design.
-5. Obtain separate explicit approval before Application/bootstrap wiring, Manifest/runtime integration or any device-side Termux dispatch.
-
+1. Run the existing G2 Domain Tests workflow manually on the current C2-A branch head and inspect compile/test logs and the generated schema artifact. C2-A is not validated until this exact SHA passes.
+2. C2-B, under its own approval, implements the production PendingIntent factory, Android G2 BroadcastReceiver, SAF result-directory allocator/access and timeout integration. Do not patch the legacy receiver.
+3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
+4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
+5. No PR or merge is created by this milestone; merge still requires separate explicit approval.
 No active database, Journal, Logger, schema, migration, bootstrap, user data, workflow trigger, or device state is changed by this document.
 
 End.
