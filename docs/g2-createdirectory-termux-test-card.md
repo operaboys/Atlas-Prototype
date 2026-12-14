@@ -32,6 +32,7 @@ Record before each run:
 - Termux RUN_COMMAND service resolution result;
 - Atlas `com.termux.permission.RUN_COMMAND` grant state;
 - Termux external-app allowance state, checked manually in Termux settings only. Atlas cannot preflight this private Termux property; do not read or modify it automatically.
+- Termux's own Storage permission for the external result path `/storage/emulated/0/Documents/AtlasResults`; verify manually in Android App Info. Atlas cannot infer or change Termux's storage permission.
 - exact disposable parent path;
 - parent exists and is a directory;
 - parent is writable by Termux;
