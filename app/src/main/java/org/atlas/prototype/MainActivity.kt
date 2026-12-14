@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     private var g2ParentPreflightText by mutableStateOf("One-phase G2 parent preflight is locked pending separate device approval.")
     private var g2ParentPreflightSubscription: AutoCloseable? = null
     private val g2DiagnosticsExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "atlas-g2-read-only-preflight").apply { isDaemon = true }
+        Thread(runnable, "atlas-g2-diagnostics").apply { isDaemon = true }
     }
     private var g2ParentPreflightRunning by mutableStateOf(false)
     private val createDirectoryPresenter by lazy { CreateDirectoryDemoFactory.createPresenter() }
@@ -94,7 +94,13 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { g2RuntimeStatus = status.displayText }
         }
         g2ParentPreflightSubscription = g2Runtime.observeParentPreflight { report ->
-            runOnUiThread { g2ParentPreflightText = report.displayText }
+            runOnUiThread {
+                g2ParentPreflightText = report.displayText
+                g2ParentPreflightRunning = report.phase in setOf(
+                    org.atlas.prototype.infrastructure.G2ParentPreflightPhase.PREPARING,
+                    org.atlas.prototype.infrastructure.G2ParentPreflightPhase.DISPATCHED
+                )
+            }
         }
         TermuxResultFiles.selectedDirectory(this)?.let { selectedFolder = it.filesystemPath }
 
