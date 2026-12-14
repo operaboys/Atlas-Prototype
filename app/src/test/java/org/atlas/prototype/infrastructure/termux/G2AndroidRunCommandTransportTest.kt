@@ -97,7 +97,7 @@ class G2AndroidRunCommandTransportTest {
         )
         assertEquals(1, serviceStarts)
 
-        val intent = captured ?: fail("The fake service starter did not receive an Intent.")
+        val intent = requireNotNull(captured) { "The fake service starter did not receive an Intent." }
         assertEquals(G2AndroidTermuxContract.PACKAGE_NAME, intent.component?.packageName)
         assertEquals(G2AndroidTermuxContract.RUN_COMMAND_SERVICE_NAME, intent.component?.className)
         assertEquals(G2AndroidTermuxContract.ACTION_RUN_COMMAND, intent.action)
