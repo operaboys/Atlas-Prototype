@@ -165,7 +165,7 @@ For every test:
 - The Android transport is not wired to Application/UI and has not sent a real RUN_COMMAND.
 - C2-B source now includes the production PendingIntent factory, Android G2 BroadcastReceiver and Manifest registration, exact SAF result-directory allocator/access, and process-local timeout controller. The Application dispatcher factory and startup hook remain deferred to C2-C.
 - The Termux-side scripts include read-only preflight, atomic CREATE_ONLY mkdir and exact-target verification, but no device acceptance evidence exists.
-- C1/C2-A/C2-B unit CI evidence is not device acceptance. C2-A passed CI; C2-B awaits its exact-SHA manual CI run and neither gate proves Termux execution.
+- C1/C2-A/C2-B unit CI evidence is not device acceptance. C2-A and C2-B passed their exact-SHA manual CI runs; neither gate proves Termux execution.
 
 ## 11. Exit criteria
 

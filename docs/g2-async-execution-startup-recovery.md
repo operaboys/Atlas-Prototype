@@ -72,7 +72,7 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 ## 6. Next gated work
 
 1. C2-B unit CI is validated by manual run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; it does not validate runtime wiring, real Termux dispatch or device acceptance.
-2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
+2. C2-B implementation source and unit CI are complete on exact tested SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` in run `49369193281`. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
 4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
 5. No PR or merge is created by this milestone; merge still requires separate explicit approval.

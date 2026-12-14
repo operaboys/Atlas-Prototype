@@ -137,7 +137,7 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 ## 9. Remaining implementation gates
 
 - C2-A Android RUN_COMMAND transport and C2-B Android callback/SAF/timeout source passed manual unit CI. C2-B evidence is run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; later docs-only commits do not alter the tested code. No Application/UI/startup wiring or actual Termux dispatch exists.
-- C2-B implementation source is committed and awaits exact-SHA CI validation; the legacy receiver remains unchanged.
+- C2-B implementation source and unit CI are complete on exact tested SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` in run `49369193281`; the legacy receiver remains unchanged.
 - C2-B includes exact SAF per-phase result-directory allocation/marker reads and the Android process-local timeout controller. The adapter exposes the timeout-arm hook after durable intent and before IPC; C2-C must inject the Android controller (the isolated default remains no-op).
 - C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
 - C2-C UI state wiring for pending, unknown and reconciled G2 outcomes.

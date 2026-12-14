@@ -116,7 +116,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 ## Next order
 
 1. C2-B unit CI is complete on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` in run `49369193281`. This proves only the workflow's unit-test scope; any later source change requires a new exact-SHA validation.
-2. C2-B implementation source is committed and awaits exact-SHA CI validation. Do not patch the legacy receiver. C2-C remains a separate approval gate.
+2. C2-B implementation source and unit CI are complete on exact tested SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792` in run `49369193281`. Do not patch the legacy receiver. C2-C remains a separate approval gate.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application and the G2 UI path; keep active database/bootstrap behavior unchanged.
 4. Device dispatch remains a separate safety gate after A/B/C CI and integration checks. The disposable fixture and full Test Card must be reviewed before any mutating CREATE phase.
 5. No PR merge is authorized by these implementation approvals.
