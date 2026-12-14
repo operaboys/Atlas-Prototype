@@ -2,6 +2,7 @@ package org.atlas.prototype.infrastructure.persistence
 
 import androidx.room.Entity
 import androidx.room.Index
+import org.atlas.prototype.domain.files.DirectoryExecutionRepository
 
 /**
  * Durable, G2-only dispatch intent for one RUN_COMMAND phase.
@@ -124,3 +125,6 @@ data class G2DirectoryExecutionPhaseEntity(
             )
     }
 }
+
+/** Type-safe marker for the isolated G2 database; the active repository does not implement it. */
+interface G2ExecutionStore : DirectoryExecutionRepository, G2PhaseIntentRepository

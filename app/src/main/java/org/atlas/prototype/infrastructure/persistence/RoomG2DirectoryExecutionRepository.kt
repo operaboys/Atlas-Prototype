@@ -12,7 +12,7 @@ import org.atlas.prototype.domain.files.*
  */
 class RoomG2DirectoryExecutionRepository(
     private val database: AtlasG2ExecutionDatabase
-) : DirectoryExecutionRepository, G2PhaseIntentRepository {
+) : G2ExecutionStore {
     private val dao = database.directoryExecutionDao()
     private val phaseDao = database.g2DirectoryExecutionPhaseDao()
 
