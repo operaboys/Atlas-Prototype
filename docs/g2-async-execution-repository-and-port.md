@@ -1,6 +1,6 @@
 # G2 — Async Port and Execution Repository Contract
 
-Status: Domain coordinator and G2-only Room execution repository are implemented. Phase-level durable intent, expected action/resultDirectoryId, persistence-level callback correlation and phase-result gating are implemented in schema v2; unit/persistence and migration tests passed manual workflow run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`. Generated schema artifact `room-schema-v2` (ID `16012175585`) was reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2. Android receiver integration, startup recovery and Termux adapter remain unimplemented.
+Status: G2 Phase B persistence and C1 core are implemented. C1 domain/unit CI passed in manual run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A now adds an isolated Android RUN_COMMAND transport core and a preflight-before-durable-intent gate; its CI is pending. No actual Termux RUN_COMMAND has been sent by C2-A. The transport is not wired into Application or UI. C2-B PendingIntent/Android receiver/SAF integration, C2-C startup/UI wiring, and device acceptance remain separate gates.
 Related decision: G2-ADR-001.
 
 ## Implemented contracts
@@ -13,6 +13,16 @@ Related decision: G2-ADR-001.
 - Coordinator calls adapter code outside its own lock.
 
 Accepted means only that the adapter accepted responsibility for dispatch. It is not evidence that the operation ran or succeeded.
+
+### Termux transport preparation boundary
+- `prepare(command)` performs local Android/package/permission/version checks and creates the inert callback resource before a phase intent is durably registered. It must not call `startService` or cross the Termux IPC boundary.
+- A preflight rejection occurs before the phase intent is written, so it can truthfully mean zero RUN_COMMAND dispatches.
+- After preparation succeeds, the adapter durably records the exact phase intent and only then calls `dispatch(command)`.
+- The Android transport targets the explicit `com.termux.app.RunCommandService` component and uses the documented RUN_COMMAND action, argument array, working directory, result directory and PendingIntent extras.
+- A successful Android `startService` return means only that Android accepted the service start. It does not prove Termux ran the command. Any failure after entering `startService` remains `UNKNOWN`; automatic retry is forbidden.
+- Preflight verifies Termux package/service resolution, exported service permission contract, Termux version `0.115.0+` for result-directory support, and Atlas's RUN_COMMAND permission grant.
+- Termux's `allow-external-apps` property is checked inside Termux after IPC. Atlas cannot reliably preflight it and must never read or modify Termux-private settings automatically.
+- The production PendingIntent factory, Android BroadcastReceiver, SAF result-directory allocator/access, timeout arming, Application wiring and UI integration are not part of C2-A.
 
 ### DirectoryExecutionRepository
 - insertIfAbsent(execution): atomically reserve a unique execution ID.
@@ -93,19 +103,22 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 - repository update failure is surfaced;
 - existing callback ordering, duplicate, rejection, exception, and validation cases remain covered.
 
-## Still not implemented
-- CI execution and review of the current phase-persistence implementation SHA; the last green run predates schema v2.
-- KSP-generated schema-v2 JSON artifact reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`; artifact ID `16012175585`, SHA-256 `408eabe2edbd80f53aa6cb7e3081574cc611dceae4c39a315c0d387c53849f9d`.
-- Startup reconciliation coordinator and resource-reference resolver.
-- Android callback receiver integration with the persistence API.
-- Production asynchronous Termux adapter.
-- Termux-side atomic create and exact-target verification.
-- UI integration and device acceptance.
+## Current validation and remaining gates
+
+- C1 core/domain unit tests passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`; this is not Android runtime or device evidence.
+- C2-A Android RUN_COMMAND transport source and tests are committed on the G2 branch; CI is pending. No C2-A test has yet been reported green.
+- The existing Manifest already declares `com.termux.permission.RUN_COMMAND` and package visibility for `com.termux`; C2-A did not modify it.
+- The C1 callback correlation/parser/recovery cores exist, but no Android BroadcastReceiver, production PendingIntent factory, SAF result-directory allocator/access, or Android timeout controller is wired.
+- `AtlasG2ExecutionDatabase` and the G2 startup recovery coordinator remain isolated; the Application does not open the G2 database and no startup recovery hook exists.
+- No MainActivity/UI wiring, Termux service dispatch from the app, APK/device acceptance, PR, or merge is part of C2-A.
 
 ## Next order
-1. Run the G2 Domain Tests workflow on the intended branch/SHA and inspect its job result; Phase B validation completed in run #47707111886 using `workflow_dispatch`.
-2. Download/review the generated `room-schema-v2` artifact and commit the exact generated schema JSON; COMPLETED in commit `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. Do not hand-author its identity hash.
-3. Keep this persistence milestone separate from startup recovery, receiver integration and Termux adapter work; each requires its own safety review and approval.
-4. Only after those later gates are separately approved should Application/bootstrap/UI/Manifest wiring or device-side dispatch be considered.
 
+1. Run the existing G2 Domain Tests workflow manually on the current C2-A branch head; inspect the exact SHA, compile/test logs and schema artifact. CI must pass before C2-A is called validated.
+2. C2-B, under its own approval, implements the production PendingIntent factory, Android G2 BroadcastReceiver, SAF result-directory allocation/access and timeout integration. Do not patch the legacy receiver.
+3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application and the G2 UI path; keep active database/bootstrap behavior unchanged.
+4. Device dispatch remains a separate safety gate after A/B/C CI and integration checks. The disposable fixture and full Test Card must be reviewed before any mutating CREATE phase.
+5. No PR merge is authorized by these implementation approvals.
+
+No APK installation or device-side operation is required for C2-A.
 No APK installation or device-side operation is required for the current stage.
