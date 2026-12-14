@@ -108,6 +108,44 @@ class G2RuntimeGraphTest {
         assertEquals(0, transport.dispatchCount)
     }
 
+    @Test
+    fun parentPreflightOnlyDispatchesExactlyOnePhaseAndNeverCreate() {
+        val runtime = createGraph()
+        awaitReady(runtime)
+        val report = runtime.runParentPreflightOnly()
+
+        assertEquals(G2ParentPreflightPhase.DISPATCHED, report.phase)
+        assertEquals(1, report.parentPreflightDispatches)
+        assertEquals(0, report.createDispatches)
+        assertEquals(0, report.verifyDispatches)
+        assertEquals(1, transport.dispatchCount)
+        assertEquals(listOf(G2TermuxProtocol.PARENT_PREFLIGHT), transport.commands.map { it.phase })
+
+        val store = RoomG2DirectoryExecutionRepository(requireNotNull(database))
+        val id = requireNotNull(report.executionId)
+        val intent = requireNotNull(store.getExpectedPhase(id))
+        assertEquals(G2TermuxProtocol.PARENT_PREFLIGHT, intent.phase)
+        val request = requireNotNull(store.get(ExecutionId(id))?.request)
+        resultDirectories.marker = marker(intent, "PARENT_READY", 0, request.directoryName)
+
+        val dispatcherFactory = requireNotNull(G2AndroidCallbackReceiverRegistry.dispatcherFactory)
+        val disposition = dispatcherFactory(context).dispatch(
+            G2TermuxCallbackEnvelope(
+                G2TermuxProtocol.CALLBACK_ACTION, id, intent.phase, intent.resultDirectoryId
+            )
+        )
+
+        assertEquals(G2CallbackDisposition.ADVANCEMENT_BLOCKED, disposition)
+        assertEquals(G2ParentPreflightPhase.READY, runtime.parentPreflightStatus.phase)
+        assertEquals(1, runtime.parentPreflightStatus.parentPreflightDispatches)
+        assertEquals(0, runtime.parentPreflightStatus.createDispatches)
+        assertEquals(DirectoryExecutionStatus.UNKNOWN, store.get(ExecutionId(id))?.status)
+        assertEquals(
+            G2PhaseResolution.ALREADY_RESOLVED,
+            store.markPhaseResolved(id, intent.phase, intent.resultDirectoryId, 2_000L)
+        )
+        assertEquals(listOf(G2TermuxProtocol.PARENT_PREFLIGHT), transport.commands.map { it.phase })
+    }
     private fun createGraph(seed: DirectoryExecution? = null): G2RuntimeGraph {
         val runtime = G2RuntimeGraph(
             context = context,
@@ -145,7 +183,12 @@ class G2RuntimeGraphTest {
         }
     }
 
-    private fun marker(intent: G2PhaseDispatchIntent, status: String, exitCode: Int): String =
+    private fun marker(
+        intent: G2PhaseDispatchIntent,
+        status: String,
+        exitCode: Int,
+        targetName: String = "callback-child"
+    ): String =
         listOf(
             G2TermuxProtocol.MARKER_VERSION,
             "executionId=${intent.executionId}",
@@ -155,14 +198,15 @@ class G2RuntimeGraphTest {
             "exitCode=$exitCode",
             "status=$status",
             "parentPath=${G2TermuxProtocol.FIXTURE_PARENT_PATH}",
-            "targetPath=${G2TermuxProtocol.FIXTURE_PARENT_PATH}/callback-child",
+            "targetPath=${G2TermuxProtocol.FIXTURE_PARENT_PATH}/$targetName",
             "targetType="
         ).joinToString("\n")
 
     private class FakeResultDirectories : G2ResultDirectoryAllocator, G2ResultDirectoryAccess {
         @Volatile var marker: String? = null
 
-        override fun allocate(executionId: String, phase: String): G2ResultDirectory? = null
+        override fun allocate(executionId: String, phase: String): G2ResultDirectory? =
+            G2ResultDirectory("result-runtime-0001", G2TermuxProtocol.RESULTS_ROOT_PATH + "/result-runtime-0001")
 
         override fun readExact(resultDirectoryId: String): Map<String, String>? =
             marker?.let { mapOf(G2TermuxProtocol.MARKER_FILE to it) }
@@ -170,12 +214,14 @@ class G2RuntimeGraphTest {
 
     private class RecordingTransport : G2TermuxCommandTransport {
         var dispatchCount = 0
+        val commands = mutableListOf<G2TermuxCommand>()
 
         override fun prepare(command: G2TermuxCommand): G2TermuxTransportPreparation =
             G2TermuxTransportPreparation.Ready
 
         override fun dispatch(command: G2TermuxCommand): G2TermuxTransportReceipt {
             dispatchCount++
+            commands += command
             return G2TermuxTransportReceipt.ACCEPTED
         }
     }
