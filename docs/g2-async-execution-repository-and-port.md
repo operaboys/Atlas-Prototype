@@ -109,7 +109,7 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 - C1 core/domain unit tests passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`; this is not Android runtime or device evidence.
 - C2-A Android RUN_COMMAND transport source and tests passed the exact manual CI run described above. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists.
 - The existing Manifest already declares `com.termux.permission.RUN_COMMAND` and package visibility for `com.termux`; C2-A did not modify it.
-- The C1 callback correlation/parser/recovery cores exist, but no Android BroadcastReceiver, production PendingIntent factory, SAF result-directory allocator/access, or Android timeout controller is wired.
+- C1 supplies the platform-independent callback/parser/recovery core. C2-B adds the Android G2 BroadcastReceiver and Manifest registration; the receiver's application-scoped dispatcher factory remains uninstalled until C2-C, so no callback reaches the G2 store yet.
 - `AtlasG2ExecutionDatabase` and the G2 startup recovery coordinator remain isolated; the Application does not open the G2 database and no startup recovery hook exists.
 - No MainActivity/UI wiring, Termux service dispatch from the app, APK/device acceptance, PR, or merge is part of C2-A.
 

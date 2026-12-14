@@ -137,8 +137,8 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 ## 9. Remaining implementation gates
 
 - C2-A Android RUN_COMMAND transport core and tests passed manual CI on SHA `3813caa96e722230ca9a31e723b878d0030a233d`. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter arms timeout after durable intent and before transport dispatch. C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists.
-- C2-B production PendingIntent factory and Android G2 BroadcastReceiver; do not modify the legacy receiver.
-- C2-B SAF result-directory allocator/access and Android timeout arming.
+- C2-B implementation source is committed and awaits exact-SHA CI validation; the legacy receiver remains unchanged.
+- C2-B includes exact SAF per-phase result-directory allocation/marker reads and the Android process-local timeout controller. The adapter exposes the timeout-arm hook after durable intent and before IPC; C2-C must inject the Android controller (the isolated default remains no-op).
 - C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
 - C2-C UI state wiring for pending, unknown and reconciled G2 outcomes.
 - Device evidence required by the Termux Test Card.
@@ -150,5 +150,5 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
 4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.
 
-No automatic retry is introduced. No active database, bootstrap, schema, migration, user data, Logger/Journal, Termux settings or device state is in scope for C2-A.
+No automatic retry is introduced. No active database, bootstrap, schema, migration, user data, Logger/Journal, Termux settings or device state is in scope for C2-B.
 End.
