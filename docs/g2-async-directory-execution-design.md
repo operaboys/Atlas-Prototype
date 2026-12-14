@@ -1,6 +1,6 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores and the C1 command adapter are implemented. C2-A Android RUN_COMMAND transport core and preflight-before-durable-intent ordering passed manual run [49361039969](https://github.com/operaboys/Atlas-Prototype/actions/runs/49361039969) on SHA `3813caa96e722230ca9a31e723b878d0030a233d`, job `domain-tests`, with `BUILD SUCCESSFUL`. Artifact `room-schema-v2` ID `16795412238`, digest `sha256:80b81e35b1c2e9a45d4d5c80091ac3039c59370000c1ceb435d208deeaaefcc2` was uploaded. This is unit-CI evidence only; no actual Termux command was sent. C2-B source is committed through SHA `0f829a1ba9243e9f08463c6a4def8aba1d7170f5`: tuple-specific mutable one-shot PendingIntent factory, isolated Android G2 BroadcastReceiver and Manifest registration, exact SAF phase-directory allocation/marker reads, and process-local timeout controller. The adapter invokes a timeout-arm hook after durable intent and before transport dispatch; C2-C must inject the Android controller (the isolated default remains no-op). C2-B CI is pending; no Application/UI/startup wiring or actual Termux dispatch exists. C2-C Application startup/UI wiring and device acceptance remain separate gates.
+Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores, C1 command adapter, C2-A Android transport and C2-B Android callback/SAF/timeout source are implemented. C2-B Android callback/SAF/timeout source passed the existing manual G2 Domain Tests run [49369193281](https://github.com/operaboys/Atlas-Prototype/actions/runs/49369193281) on exact branch HEAD `e7a3979426f3182cf4a4ec8a59189b59f7874792` (event `workflow_dispatch`, job `domain-tests`, `BUILD SUCCESSFUL`). Artifact `room-schema-v2` ID `16797798148`, digest `sha256:65e7bf44eceb3fad4e5708284b13815bb58ecc5c347028c7d801cbd14109c848` was uploaded. This is unit-CI evidence only; it does not prove Application/UI/startup wiring, actual Termux RUN_COMMAND dispatch, or device acceptance. The adapter timeout-arm hook still requires Android controller injection in C2-C; the isolated default remains no-op. No Application/UI/startup wiring or actual Termux dispatch exists. C2-C Application startup/UI wiring and device acceptance remain separate gates.
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
@@ -145,8 +145,8 @@ Historical baseline evidence only: manual GitHub Actions run [#47694739528](http
 
 ## 10. Next sequence — implementation gates
 
-1. C2-A is validated by run `49361039969`. Validate C2-B with the existing manual G2 Domain Tests workflow on the current head of `g2/createdirectory-isolated-persistence`; verify the run's head SHA exactly matches the branch head, then inspect compile/test logs and the generated schema artifact.
-2. C2-B source is implemented and awaits CI validation; keep the legacy receiver unchanged. C2-C remains a separate gate.
+1. C2-B unit CI is validated by run `49369193281` on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; this proves only the workflow's unit-test scope.
+2. C2-B source and unit CI are complete; keep the legacy receiver unchanged. C2-C remains a separate gate.
 3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
 4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.
 
