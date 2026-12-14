@@ -78,7 +78,7 @@ For G2, the governing implementation is the isolated `atlas-g2-executions.db` bo
 ## 6. Next gated work
 
 1. Manual run `49369193281` validates the pre-hardening C2-B baseline on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; it does not cover the current branch tip containing SAF source/test commits `3b0f733` and `15a88cf`, runtime wiring, real Termux dispatch or device acceptance.
-2. The pre-hardening C2-B implementation baseline and its unit CI are complete on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; current SAF hardening is pending its own CI. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
+2. The pre-hardening C2-B implementation baseline and its unit CI are complete on exact SHA `e7a3979426f3182cf4a4ec8a59189b59f7874792`; current SAF tri-state hardening passed exact-HEAD manual unit CI in run [49381600301](https://github.com/operaboys/Atlas-Prototype/actions/runs/49381600301) on SHA `42f3ae735ed42f7b3678e80586e36ecdfa4956f5`. This does not establish live-provider or device acceptance. Do not patch the legacy receiver. C2-C remains a separate approval gate for Application/startup/UI wiring.
 3. C2-C, under its own approval, wires only the isolated G2 database/repository/recovery into Application startup and the G2 UI path. The active database and legacy bootstrap remain unchanged.
 4. Device dispatch and mutating CREATE remain a separate safety gate after A/B/C CI and integration checks; the disposable fixture and complete Test Card must be reviewed before dispatch.
 5. No PR or merge is created by this milestone; merge still requires separate explicit approval.
