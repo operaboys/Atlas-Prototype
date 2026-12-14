@@ -157,7 +157,7 @@ class G2TermuxTransportPreflight(
     }
 
     private companion object {
-        val VERSION_PATTERN = Regex("""^\\s*v?(\\d+)\\.(\\d+)(?:\\.(\\d+))?.*$""")
+        val VERSION_PATTERN = Regex("""^\s*v?(\d+)\.(\d+)(?:\.(\d+))?.*$""")
     }
 }
 
