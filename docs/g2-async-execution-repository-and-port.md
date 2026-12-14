@@ -121,4 +121,3 @@ This design does not promise exactly-once execution. CREATE_ONLY plus reconcilia
 5. No PR merge is authorized by these implementation approvals.
 
 No APK installation or device-side operation is required for C2-A.
-No APK installation or device-side operation is required for the current stage.
