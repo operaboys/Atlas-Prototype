@@ -102,7 +102,7 @@ class G2DevicePreflightDiagnostics(
     private val safSnapshotProvider: G2SafRootSnapshotProvider
 ) {
     constructor(context: Context) : this(
-        G2AndroidTermuxPackageInspector(context.applicationContext),
+        AndroidG2TermuxPackageInspector(context.applicationContext),
         AndroidG2SafRootSnapshotProvider(context.applicationContext)
     )
 
