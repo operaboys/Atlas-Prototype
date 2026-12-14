@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Constants from Termux's documented RUN_COMMAND Intent contract.
  *
- * Kept local to avoid adding a version-coupled termux-shared dependency to this prototype.
- * Verify these against the upstream Termux contract when updating the supported Termux range.
+ * This small, namespaced subset is centralized here rather than scattered through Android code.
+ * Verify every value against upstream TermuxConstants/RUN_COMMAND docs when updating the API range.
  */
 object G2AndroidTermuxContract {
     const val PACKAGE_NAME = "com.termux"
