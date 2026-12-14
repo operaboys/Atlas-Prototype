@@ -163,7 +163,7 @@ class G2DevicePreflightDiagnosticsTest {
     fun unknownProviderMetadataRemainsUnknown() {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
-            FakeSafSnapshotProvider(readySnapshot().copy(rootMetadata = G2SafDocumentLookup.Unknown))
+            FakeSafSnapshotProvider(readySnapshot().copy(rootMetadata = G2SafRootMetadataState.UNKNOWN))
         ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
         assertEquals(G2DiagnosticState.UNKNOWN, report.saf.state)
