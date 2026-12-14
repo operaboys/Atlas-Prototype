@@ -4,7 +4,6 @@ import android.net.Uri
 import android.provider.DocumentsContract.Document
 import org.atlas.prototype.TermuxResultFiles
 import org.atlas.prototype.infrastructure.termux.G2AndroidTermuxContract
-import org.atlas.prototype.infrastructure.termux.G2SafDocumentLookup
 import org.atlas.prototype.infrastructure.termux.G2TermuxPackageInspector
 import org.atlas.prototype.infrastructure.termux.G2TermuxServiceInspection
 import org.junit.Assert.*
@@ -52,7 +51,7 @@ class G2DevicePreflightDiagnosticsTest {
         directory = root,
         readGranted = true,
         writeGranted = true,
-        rootMetadata = G2SafDocumentLookup.Found(Document.MIME_TYPE_DIR, null)
+        rootMetadata = G2SafRootMetadataState.DIRECTORY
     )
 
     @Test
@@ -129,7 +128,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(
-                G2SafRootSnapshot(null, false, false, G2SafDocumentLookup.Unknown)
+                G2SafRootSnapshot(null, false, false, G2SafRootMetadataState.UNKNOWN)
             )
         ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
@@ -176,7 +175,7 @@ class G2DevicePreflightDiagnosticsTest {
         val report = G2DevicePreflightDiagnostics(
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(
-                readySnapshot().copy(rootMetadata = G2SafDocumentLookup.DefinitelyMissing)
+                readySnapshot().copy(rootMetadata = G2SafRootMetadataState.DEFINITIVELY_MISSING)
             )
         ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
 
@@ -189,7 +188,7 @@ class G2DevicePreflightDiagnosticsTest {
             FakeTermuxInspector(),
             FakeSafSnapshotProvider(
                 readySnapshot().copy(
-                    rootMetadata = G2SafDocumentLookup.Found("text/plain", 10L)
+                    rootMetadata = G2SafRootMetadataState.NOT_DIRECTORY
                 )
             )
         ).inspect(G2RuntimeStatus(G2RuntimePhase.READY))
