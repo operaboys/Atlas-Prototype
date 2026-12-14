@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * Isolated persistence boundary for the G2 CreateDirectory vertical slice.
  *
  * This database is intentionally separate from [AtlasExecutionDatabase].
- * It is not opened by the application in this stage.
+ * It is opened only by the G2 runtime composition root after Application startup.
  */
 @Database(
     entities = [DirectoryExecutionEntity::class, G2DirectoryExecutionPhaseEntity::class],
