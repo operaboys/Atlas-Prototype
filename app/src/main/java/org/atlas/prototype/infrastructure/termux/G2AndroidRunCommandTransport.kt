@@ -271,10 +271,9 @@ class G2AndroidRunCommandTransport(
         ) return false
 
         val root = G2TermuxProtocol.RESULTS_ROOT_PATH.trimEnd('/') + "/"
-        if (!command.resultDirectoryPath.startsWith(root) ||
+        if (command.resultDirectoryPath != root + command.resultDirectoryId ||
             command.resultDirectoryPath.contains("/../") ||
-            command.resultDirectoryPath.endsWith("/..") ||
-            command.resultDirectoryPath.length <= root.length
+            command.resultDirectoryPath.endsWith("/..")
         ) return false
 
         val args = command.arguments
