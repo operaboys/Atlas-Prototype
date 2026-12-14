@@ -1,6 +1,6 @@
 # G2 — Asynchronous Directory Execution Design
 
-Status: Domain execution model, coordinator and isolated G2 persistence are implemented. The G2-only database now has a phase-intent table, schema version 2 migration, atomic intent registration, expected-action/full-tuple callback acceptance, duplicate rejection and an explicit phase-result resolution gate. New persistence and migration tests passed manual workflow run [47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; generated Room schema artifact `room-schema-v2` (ID `16012175585`) was reviewed and committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. The G2 workflow supports `workflow_dispatch` and a path-filtered `push` on `main`; this run used `workflow_dispatch`. The workflow exports the generated Room schema as `room-schema-v2`. Trigger configuration was not changed in this Phase B work. Termux adapter, receiver integration, exact-target verification, G2 startup recovery, UI integration and device acceptance remain unimplemented.
+Status: Domain execution model, G2-only persistence, C1 callback/parser/recovery cores and the C1 command adapter are implemented. C1 domain/unit CI passed run [49352259073](https://github.com/operaboys/Atlas-Prototype/actions/runs/49352259073) on SHA `167861992f7ffd5b88d495cfdadb1ce90d660b8b`. C2-A Android RUN_COMMAND transport core and preflight-before-intent ordering are now committed; C2-A CI is pending. No actual Termux command has been dispatched by this milestone. Android callback/SAF integration, Application startup wiring, UI integration and device acceptance remain separate gates.
 Related: G2-ADR-001; G2 Test Card — Termux Private Filesystem CreateDirectory.
 
 ## 1. Problem
@@ -116,6 +116,8 @@ If the callback is lost, reconciliation may verify the target. If another actor 
 
 Transport-specific exceptions and Termux internal error codes must be mapped in infrastructure. Domain receives semantic events only.
 
+For the Android transport, local preflight rejection occurs before durable phase intent and before IPC. Once `startService` is attempted, a null return or exception is conservatively `UNKNOWN`; a non-null return means Android accepted the service start, not that the shell command ran. Termux's `allow-external-apps` check occurs after IPC and is not preflight-readable by Atlas.
+
 ## 8. Implemented and tested
 
 - Pure domain execution state and event model.
@@ -132,25 +134,21 @@ Transport-specific exceptions and Termux internal error codes must be mapped in 
 
 Historical baseline evidence only: manual GitHub Actions run [#47694739528](https://github.com/operaboys/Atlas-Prototype/actions/runs/47694739528) passed `testDebugUnitTest` on code commit `a558b711efbcdf56956b038e03788e8c95a7cfe8`; it predates the phase-intent implementation. The current implementation commit `91eb788da0ade6ecac2ccad551bf8ce460a9e195` was validated by run [#47707111886](https://github.com/operaboys/Atlas-Prototype/actions/runs/47707111886) on branch head `0803d6513c8ce8989553c30448570a9d5d01de2e`; `domain-tests` and the schema upload completed successfully. The generated G2 schema v2 was committed at `dc2ee9c4e658c119e4d2156b3f9649739f2317d2`. This remains unit/persistence and migration evidence only, not device evidence.
 
-## 9. Not implemented
+## 9. Remaining implementation gates
 
-- G2 Android RUN_COMMAND service adapter.
-- G2 PendingIntent callback receiver integration.
-- Termux-side exact-target verifier and atomic mkdir execution.
-- G2 startup/process-death recovery using only the isolated G2 store.
-- UI states for pending/unknown/reconciled G2 outcomes.
+- C2-A Android RUN_COMMAND transport core and tests are committed; CI is pending. The class is not wired into Application/UI and has not sent a real Termux command.
+- C2-B production PendingIntent factory and Android G2 BroadcastReceiver; do not modify the legacy receiver.
+- C2-B SAF result-directory allocator/access and Android timeout arming.
+- C2-C startup wiring for the G2-only database and recovery coordinator; no active database or legacy bootstrap changes.
+- C2-C UI state wiring for pending, unknown and reconciled G2 outcomes.
 - Device evidence required by the Termux Test Card.
 
-## 10. Next sequence — design/implementation gates
+## 10. Next sequence — implementation gates
 
-1. Define the isolated G2 schema/repository extension for phase intent, expected phase and resultDirectoryId; preserve the active database untouched. — IMPLEMENTED in schema v2; CI PASS in run #47707111886.
-2. Add persistence and revision/idempotency tests for phase registration and callback acceptance/rejection. — IMPLEMENTED; CI PASS in run #47707111886.
-3. Define startup reconciliation rules over known G2 execution IDs and exact phase result directories; no redispatch, broad scan or cleanup.
-4. Implement the fixed-operation Termux adapter only after the phase metadata and callback contracts are implemented and reviewed.
-5. Integrate receiver/result parsing and exact-target verification with full tuple validation.
-6. Obtain a separate safety approval before any Application/bootstrap/UI/Manifest wiring or device-side dispatch.
-7. Execute the Test Card only after all preceding gates pass.
+1. Validate C2-A with the existing manual G2 Domain Tests workflow on the exact current branch head; inspect compile/test logs and generated schema artifact.
+2. Implement C2-B only after A passes; keep PendingIntent, receiver, SAF and timeout work separate from legacy receiver behavior.
+3. Implement C2-C only after B passes; wire the G2-only store/recovery and UI without opening or modifying the active database.
+4. Execute the Test Card only after all integration gates pass and the device-side safety gate is separately approved.
 
-No automatic retry is introduced. No active database, bootstrap, schema, migration, user data, Logger/Journal or device state is in scope for the current stage.
-
+No automatic retry is introduced. No active database, bootstrap, schema, migration, user data, Logger/Journal, Termux settings or device state is in scope for C2-A.
 End.
