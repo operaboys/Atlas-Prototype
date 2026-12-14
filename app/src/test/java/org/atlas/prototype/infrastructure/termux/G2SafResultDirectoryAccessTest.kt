@@ -17,10 +17,14 @@ import java.io.FileNotFoundException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+private val G2SafTestRootUri: Uri = Uri.parse(
+    "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FAtlasResults"
+)
+
 class G2SafResultDirectoryAccessTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val root = TermuxResultFiles.Directory(
-        Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FAtlasResults"),
+        G2SafTestRootUri,
         G2TermuxProtocol.RESULTS_ROOT_PATH
     )
 
@@ -63,9 +67,9 @@ class G2SafResultDirectoryAccessTest {
             displayName: String
         ): Uri? {
             createCalls++
-            val parentId = DocumentsContract.getTreeDocumentId(root.uri)
+            val parentId = DocumentsContract.getTreeDocumentId(G2SafTestRootUri)
             val createdId = if (returnUnexpectedCreatedId) "$parentId/unexpected" else "$parentId/$displayName"
-            return DocumentsContract.buildDocumentUriUsingTree(root.uri, createdId)
+            return DocumentsContract.buildDocumentUriUsingTree(G2SafTestRootUri, createdId)
         }
     }
 
