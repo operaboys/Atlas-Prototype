@@ -36,9 +36,27 @@ data class G2TermuxCommand(
 
 enum class G2TermuxTransportReceipt { ACCEPTED, REJECTED_BEFORE_IPC, UNKNOWN }
 
+sealed interface G2TermuxTransportPreparation {
+    data object Ready : G2TermuxTransportPreparation
+    data class RejectedBeforeIpc(val reason: String) : G2TermuxTransportPreparation
+}
+
 fun interface G2TermuxCommandTransport {
-    /** Android RUN_COMMAND transport is supplied at the later, separately approved wiring gate. */
+    /**
+     * Sends one already-prepared command. Once this method is entered, failures are conservative:
+     * the caller must not assume Termux did not receive the request.
+     */
     fun dispatch(command: G2TermuxCommand): G2TermuxTransportReceipt
+
+    /**
+     * Checks local prerequisites and prepares callback resources without crossing the Termux IPC
+     * boundary. A rejection here must prove that no RUN_COMMAND request was sent.
+     */
+    fun prepare(command: G2TermuxCommand): G2TermuxTransportPreparation =
+        G2TermuxTransportPreparation.Ready
+
+    /** Releases an inert prepared callback resource when durable intent registration fails. */
+    fun discardPrepared(command: G2TermuxCommand) = Unit
 }
 
 fun interface G2TermuxPhaseContinuation {
@@ -96,22 +114,38 @@ class G2TermuxCreateDirectoryAdapter(
             return rejectOrFail(executionId, eventSink, initial, "The result directory is outside the approved result root.")
         }
 
+        val command = buildCommand(request, phase, resultDirectory)
+        val preparation = try {
+            transport.prepare(command)
+        } catch (_: Exception) {
+            G2TermuxTransportPreparation.RejectedBeforeIpc(
+                "Termux transport prerequisites could not be established."
+            )
+        }
+        if (preparation is G2TermuxTransportPreparation.RejectedBeforeIpc) {
+            return rejectOrFail(executionId, eventSink, initial, preparation.reason)
+        }
+
         val intent = G2PhaseDispatchIntent(
             executionId, phase, resultDirectory.id, G2TermuxProtocol.CALLBACK_ACTION, nowEpochMillis()
         )
         when (store.recordPhaseDispatchIntent(intent)) {
             G2PhaseIntentRegistration.REGISTERED -> Unit
             G2PhaseIntentRegistration.ALREADY_REGISTERED -> {
+                runCatching { transport.discardPrepared(command) }
                 eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
                     ExecutionId(executionId), "A durable phase intent already exists; redispatch is forbidden."
                 ))
                 return DirectoryDispatchReceipt.Accepted
             }
-            else -> return rejectOrFail(executionId, eventSink, initial, "The G2 phase intent was not newly registered.")
+            else -> {
+                runCatching { transport.discardPrepared(command) }
+                return rejectOrFail(executionId, eventSink, initial, "The G2 phase intent was not newly registered.")
+            }
         }
 
         val receipt = try {
-            transport.dispatch(buildCommand(request, phase, resultDirectory))
+            transport.dispatch(command)
         } catch (_: Exception) {
             G2TermuxTransportReceipt.UNKNOWN
         }
