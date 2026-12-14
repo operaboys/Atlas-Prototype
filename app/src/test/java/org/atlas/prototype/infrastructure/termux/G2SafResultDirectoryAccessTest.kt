@@ -15,12 +15,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.FileNotFoundException
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 private val G2SafTestRootUri: Uri = Uri.parse(
     "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FAtlasResults"
 )
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class G2SafResultDirectoryAccessTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val root = TermuxResultFiles.Directory(
