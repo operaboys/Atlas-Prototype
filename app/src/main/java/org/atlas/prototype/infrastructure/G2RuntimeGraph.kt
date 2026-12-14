@@ -38,6 +38,7 @@ import org.atlas.prototype.infrastructure.termux.G2TermuxResultManifest
 import org.atlas.prototype.infrastructure.termux.G2TermuxTransportPreparation
 import org.atlas.prototype.infrastructure.termux.G2TermuxTransportReceipt
 import org.atlas.prototype.infrastructure.termux.G2TermuxCommandTransport
+import org.atlas.prototype.infrastructure.termux.G2TermuxProtocol
 import org.atlas.prototype.domain.files.DirectoryExecutionEventSink
 import org.atlas.prototype.domain.files.DirectoryExecutionReducer
 
@@ -86,7 +87,7 @@ data class G2RuntimeStatus(
             G2RuntimePhase.STARTING -> "G2 runtime: starting isolated recovery; G2 dispatch is disabled."
             G2RuntimePhase.READY ->
                 "G2 runtime: G2-only recovery ready (inspected=${recovery?.inspected ?: 0}, " +
-                    "unknown=${recovery?.markedUnknown ?: 0}); phase advancement remains disabled in C2-C."
+                    "unknown=${recovery?.markedUnknown ?: 0}); only the explicit one-phase parent preflight is available; CREATE/VERIFY advancement remains disabled."
             G2RuntimePhase.FAILED ->
                 "G2 runtime BLOCKED: isolated initialization/recovery failed (${errorType ?: "unknown"}); G2 dispatch remains disabled."
             G2RuntimePhase.CLOSED -> "G2 runtime: closed."
