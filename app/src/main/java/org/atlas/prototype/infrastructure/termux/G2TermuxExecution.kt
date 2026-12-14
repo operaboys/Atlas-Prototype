@@ -68,7 +68,8 @@ class G2TermuxCreateDirectoryAdapter(
     private val store: G2ExecutionStore,
     private val resultDirectories: G2ResultDirectoryAllocator,
     private val transport: G2TermuxCommandTransport,
-    private val nowEpochMillis: () -> Long = System::currentTimeMillis
+    private val nowEpochMillis: () -> Long = System::currentTimeMillis,
+    private val timeoutScheduler: G2PhaseTimeoutScheduler = NoOpG2PhaseTimeoutScheduler
 ) : AsyncDirectoryCreationPort, G2TermuxPhaseContinuation {
 
     override fun dispatch(request: DirectoryCreationRequest, eventSink: DirectoryExecutionEventSink): DirectoryDispatchReceipt {
@@ -144,6 +145,34 @@ class G2TermuxCreateDirectoryAdapter(
             }
         }
 
+        val timeoutArmed = try {
+            timeoutScheduler.arm(executionId, phase) {
+                val expected = store.getExpectedPhase(executionId)
+                val current = store.get(ExecutionId(executionId))
+                if (expected?.phase == phase &&
+                    expected.resultDirectoryId == resultDirectory.id &&
+                    current?.status != DirectoryExecutionStatus.SUCCEEDED &&
+                    current?.status != DirectoryExecutionStatus.FAILED
+                ) {
+                    eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
+                        ExecutionId(executionId),
+                        "G2 phase $phase exceeded its callback timeout; automatic redispatch is forbidden."
+                    ))
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+        if (!timeoutArmed) {
+            runCatching { timeoutScheduler.cancel(executionId, phase) }
+            runCatching { transport.discardPrepared(command) }
+            eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
+                ExecutionId(executionId),
+                "A durable G2 phase intent exists, but its timeout could not be armed; no transport dispatch was attempted."
+            ))
+            return DirectoryDispatchReceipt.Accepted
+        }
+
         val receipt = try {
             transport.dispatch(command)
         } catch (_: Exception) {
@@ -152,6 +181,7 @@ class G2TermuxCreateDirectoryAdapter(
         return when (receipt) {
             G2TermuxTransportReceipt.ACCEPTED -> DirectoryDispatchReceipt.Accepted
             G2TermuxTransportReceipt.REJECTED_BEFORE_IPC -> {
+                runCatching { timeoutScheduler.cancel(executionId, phase) }
                 if (initial) DirectoryDispatchReceipt.Rejected("Termux rejected the request before IPC dispatch.")
                 else {
                     eventSink.emit(DirectoryExecutionEvent.OutcomeUncertain(
@@ -341,6 +371,16 @@ class G2RegisteredResultDirectoryResolver(
 
 fun interface G2PhaseTimeoutController {
     fun cancel(executionId: String, phase: String)
+}
+
+/** Arms a process-local timeout after durable intent and before RUN_COMMAND IPC. */
+interface G2PhaseTimeoutScheduler : G2PhaseTimeoutController {
+    fun arm(executionId: String, phase: String, onTimeout: () -> Unit): Boolean
+}
+
+private object NoOpG2PhaseTimeoutScheduler : G2PhaseTimeoutScheduler {
+    override fun arm(executionId: String, phase: String, onTimeout: () -> Unit): Boolean = true
+    override fun cancel(executionId: String, phase: String) = Unit
 }
 
 enum class G2CallbackDisposition {

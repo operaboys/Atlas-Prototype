@@ -260,6 +260,69 @@ class G2TermuxExecutionTest {
         assertNull(parser.parse(intent, mapOf(G2TermuxProtocol.MARKER_FILE to duplicateKey)))
     }
 
+    @Test
+    fun adapterArmsPhaseTimeoutAfterDurableIntentAndBeforeTransportDispatch() {
+        val store = seededStore()
+        val order = mutableListOf<String>()
+        val scheduler = object : G2PhaseTimeoutScheduler {
+            override fun arm(executionId: String, phase: String, onTimeout: () -> Unit): Boolean {
+                assertNotNull(store.getExpectedPhase(executionId))
+                order += "timeout"
+                return true
+            }
+            override fun cancel(executionId: String, phase: String) = Unit
+        }
+        val adapter = G2TermuxCreateDirectoryAdapter(
+            store = store,
+            resultDirectories = G2ResultDirectoryAllocator { _, _ ->
+                G2ResultDirectory("result-timeout-001", G2TermuxProtocol.RESULTS_ROOT_PATH + "/result-timeout-001")
+            },
+            transport = G2TermuxCommandTransport { order += "dispatch"; G2TermuxTransportReceipt.ACCEPTED },
+            timeoutScheduler = scheduler
+        )
+
+        assertEquals(DirectoryDispatchReceipt.Accepted, adapter.dispatch(request, DirectoryExecutionEventSink { }))
+        assertEquals(listOf("timeout", "dispatch"), order)
+    }
+
+    @Test
+    fun adapterDoesNotDispatchWhenTimeoutCannotBeArmed() {
+        val store = seededStore()
+        var dispatches = 0
+        var discarded = 0
+        val events = mutableListOf<DirectoryExecutionEvent>()
+        val scheduler = object : G2PhaseTimeoutScheduler {
+            override fun arm(executionId: String, phase: String, onTimeout: () -> Unit) = false
+            override fun cancel(executionId: String, phase: String) = Unit
+        }
+        val transport = object : G2TermuxCommandTransport {
+            override fun dispatch(command: G2TermuxCommand): G2TermuxTransportReceipt {
+                dispatches++
+                return G2TermuxTransportReceipt.ACCEPTED
+            }
+            override fun discardPrepared(command: G2TermuxCommand) {
+                discarded++
+            }
+        }
+        val adapter = G2TermuxCreateDirectoryAdapter(
+            store = store,
+            resultDirectories = G2ResultDirectoryAllocator { _, _ ->
+                G2ResultDirectory("result-timeout-002", G2TermuxProtocol.RESULTS_ROOT_PATH + "/result-timeout-002")
+            },
+            transport = transport,
+            timeoutScheduler = scheduler
+        )
+
+        assertEquals(
+            DirectoryDispatchReceipt.Accepted,
+            adapter.dispatch(request, DirectoryExecutionEventSink { events += it })
+        )
+        assertEquals(0, dispatches)
+        assertEquals(1, discarded)
+        assertTrue(events.single() is DirectoryExecutionEvent.OutcomeUncertain)
+        assertNotNull(store.getExpectedPhase(executionId))
+    }
+
     private class FakeG2Store : G2ExecutionStore {
         private data class PhaseRow(
             val intent: G2PhaseDispatchIntent,
