@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     private companion object {
-        // Device dispatch remains locked until a separate, explicit device-execution approval.
-        const val G2_DEVICE_DISPATCH_ENABLED = false
+        // Explicit approval covers only the read-only PARENT_PREFLIGHT phase; CREATE/VERIFY remain disabled.
+        const val G2_DEVICE_DISPATCH_ENABLED = true
     }
     private var output by mutableStateOf("Experiment 5: callback plus recoverable result files.")
     private var running by mutableStateOf(false)
@@ -139,12 +139,12 @@ class MainActivity : ComponentActivity() {
                             Text(g2PreflightText, style = MaterialTheme.typography.bodySmall)
                             Text("This check does not send RUN_COMMAND or create any files.")
                             Text("G2 · one-phase parent preflight", style = MaterialTheme.typography.titleMedium)
-                            Text("The implementation and tests are present, but real device dispatch is locked pending a separate approval. This path would send one PARENT_PREFLIGHT RUN_COMMAND, create one SAF result directory and marker, and never dispatch CREATE/VERIFY.")
+                            Text("This sends exactly one PARENT_PREFLIGHT RUN_COMMAND to inspect the fixed G2 fixture parent and whether the generated target already exists. It creates one SAF result directory and result marker only; it does not create the target. CREATE and VERIFY remain disabled.")
                             Button(
                                 onClick = { runG2ParentPreflightOnly() },
                                 enabled = G2_DEVICE_DISPATCH_ENABLED && !g2ParentPreflightRunning,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Run one-phase G2 parent preflight (locked)") }
+                            ) { Text("Run one-phase G2 parent preflight (one RUN_COMMAND; no CREATE)") }
                             Text(g2ParentPreflightText, style = MaterialTheme.typography.bodySmall)
                             Text("G2 · CreateDirectory (Fake Adapter)", style = MaterialTheme.typography.titleMedium)
                             Text("Demo parent: not a real folder. This test does not access storage.")
